@@ -1,0 +1,18 @@
+[workspace]
+members = [
+    "xray-core",
+    "xray-core-ffi",
+    "xray-vfs",
+    "xray-formats",
+    "xray-render-dx12",
+    "xray-net",
+    "xray-audio",
+    "xray-engine",
+]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
