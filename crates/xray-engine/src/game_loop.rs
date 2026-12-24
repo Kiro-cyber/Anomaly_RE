@@ -239,6 +239,21 @@ impl EngineRuntime {
         host.do_file(vfs_path)
     }
 
+    /// Expose an engine service/value to Lua before executing scripts that depend on it.
+    pub fn register_script_global<T>(
+        &mut self,
+        name: &str,
+        value: T,
+    ) -> Result<(), xray_scripting::ScriptError>
+    where
+        T: mlua::IntoLua,
+    {
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.register_global(name, value)
+    }
+
     /// Attach the assets and preferences needed before showing the title menu.
     pub fn attach_title_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
         if self.vfs.as_ref().is_none_or(|mounted| !Arc::ptr_eq(mounted, &vfs)) {
