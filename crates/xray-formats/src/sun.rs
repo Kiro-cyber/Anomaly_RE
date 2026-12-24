@@ -1111,7 +1111,8 @@ pub fn compute_rain_shadow_setup(
         || !(0.0 < fov_deg && fov_deg < 180.0)
         || aspect <= 0.0
         || viewport_near <= 0.0
-        || cfg.far <= 0.0
+        || cfg.near < 0.0
+        || cfg.far <= cfg.near
         || !view.iter().flatten().chain(inv_view.iter().flatten())
             .chain(full_transform.iter().flatten()).all(|value| value.is_finite())
     {
