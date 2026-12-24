@@ -406,9 +406,12 @@ impl GameMaterialLibrary {
             {
                 existing
             } else {
-                biggest_id += 1;
+                let Some(next_id) = u32::try_from(biggest_id + 1).ok() else {
+                    continue;
+                };
+                biggest_id = i64::from(next_id);
                 let created = GameMaterial {
-                    id: biggest_id as u32,
+                    id: next_id,
                     name: sec_name.clone(),
                     ..Default::default()
                 };
@@ -527,11 +530,14 @@ impl GameMaterialLibrary {
             {
                 existing
             } else {
-                biggest_id += 1;
+                let Some(next_id) = u32::try_from(biggest_id + 1).ok() else {
+                    continue;
+                };
+                biggest_id = i64::from(next_id);
                 self.material_pairs.push(GameMaterialPair {
                     mtl0: m0,
                     mtl1: m1,
-                    id: biggest_id as u32,
+                    id: next_id,
                     id_parent: GAMEMTL_NONE_ID,
                     own_props: u32::MAX,
                     ..GameMaterialPair::default()
