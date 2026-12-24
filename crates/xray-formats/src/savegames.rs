@@ -189,7 +189,24 @@ impl GameDateTime {
             .and_then(|s| s.trim().parse::<u32>().ok())
             .ok_or(FormatError::InvalidValue("invalid start_date year"))?;
 
-        if year == 0 || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour >= 24 || minute >= 60 || second >= 60 {
+        let leap_year = year.is_multiple_of(400)
+            || (year.is_multiple_of(4) && !year.is_multiple_of(100));
+        let days_in_month = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap_year => 29,
+            2 => 28,
+            _ => 0,
+        };
+        if year == 0
+            || day == 0
+            || day > days_in_month
+            || hour >= 24
+            || minute >= 60
+            || second >= 60
+            || t_parts.next().is_some()
+            || d_parts.next().is_some()
+        {
             return Err(FormatError::InvalidValue("start date/time out of range"));
         }
 
@@ -1126,6 +1143,15 @@ mod tests {
         };
 
         assert_eq!(date.to_game_time_ms(), u64::MAX);
+    }
+
+    #[test]
+    fn ini_start_datetime_rejects_impossible_dates_and_trailing_fields() {
+        assert!(GameDateTime::from_ini_strings("12:30:45", "29.02.2024").is_ok());
+        assert!(GameDateTime::from_ini_strings("12:30:45", "29.02.2023").is_err());
+        assert!(GameDateTime::from_ini_strings("12:30:45", "31.04.2024").is_err());
+        assert!(GameDateTime::from_ini_strings("12:30:45:99", "01.01.2024").is_err());
+        assert!(GameDateTime::from_ini_strings("12:30:45", "01.01.2024.extra").is_err());
     }
 
     #[test]
