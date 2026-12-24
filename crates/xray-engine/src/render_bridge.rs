@@ -352,11 +352,15 @@ fn world_material_cache_separates_resolved_texture_sets_for_the_same_shader() {
     let first = [make_link("textures/test.dds", "textures/test_bump.dds")];
     let other_diffuse = [make_link("textures/other.dds", "textures/test_bump.dds")];
     let other_bump = [make_link("textures/test.dds", "textures/other_bump.dds")];
+    let mut other_stem_link = make_link("textures/test.dds", "textures/test_bump.dds");
+    other_stem_link.diffuse_name = "different_terrain_mask_stem".into();
+    let other_stem = [other_stem_link];
     let same_first = [make_link("textures/test.dds", "textures/test_bump.dds")];
 
     let first_key = world_material_cache_key(Some("deffer"), &first);
     assert_ne!(first_key, world_material_cache_key(Some("deffer"), &other_diffuse));
     assert_ne!(first_key, world_material_cache_key(Some("deffer"), &other_bump));
+    assert_ne!(first_key, world_material_cache_key(Some("deffer"), &other_stem));
     assert_eq!(first_key, world_material_cache_key(Some("deffer"), &same_first));
     assert_ne!(first_key, world_material_cache_key(Some("model"), &same_first));
 }
