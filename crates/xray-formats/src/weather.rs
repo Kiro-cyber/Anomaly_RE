@@ -503,33 +503,26 @@ impl EnvGlobalParams {
         if !doc.sections.contains_key("environment") {
             return def;
         }
+        let read_finite = |key: &str, fallback: f32| {
+            let value = doc.read_f32("environment", key, fallback);
+            if value.is_finite() { value } else { fallback }
+        };
+        let second_probability = read_finite(
+            "second_propability",
+            read_finite("second_probability", def.second_probability),
+        );
         Self {
-            altitude_rad: doc
-                .read_f32("environment", "altitude", def.altitude_rad.to_degrees())
-                .to_radians(),
-            delta_longitude_rad: doc
-                .read_f32(
-                    "environment",
-                    "delta_longitude",
-                    def.delta_longitude_rad.to_degrees(),
-                )
-                .to_radians(),
-            min_dist_factor: doc
-                .read_f32("environment", "min_dist_factor", def.min_dist_factor)
-                .min(0.95),
-            tilt_rad: doc
-                .read_f32("environment", "tilt", def.tilt_rad.to_degrees())
-                .to_radians(),
-            second_probability: doc
-                .read_f32(
-                    "environment",
-                    "second_propability",
-                    doc.read_f32("environment", "second_probability", def.second_probability),
-                )
-                .clamp(0.0, 1.0),
-            sky_color: doc.read_f32("environment", "sky_color", def.sky_color),
-            sun_color: doc.read_f32("environment", "sun_color", def.sun_color),
-            fog_color: doc.read_f32("environment", "fog_color", def.fog_color),
+            altitude_rad: read_finite("altitude", def.altitude_rad.to_degrees()).to_radians(),
+            delta_longitude_rad: read_finite(
+                "delta_longitude",
+                def.delta_longitude_rad.to_degrees(),
+            ).to_radians(),
+            min_dist_factor: read_finite("min_dist_factor", def.min_dist_factor).min(0.95),
+            tilt_rad: read_finite("tilt", def.tilt_rad.to_degrees()).to_radians(),
+            second_probability: second_probability.clamp(0.0, 1.0),
+            sky_color: read_finite("sky_color", def.sky_color),
+            sun_color: read_finite("sun_color", def.sun_color),
+            fog_color: read_finite("fog_color", def.fog_color),
         }
     }
 }
@@ -4762,6 +4755,27 @@ sun = sun_clear
     }
 }
 
+
+#[cfg(test)]
+mod environment_global_numeric_tests {
+    use super::*;
+    use xray_core::ltx_loader::LoadedLtxSource;
+
+    #[test]
+    fn non_finite_global_environment_values_fall_back_to_defaults() {
+        let doc = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "environment.ltx".to_owned(),
+            depth: 0,
+            text: "[environment]\naltitude = NaN\nmin_dist_factor = inf\nsecond_propability = NaN\nsky_color = -inf\n".to_owned(),
+        }]);
+        let actual = EnvGlobalParams::from_ltx(&doc);
+        let default = EnvGlobalParams::default();
+        assert_eq!(actual.altitude_rad, default.altitude_rad);
+        assert_eq!(actual.min_dist_factor, default.min_dist_factor);
+        assert_eq!(actual.second_probability, default.second_probability);
+        assert_eq!(actual.sky_color, default.sky_color);
+    }
+}
 
 #[cfg(test)]
 mod weather_numeric_validation_tests {
