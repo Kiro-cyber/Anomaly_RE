@@ -97,6 +97,9 @@ pub unsafe extern "C" fn xr_dx12_update_camera(
             return XR_DX12_ERR_NULL_PTR;
         }
         let constants = unsafe { camera_constants_ptr.read_unaligned() };
+        if !constants.is_finite() {
+            return XR_DX12_ERR_INVALID_ARGUMENT;
+        }
         let r = unsafe { &mut *renderer };
         match r.geometry.update_camera(&r.device_ctx.device, &constants) {
             Ok(()) => XR_DX12_OK,
