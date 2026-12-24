@@ -400,6 +400,7 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
             target_name: target_name.to_string(),
             ..Default::default()
         };
+        let mut invalid_match_position = false;
         for (k, v) in view.sorted_entries(sec) {
             let v_trim = v.trim();
             if v_trim.is_empty() {
@@ -411,6 +412,7 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
                 "match_position" => {
                     patch.match_position = parse_vec3_str(v_trim);
                     if patch.match_position.is_none() {
+                        invalid_match_position = true;
                         cfg.diagnostics.push(format!("[{sec}] match_position: invalid vector"));
                     }
                 }
@@ -447,7 +449,9 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
                     .push(format!("[{sec}] {other}: unknown key")),
             }
         }
-        cfg.spawn_patches.push(patch);
+        if !invalid_match_position {
+            cfg.spawn_patches.push(patch);
+        }
     }
 
     cfg
