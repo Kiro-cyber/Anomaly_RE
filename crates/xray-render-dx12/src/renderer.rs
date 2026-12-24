@@ -1013,15 +1013,16 @@ impl Dx12Renderer {
         if num_drops == 0 {
             return Ok(());
         }
-        let (raindrops_va, rain_upload) = {
+        let raindrops_va = {
             let manager = self.rain_manager.as_mut().unwrap();
             let va = manager.upload(&self.device_ctx.device)?;
-            let resource = manager.take_upload_resource().ok_or_else(|| {
-                windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))
-            })?;
-            (va, resource)
+            let resources = manager.take_upload_resources();
+            (va, resources)
         };
-        self.geometry.track_resource(rain_upload);
+        for resource in raindrops_va.1 {
+            self.geometry.track_resource(resource);
+        }
+        let raindrops_va = raindrops_va.0;
         let rain = self.rain_renderer.as_ref().unwrap();
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
@@ -1076,15 +1077,14 @@ impl Dx12Renderer {
         if self.wallmarks_manager.is_none() {
             self.wallmarks_manager = Some(crate::wallmarks::WallmarksManager::new());
         }
-        let (vertices_va, wallmark_upload) = {
+        let (vertices_va, wallmark_uploads) = {
             let manager = self.wallmarks_manager.as_mut().unwrap();
             let va = manager.upload(&self.device_ctx.device, vertices)?;
-            let resource = manager.take_upload_resource().ok_or_else(|| {
-                windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))
-            })?;
-            (va, resource)
+            (va, manager.take_upload_resources())
         };
-        self.geometry.track_resource(wallmark_upload);
+        for resource in wallmark_uploads {
+            self.geometry.track_resource(resource);
+        }
         let wallmark = self.wallmark_renderer.as_ref().unwrap();
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
