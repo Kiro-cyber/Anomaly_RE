@@ -3724,7 +3724,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn fallback_scop_inventory_load_preserves_condition_and_upgrades() {
         let alife_state = xray_formats::spawns::AlifeObjectState {
             game_vertex_id: 0,
@@ -3766,6 +3765,7 @@ mod tests {
         assert!(inv.items[0].has_upgrades);
     }
 
+    #[test]
     fn consuming_last_use_removes_owned_alife_item() {
         let mut inv = InventoryManager::new();
         let uid = inv.add_item("medkit_army");
