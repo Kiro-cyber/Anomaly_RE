@@ -27,7 +27,7 @@ use windows::Win32::Graphics::Dxgi::{
 
 pub const FRAME_BUFFER_COUNT: usize = 3;
 
-fn required_bindless_caps_supported(sm66: bool, binding_tier: u32, heap_tier: u32) -> bool {
+fn required_bindless_caps_supported(sm66: bool, binding_tier: i32, heap_tier: i32) -> bool {
     sm66 && binding_tier >= 3 && heap_tier >= 2
 }
 
