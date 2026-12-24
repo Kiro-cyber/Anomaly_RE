@@ -319,10 +319,10 @@ impl XRayArchive {
 
     /// Look up metadata for a normalized or relative virtual path.
     pub fn get_entry(&self, file_path: &str) -> Option<&ArchiveEntry> {
-        let normalized = file_path
-            .trim_start_matches(['/', '\\'])
-            .replace('/', "\\")
-            .to_ascii_lowercase();
+        // Keep direct archive lookups identical to VFS lookups: aliases, optional
+        // gamedata prefixes, separators, and traversal rejection must share one
+        // canonicalization path or callers observe different archive contents.
+        let normalized = crate::vfs::normalize_virtual_path(file_path).ok()?;
         self.entries.get(&normalized)
     }
 
@@ -503,6 +503,30 @@ pub fn compute_crc32(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_lookup_uses_canonical_vfs_paths_and_rejects_traversal() {
+        let entry = ArchiveEntry {
+            name: "textures\\ui\\cursor.dds".to_string(),
+            uncompressed_size: 1,
+            compressed_size: 1,
+            crc: 0,
+            offset: 0,
+        };
+        let mut entries = HashMap::new();
+        entries.insert(entry.name.to_ascii_lowercase(), entry);
+        let archive = XRayArchive {
+            header: ArchiveHeader::default(),
+            entries,
+        };
+
+        assert!(archive.get_entry("textures/ui/cursor.dds").is_some());
+        assert!(archive.get_entry("gamedata\\textures\\ui\\cursor.dds").is_some());
+        assert!(archive.get_entry("$game_textures$\\ui\\cursor.dds").is_some());
+        assert!(archive.get_entry("textures\\ui\\.\\cursor.dds").is_some());
+        assert!(archive.get_entry("textures\\..\\outside.dds").is_none());
+        assert!(archive.get_entry("$unknown$\\cursor.dds").is_none());
+    }
 
     #[test]
     fn archive_entry_paths_use_vfs_traversal_validation() {
