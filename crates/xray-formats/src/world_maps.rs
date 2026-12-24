@@ -68,21 +68,30 @@ impl LtxQuery for OwnedLtxDocument {
 }
 
 fn parse_f32_3(s: &str) -> Option<[f32; 3]> {
-    let mut it = s
-        .split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .filter_map(|p| p.parse::<f32>().ok());
-    Some([it.next()?, it.next()?, it.next()?])
+    let parts: Vec<_> = s.split(',').map(str::trim).collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let values = [
+        parts[0].parse::<f32>().ok()?,
+        parts[1].parse::<f32>().ok()?,
+        parts[2].parse::<f32>().ok()?,
+    ];
+    values.iter().all(|value| value.is_finite()).then_some(values)
 }
 
 fn parse_f32_4(s: &str) -> Option<[f32; 4]> {
-    let mut it = s
-        .split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .filter_map(|p| p.parse::<f32>().ok());
-    Some([it.next()?, it.next()?, it.next()?, it.next()?])
+    let parts: Vec<_> = s.split(',').map(str::trim).collect();
+    if parts.len() != 4 {
+        return None;
+    }
+    let values = [
+        parts[0].parse::<f32>().ok()?,
+        parts[1].parse::<f32>().ok()?,
+        parts[2].parse::<f32>().ok()?,
+        parts[3].parse::<f32>().ok()?,
+    ];
+    values.iter().all(|value| value.is_finite()).then_some(values)
 }
 
 /// Parse `r, g, b[, a]` integer color matching `CInifile::r_color`: omitted 4th component defaults to `255`.
@@ -750,5 +759,23 @@ label_offset_y = -8.0
         let gpx = world.world_xz_to_global_px("l01_escape", [0.0, 0.0], 2.0, 0.75).unwrap();
         assert!((gpx[0] - 300.0 * 0.75 * 2.0).abs() < 1e-5);
         assert!((gpx[1] - 1500.0 * 2.0).abs() < 1e-5);
+    }
+}
+
+
+#[cfg(test)]
+mod finite_vector_parser_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_malformed_and_wrong_length_vectors() {
+        assert_eq!(parse_f32_3("1, 2, 3"), Some([1.0, 2.0, 3.0]));
+        assert_eq!(parse_f32_4("1, 2, 3, 4"), Some([1.0, 2.0, 3.0, 4.0]));
+        assert!(parse_f32_3("1, NaN, 3").is_none());
+        assert!(parse_f32_3("1, inf, 3").is_none());
+        assert!(parse_f32_3("1, bad, 3").is_none());
+        assert!(parse_f32_3("1,,2,3").is_none());
+        assert!(parse_f32_4("1, 2, 3, -inf").is_none());
+        assert!(parse_f32_4("1, 2, 3, 4, 5").is_none());
     }
 }
