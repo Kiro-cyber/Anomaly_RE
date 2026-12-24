@@ -84,12 +84,15 @@ fn encode_texture_upload_dds(upload: &xray_render_api::TextureUpload) -> Result<
     put(&mut bytes, 16, upload.width);
     let top_size = match upload.format {
         xray_render_api::TextureFormat::Rgba8 | xray_render_api::TextureFormat::Bgra8 =>
-            upload.width.saturating_mul(4),
-        xray_render_api::TextureFormat::R8 => upload.width,
-        xray_render_api::TextureFormat::Bc1 => upload.width.div_ceil(4).saturating_mul(upload.height.div_ceil(4)).saturating_mul(8),
+            u64::from(upload.width) * 4,
+        xray_render_api::TextureFormat::R8 => u64::from(upload.width),
+        xray_render_api::TextureFormat::Bc1 =>
+            u64::from(upload.width.div_ceil(4)) * u64::from(upload.height.div_ceil(4)) * 8,
         xray_render_api::TextureFormat::Bc3 | xray_render_api::TextureFormat::Bc5 | xray_render_api::TextureFormat::Bc7 =>
-            upload.width.div_ceil(4).saturating_mul(upload.height.div_ceil(4)).saturating_mul(16),
+            u64::from(upload.width.div_ceil(4)) * u64::from(upload.height.div_ceil(4)) * 16,
     };
+    let top_size = u32::try_from(top_size)
+        .map_err(|_| Dx12BackendError("texture top mip pitch/linear size exceeds DDS limits".into()))?;
     put(&mut bytes, 20, top_size);
     put(&mut bytes, 28, upload.mip_levels);
     put(&mut bytes, 76, 32);
