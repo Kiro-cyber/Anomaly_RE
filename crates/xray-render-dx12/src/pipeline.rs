@@ -16,8 +16,8 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_SHADER_BYTECODE, D3D12_SHADER_VISIBILITY_ALL, D3D_ROOT_SIGNATURE_VERSION_1_0,
 };
 
-/// 32-bit root constant count matching PushDrawConstants (8 DWORDs / 32 bytes)
-pub const ROOT_CONSTANTS_DWORD_COUNT: u32 = 8;
+/// 32-bit root constant count matching PushDrawConstants (12 DWORDs / 48 bytes)
+pub const ROOT_CONSTANTS_DWORD_COUNT: u32 = 12;
 
 /// Comprehensive graphics pipeline descriptor cache key
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
