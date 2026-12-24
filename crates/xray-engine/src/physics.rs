@@ -238,6 +238,11 @@ impl StalkerController {
             return;
         }
 
+        // Keep state transactional if finite inputs overflow during derived movement math.
+        let previous_velocity = self.velocity;
+        let previous_grounded = self.grounded;
+        let previous_crouching = self.crouching;
+
         // Handle crouch stand-up clearance check before expanding capsule height.
         if crouch_requested {
             self.crouching = true;
@@ -305,14 +310,33 @@ impl StalkerController {
         let desired_dx = self.velocity[0] * dt;
         let desired_dz = self.velocity[2] * dt;
         let desired_dy = self.velocity[1] * dt;
+        let desired_horizontal_dist_sq = desired_dx * desired_dx + desired_dz * desired_dz;
+        if !desired_dx.is_finite()
+            || !desired_dz.is_finite()
+            || !desired_dy.is_finite()
+            || !desired_horizontal_dist_sq.is_finite()
+        {
+            self.velocity = previous_velocity;
+            self.grounded = previous_grounded;
+            self.crouching = previous_crouching;
+            return;
+        }
 
         let Some(bvh) = bvh else {
-            // Free-space step without level collision geometry
-            self.feet_position[0] += desired_dx;
-            self.feet_position[2] += desired_dz;
+            // Free-space step without level collision geometry.
+            let mut next_position = self.feet_position;
+            next_position[0] += desired_dx;
+            next_position[2] += desired_dz;
             if gravity_active {
-                self.feet_position[1] += desired_dy;
+                next_position[1] += desired_dy;
             }
+            if next_position.iter().any(|value| !value.is_finite()) {
+                self.velocity = previous_velocity;
+                self.grounded = previous_grounded;
+                self.crouching = previous_crouching;
+                return;
+            }
+            self.feet_position = next_position;
             return;
         };
 
@@ -868,6 +892,17 @@ mod tests {
 
     fn make_cform(verts: Vec<[f32; 3]>, tris: Vec<CformTriangle>) -> CformModel {
         CformModel::from_parts(verts, tris).expect("build test CformModel")
+    }
+
+    #[test]
+    fn step_rolls_back_when_finite_inputs_overflow_derived_displacement() {
+        let mut controller = StalkerController::default();
+        let initial_position = controller.feet_position;
+        let initial_velocity = controller.velocity;
+        controller.step([1.0, 0.0], f32::MAX, false, true, 2.0, None);
+        assert_eq!(controller.feet_position, initial_position);
+        assert_eq!(controller.velocity, initial_velocity);
+        assert!(!controller.crouching);
     }
 
     #[test]
