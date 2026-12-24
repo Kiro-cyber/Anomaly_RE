@@ -108,6 +108,19 @@ impl RendererBackend for Dx12Backend {
     }
 }
 
+impl std::ops::Deref for Dx12Backend {
+    type Target = Dx12Renderer;
+    fn deref(&self) -> &Self::Target {
+        &self.renderer
+    }
+}
+
+impl std::ops::DerefMut for Dx12Backend {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.renderer
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
