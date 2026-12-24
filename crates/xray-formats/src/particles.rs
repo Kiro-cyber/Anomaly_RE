@@ -817,8 +817,7 @@ impl ParticleActionKind {
             Self::Follow { magnitude, epsilon, max_radius }
             | Self::Gravitate { magnitude, epsilon, max_radius }
             | Self::MatchVelocity { magnitude, epsilon, max_radius }
-            | Self::Scatter { center: _, magnitude, epsilon, max_radius } =>
-                finite(&[*magnitude, *epsilon, *max_radius]),
+                => finite(&[*magnitude, *epsilon, *max_radius]),
             Self::Gravity { direction } => finite(direction),
             Self::Jet { center, acc, magnitude, epsilon, max_radius } =>
                 finite(center) && valid_domain(acc) && finite(&[*magnitude, *epsilon, *max_radius]),
@@ -826,8 +825,11 @@ impl ParticleActionKind {
                 finite(&[*age_limit]),
             Self::OrbitLine { p, axis, magnitude, epsilon, max_radius } =>
                 finite(p) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
-            Self::OrbitPoint { center, magnitude, epsilon, max_radius }
-            | Self::Vortex { center, axis: _, magnitude, epsilon, max_radius } =>
+            Self::OrbitPoint { center, magnitude, epsilon, max_radius } =>
+                finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Vortex { center, axis, magnitude, epsilon, max_radius } =>
+                finite(center) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Scatter { center, magnitude, epsilon, max_radius } =>
                 finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
             Self::RandomAccel { gen_acc } => valid_domain(gen_acc),
             Self::RandomDisplace { gen_disp } => valid_domain(gen_disp),
