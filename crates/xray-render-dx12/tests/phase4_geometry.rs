@@ -58,6 +58,7 @@ unsafe fn transition(
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn phase4_indexed_draw_readback_and_lifetimes() {
     unsafe {
         let mut debug: Option<windows::Win32::Graphics::Direct3D12::ID3D12Debug> = None;
