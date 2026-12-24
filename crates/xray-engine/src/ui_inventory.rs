@@ -2512,7 +2512,8 @@ impl InventoryManager {
             } else {
                 None
             };
-            if let Some(mgr) = alife.as_deref_mut()
+            if weapon_item.source_scoc.is_none()
+                && let Some(mgr) = alife.as_deref_mut()
                 && let Some(entity_id) = source_id.and_then(|id| u16::try_from(id).ok())
                 && let Some(entity) = mgr.entities.get_mut(&entity_id)
                 && entity.parent_id == mgr.host_actor_id.unwrap_or(0)
