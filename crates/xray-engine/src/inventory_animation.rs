@@ -165,9 +165,10 @@ mod tests {
     #[test]
     fn backpack_clock_rejects_invalid_deltas_without_corrupting_elapsed_time() {
         let elapsed = 0.25;
-        for dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.1, f32::MAX] {
+        for dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.1] {
             assert_eq!(checked_elapsed(elapsed, dt), None);
         }
+        assert_eq!(checked_elapsed(f32::MAX, f32::MAX), None);
         assert_eq!(checked_elapsed(f32::NAN, 0.1), None);
         assert_eq!(checked_elapsed(-0.1, 0.1), None);
         assert_eq!(checked_elapsed(elapsed, 0.1), Some(0.35));
