@@ -288,7 +288,11 @@ fn is_safe_rel_path(path: &str) -> bool {
     let normalized = normalize_rel_path(path);
     !normalized.is_empty()
         && !normalized.contains('\0')
-        && !normalized.split('\\').any(|part| part == "..")
+        // Windows strips trailing spaces/dots from path components, so reject
+        // spellings such as ".. " and "... ." as traversal too.
+        && !normalized
+            .split('\\')
+            .any(|part| part.trim_end_matches(|ch| ch == ' ' || ch == '.') == "..")
         && !normalized.split('\\').next().is_some_and(|part| part.contains(':'))
 }
 
@@ -359,6 +363,14 @@ mod tests {
         assert_eq!(sources.len(), 2);
         assert!(sources.iter().any(|source| source.virtual_path == "safe.ltx"));
         assert!(!sources.iter().any(|source| source.text.contains("escaped")));
+    }
+
+    #[test]
+    fn include_path_guard_rejects_windows_dot_space_traversal() {
+        assert!(!is_safe_rel_path(".. \\outside.ltx"));
+        assert!(!is_safe_rel_path("... .\\outside.ltx"));
+        assert!(!is_safe_rel_path("C:\\outside.ltx"));
+        assert!(is_safe_rel_path("configs\\system.ltx"));
     }
 
     #[test]
