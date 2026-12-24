@@ -3942,5 +3942,15 @@ mod particle_numeric_validation_tests {
         action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
         action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
         assert!(parse_compiled_action_list(&action_bytes).is_err());
+
+        let mut frame_bytes = Vec::new();
+        frame_bytes.extend_from_slice(&f32::NAN.to_le_bytes());
+        frame_bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        frame_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        frame_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        frame_bytes.extend_from_slice(&8i32.to_le_bytes());
+        frame_bytes.extend_from_slice(&16i32.to_le_bytes());
+        frame_bytes.extend_from_slice(&24.0f32.to_le_bytes());
+        assert!(ParticleSpriteFrame::read_binary(&mut ByteCursor::new(&frame_bytes)).is_err());
     }
 }
