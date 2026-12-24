@@ -16,6 +16,7 @@ The supplied archive is a Rust workspace with these crates:
 - `xray-core`: LTX/DLTX parsing and configuration resolution.
 - `xray-vfs`: `.db*` / `.xdb*` virtual filesystem and game-data layering.
 - `xray-formats`: parsers/codecs for a range of X-Ray asset and save formats.
+- `xray-render-api`: renderer-neutral frame, mesh, material, light and UI contracts.
 - `xray-render-dx12`: the primary DirectX 12 renderer crate; `xray-render-dx11` is a separate additional backend crate.
 - `xray-audio`: audio decoding/mixing and Windows WASAPI output.
 - `xray-net`: networking.
