@@ -2346,6 +2346,17 @@ fn parse_treedef2(data: &[u8]) -> Result<OgfTreeDef, FormatError> {
         hemi: cur.read_f32()? * 0.5,
         sun: cur.read_f32()? * 0.5,
     };
+    if xform.iter().flatten().any(|value| !value.is_finite())
+        || c_scale.rgb.iter().chain(c_bias.rgb.iter()).any(|value| !value.is_finite())
+        || !c_scale.hemi.is_finite()
+        || !c_scale.sun.is_finite()
+        || !c_bias.hemi.is_finite()
+        || !c_bias.sun.is_finite()
+    {
+        return Err(FormatError::InvalidValue(
+            "OGF tree definition contains a non-finite value",
+        ));
+    }
     Ok(OgfTreeDef {
         xform,
         c_scale,
@@ -4419,6 +4430,18 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod ogf_tree_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_tree_transform_and_lighting() {
+        let mut bytes = vec![0u8; OGF_TREEDEF2_SIZE];
+        bytes[..4].copy_from_slice(&f32::INFINITY.to_le_bytes());
+        assert!(parse_treedef2(&bytes).is_err());
+    }
+}
 
 #[cfg(test)]
 mod ogf_lod_numeric_validation_tests {
