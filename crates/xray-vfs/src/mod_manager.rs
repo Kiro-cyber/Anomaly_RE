@@ -302,13 +302,18 @@ pub fn mount_game_with_mods(
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_mod_tree() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "anomaly_mod_test_{}",
-            std::process::id()
+            "anomaly_mod_test_{}_{}",
+            std::process::id(),
+            nonce
         ));
-        let _ = fs::remove_dir_all(&root);
         let mod_a = root.join("mods").join("MCM_test");
         fs::create_dir_all(mod_a.join("gamedata").join("configs")).unwrap();
         let mut f = fs::File::create(mod_a.join("gamedata").join("configs").join("mcm.ltx")).unwrap();
