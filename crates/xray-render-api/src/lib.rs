@@ -473,6 +473,12 @@ impl FrameSubmit {
             {
                 return Err(FrameValidationError("skinned mesh contains non-finite vertex, transform, or material data"));
             }
+            if mesh.material.as_ref().is_some_and(|material| {
+                material.diffuse_vpath.as_deref().is_some_and(|path| path.trim().is_empty())
+                    || material.bump_vpath.as_deref().is_some_and(|path| path.trim().is_empty())
+            }) {
+                return Err(FrameValidationError("skinned mesh material contains an empty texture path"));
+            }
             let vertex_count = mesh.vertices_xyz.len();
             if vertex_count < 3 {
                 return Err(FrameValidationError("skinned mesh must contain at least three vertices"));
@@ -766,6 +772,21 @@ mod tests {
             ..Default::default()
         };
         assert!(bad_material.validate().unwrap_err().to_string().contains("material"));
+
+        let bad_skinned_material = FrameSubmit {
+            skinned_meshes: vec![SkinnedMeshPacket {
+                mesh: MeshPacket {
+                    vertices_xyz: vec![[0.0; 3]; 3],
+                    material: Some(MaterialDesc { bump_vpath: Some(" ".into()), ..Default::default() }),
+                    ..Default::default()
+                },
+                bone_matrices: vec![CameraFrame::identity().view],
+                bone_indices: vec![[0; 4]; 3],
+                bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+            }],
+            ..Default::default()
+        };
+        assert!(bad_skinned_material.validate().unwrap_err().to_string().contains("skinned mesh material"));
     }
 
     #[test]
