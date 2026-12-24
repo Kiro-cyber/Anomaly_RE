@@ -321,7 +321,7 @@ impl RendererBackend for Dx12Backend {
                 let texture = self.renderer.get_texture(path)
                     .ok_or_else(|| Dx12BackendError(format!("UI texture '{}' is not loaded in the DX12 texture registry", path)))?;
                 self.renderer.ui_draw_textured_rect(
-                    [rect.x, rect.y, rect.w, rect.h], [0.0, 0.0, 1.0, 1.0],
+                    [rect.x, rect.y, rect.w, rect.h], rect.uv_rect,
                     texture.descriptor_index, rect.color,
                 );
             } else {
