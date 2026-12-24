@@ -195,6 +195,13 @@ pub struct XRayArchive {
     pub entries: HashMap<String, ArchiveEntry>,
 }
 
+/// Canonicalize archive table paths with the same traversal and alias rules as
+/// normal VFS lookups. Archive metadata is untrusted input just like a request path.
+fn normalize_archive_entry_path(path: &str) -> Result<String, VfsError> {
+    crate::vfs::normalize_virtual_path(path)
+        .map_err(|_| VfsError::InvalidPath(path.to_string()))
+}
+
 impl XRayArchive {
     /// Parse archive chunk structure: optional Chunk 666 (header INI) and Chunk 1 (file table),
     /// transparently decompressing `CFS_CompressMark` (LZHuf) chunks if flagged.
@@ -281,6 +288,7 @@ impl XRayArchive {
             } else {
                 format!("{prefix}{trimmed_name}")
             };
+            let full_name = normalize_archive_entry_path(&full_name)?;
 
             let offset =
                 u32::from_le_bytes(record[12 + name_len..16 + name_len].try_into().unwrap()) as usize;
@@ -491,6 +499,24 @@ pub fn compute_crc32(data: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_entry_paths_use_vfs_traversal_validation() {
+        assert_eq!(
+            normalize_archive_entry_path("textures\\ui\\cursor.dds").unwrap(),
+            "textures\\ui\\cursor.dds"
+        );
+        for path in [
+            "..\\outside.ltx",
+            ".. \\outside.ltx",
+            "C:\\outside.ltx",
+            "configs\\bad:name.ltx",
+        ] {
+            assert!(normalize_archive_entry_path(path).is_err(), "accepted {path}");
+        }
+    }
+
     use super::*;
     use crate::lzhuf::compress_lzhuf;
 
