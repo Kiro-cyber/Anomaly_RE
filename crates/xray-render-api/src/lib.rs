@@ -142,6 +142,79 @@ pub enum TextureFormat {
     Bc7,
 }
 
+impl TextureUpload {
+    /// Validate dimensions, mip-chain length and the exact tightly-packed byte count.
+    pub fn validate(&self) -> Result<(), TextureUploadError> {
+        if self.width == 0 || self.height == 0 {
+            return Err(TextureUploadError::ZeroDimensions);
+        }
+        if self.mip_levels == 0 {
+            return Err(TextureUploadError::ZeroMipLevels);
+        }
+        let max_mips = 32 - self.width.max(self.height).leading_zeros();
+        if self.mip_levels > max_mips {
+            return Err(TextureUploadError::TooManyMipLevels {
+                supplied: self.mip_levels,
+                maximum: max_mips,
+            });
+        }
+
+        let mut expected = 0usize;
+        let (block_bytes, bytes_per_pixel) = match self.format {
+            TextureFormat::Rgba8 | TextureFormat::Bgra8 => (0usize, 4usize),
+            TextureFormat::R8 => (0, 1),
+            TextureFormat::Bc1 => (8, 0),
+            TextureFormat::Bc3 | TextureFormat::Bc5 | TextureFormat::Bc7 => (16, 0),
+        };
+        let (mut width, mut height) = (self.width, self.height);
+        for _ in 0..self.mip_levels {
+            let level_bytes = if block_bytes != 0 {
+                let blocks_w = (width as usize).div_ceil(4);
+                let blocks_h = (height as usize).div_ceil(4);
+                blocks_w.checked_mul(blocks_h).and_then(|n| n.checked_mul(block_bytes))
+            } else {
+                (width as usize).checked_mul(height as usize)
+                    .and_then(|n| n.checked_mul(bytes_per_pixel))
+            }.ok_or(TextureUploadError::SizeOverflow)?;
+            expected = expected.checked_add(level_bytes).ok_or(TextureUploadError::SizeOverflow)?;
+            width = (width / 2).max(1);
+            height = (height / 2).max(1);
+        }
+        if self.pixels.len() != expected {
+            return Err(TextureUploadError::InvalidByteLength {
+                expected,
+                actual: self.pixels.len(),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextureUploadError {
+    ZeroDimensions,
+    ZeroMipLevels,
+    TooManyMipLevels { supplied: u32, maximum: u32 },
+    SizeOverflow,
+    InvalidByteLength { expected: usize, actual: usize },
+}
+
+impl std::fmt::Display for TextureUploadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ZeroDimensions => write!(f, "texture dimensions must be non-zero"),
+            Self::ZeroMipLevels => write!(f, "texture must contain at least one mip level"),
+            Self::TooManyMipLevels { supplied, maximum } =>
+                write!(f, "texture has {supplied} mip levels; maximum for dimensions is {maximum}"),
+            Self::SizeOverflow => write!(f, "texture upload byte size overflow"),
+            Self::InvalidByteLength { expected, actual } =>
+                write!(f, "texture upload has {actual} bytes; expected {expected}"),
+        }
+    }
+}
+
+impl std::error::Error for TextureUploadError {}
+
 #[derive(Clone, Debug, Default)]
 pub struct UiDrawPacket {
     pub x: f32,
@@ -229,6 +302,37 @@ mod tests {
             fn present(&mut self) -> Result<(), Self::Error> { Ok(()) }
         }
         accepts_runtime_backend(&mut Mock);
+    }
+
+    #[test]
+    fn texture_upload_validation_checks_uncompressed_and_block_compressed_mips() {
+        let rgba = TextureUpload {
+            width: 4, height: 2, mip_levels: 2, format: TextureFormat::Rgba8,
+            pixels: vec![0; 40], ..Default::default()
+        };
+        assert_eq!(rgba.validate(), Ok(()));
+        let bc1 = TextureUpload {
+            width: 5, height: 5, mip_levels: 2, format: TextureFormat::Bc1,
+            // 2x2 BC1 blocks at 5x5, then one 2x2 block at 2x2.
+            pixels: vec![0; 40], ..Default::default()
+        };
+        assert_eq!(bc1.validate(), Ok(()));
+    }
+
+    #[test]
+    fn texture_upload_validation_rejects_bad_dimensions_mips_and_lengths() {
+        let zero = TextureUpload { width: 0, height: 4, mip_levels: 1, ..Default::default() };
+        assert_eq!(zero.validate(), Err(TextureUploadError::ZeroDimensions));
+        let too_many = TextureUpload {
+            width: 2, height: 2, mip_levels: 3, format: TextureFormat::R8,
+            pixels: vec![0; 5], ..Default::default()
+        };
+        assert!(matches!(too_many.validate(), Err(TextureUploadError::TooManyMipLevels { .. })));
+        let short = TextureUpload {
+            width: 2, height: 2, mip_levels: 1, format: TextureFormat::R8,
+            pixels: vec![0; 3], ..Default::default()
+        };
+        assert_eq!(short.validate(), Err(TextureUploadError::InvalidByteLength { expected: 4, actual: 3 }));
     }
 
     #[test]
