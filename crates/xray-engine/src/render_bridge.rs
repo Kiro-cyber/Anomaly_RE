@@ -272,7 +272,11 @@ fn classify_dynamic_visibility(
     // Offscreen models can cast visible shadows. Query the sun's caster volume
     // for each cascade, like r_dsgraph_render_subspace in render_sun_cascade.
     let shadows = std::array::from_fn(|cascade| {
-        sun_plan.is_some_and(|plan| plan.slots[cascade].cull_frustum.test_sphere(position, ENTITY_RADIUS))
+        sun_plan.is_some_and(|plan| {
+            plan.slots
+                .get(cascade)
+                .is_some_and(|slot| slot.cull_frustum.test_sphere(position, ENTITY_RADIUS))
+        })
     });
     (camera || shadows.into_iter().any(|visible| visible))
         .then_some(DynamicVisibility { camera, shadows })
@@ -362,6 +366,39 @@ struct HudDrawBatch {
     camera: CameraConstants,
     transforms: Vec<XRayMatrix>,
     draws: Vec<HudDrawItem>,
+}
+
+#[cfg(test)]
+#[test]
+fn dynamic_visibility_tolerates_incomplete_cascade_plans() {
+    use xray_formats::hom::Plane;
+
+    let camera = FirstPersonCamera::new(1280, 720);
+    let mut plan = build_3split_csm_atlas(
+        &SunCascadeConfig::default(),
+        camera.position,
+        camera.forward(),
+        &camera.view_matrix(),
+        &camera.projection_matrix(),
+        [0.0, 400.0, -300.0],
+        [0.0, -0.8, 0.6],
+        1024,
+        CsmAtlasPacking::Row3x1,
+        0.1,
+        false,
+    ).unwrap();
+    plan.slots.truncate(1);
+    plan.slots[0].cull_frustum = ClipFrustum {
+        planes: vec![Plane { n: [1.0, 0.0, 0.0], d: 0.0 }],
+    };
+
+    let visibility = classify_dynamic_visibility(
+        [8.0, 1.0, 15.0],
+        camera.position,
+        &plan.slots[0].cull_frustum,
+        Some(&plan),
+    ).unwrap();
+    assert_eq!(visibility.shadows, [false, false, false]);
 }
 
 #[cfg(test)]
