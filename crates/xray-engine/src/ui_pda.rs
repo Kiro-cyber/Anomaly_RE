@@ -233,8 +233,12 @@ impl PdaManager {
     /// Project a 3D world position onto normalized `[u, v]` in `[0.0, 1.0]` using `WorldMapsConfig`
     /// when loaded for `level_name`, or `fallback_bounds` `[min_x, min_z, max_x, max_z]`.
     pub fn project_world_to_uv(&self, level_name: &str, world_pos: [f32; 3]) -> [f32; 2] {
+        if world_pos.iter().any(|value| !value.is_finite()) {
+            return [0.5, 0.5];
+        }
         if let Some(maps) = &self.world_maps
             && let Some(uv) = maps.world_xz_to_level_uv(level_name, [world_pos[0], world_pos[2]])
+            && uv.iter().all(|value| value.is_finite())
         {
             return [uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)];
         }
@@ -257,6 +261,9 @@ impl PdaManager {
     ) {
         self.blips.clear();
         self.quests.clear();
+        if cam_pos.iter().any(|value| !value.is_finite()) || !cam_yaw.is_finite() {
+            return;
+        }
 
         // Update dynamic fallback bounds so synthetic / minimal test scenes frame all blips cleanly
         let mut min_x = cam_pos[0] - 80.0;
@@ -265,13 +272,16 @@ impl PdaManager {
         let mut max_z = cam_pos[2] + 80.0;
         if let Some(mgr) = alife {
             for peer in mgr.remote_peers.values() {
+                if peer.position.iter().any(|value| !value.is_finite()) || !peer.yaw.is_finite() {
+                    continue;
+                }
                 min_x = min_x.min(peer.position[0] - 25.0);
                 max_x = max_x.max(peer.position[0] + 25.0);
                 min_z = min_z.min(peer.position[2] - 25.0);
                 max_z = max_z.max(peer.position[2] + 25.0);
             }
             for ent in mgr.entities.values() {
-                if ent.online {
+                if ent.online && ent.position.iter().all(|value| value.is_finite()) {
                     min_x = min_x.min(ent.position[0] - 25.0);
                     max_x = max_x.max(ent.position[0] + 25.0);
                     min_z = min_z.min(ent.position[2] - 25.0);
@@ -297,6 +307,9 @@ impl PdaManager {
 
         // 2. Co-op peer blips
         for peer in mgr.remote_peers.values() {
+            if peer.position.iter().any(|value| !value.is_finite()) || !peer.yaw.is_finite() {
+                continue;
+            }
             self.blips.push(MapBlip {
                 id: peer.entity_id,
                 label: if peer.nickname.is_empty() {
@@ -313,7 +326,10 @@ impl PdaManager {
 
         // 3. Nearby friendly Stalkers & Traders
         for ent in mgr.entities.values() {
-            if !ent.online {
+            if !ent.online
+                || ent.position.iter().any(|value| !value.is_finite())
+                || !ent.angle[1].is_finite()
+            {
                 continue;
             }
             match ent.role {
@@ -372,6 +388,7 @@ impl PdaManager {
 
             if t.map_object_id != INVALID_OBJECT_ID
                 && let Some(target_ent) = mgr.entities.get(&t.map_object_id)
+                && target_ent.position.iter().all(|value| value.is_finite())
             {
                 self.blips.push(MapBlip {
                     id: target_ent.id,
@@ -689,6 +706,46 @@ fn point_in_rect(px: f32, py: f32, rect: [f32; 4]) -> bool {
 // ============================================================================
 // Unit Tests
 // ============================================================================
+
+#[cfg(test)]
+mod invalid_world_transform_tests {
+    use super::*;
+
+    #[test]
+    fn pda_map_projection_and_blips_ignore_non_finite_world_transforms() {
+        let mut pda = PdaManager::new();
+        assert_eq!(pda.project_world_to_uv("test", [f32::NAN, 0.0, 0.0]), [0.5, 0.5]);
+
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 8,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "broken".to_string(),
+            section: "stalker".to_string(),
+            role: EntityRole::Stalker,
+            kind: xray_formats::scop::ScopAlifeKind::Stalker,
+            position: [f32::INFINITY, 0.0, 1.0],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        pda.sync_from_world_state("test", [0.0; 3], 0.0, Some(&alife));
+        assert!(pda.blips.iter().all(|blip| blip.uv.iter().all(|value| value.is_finite())));
+        assert!(pda.blips.iter().all(|blip| blip.id != 8));
+
+        pda.sync_from_world_state("test", [f32::NAN, 0.0, 0.0], 0.0, Some(&alife));
+        assert!(pda.blips.is_empty());
+    }
+}
 
 #[cfg(test)]
 mod tests {
