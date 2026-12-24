@@ -422,9 +422,10 @@ mod tests {
         assert!(validate_frame(&light).unwrap_err().to_string().contains("light"));
     }
     #[test]
-    fn rejects_ui_skinning_particles_and_texture_uploads_until_supported() {
-        let ui = FrameSubmit { ui: vec![xray_render_api::UiDrawPacket::default()], ..Default::default() };
-        assert!(validate_frame(&ui).unwrap_err().to_string().contains("UI"));
+    fn accepts_supported_ui_skinning_particles_and_texture_uploads() {
+        let ui = FrameSubmit { ui: vec![xray_render_api::UiDrawPacket { w: 12.0, h: 8.0, ..Default::default() }], ..Default::default() };
+        assert!(validate_frame(&ui).is_ok());
+
         let skin = FrameSubmit {
             skinned_meshes: vec![xray_render_api::SkinnedMeshPacket {
                 mesh: MeshPacket { vertices_xyz: vec![[0.0,0.0,0.0];3], indices: vec![0,1,2], ..Default::default() },
@@ -435,10 +436,17 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_frame(&skin).is_ok());
+
         let particle = FrameSubmit { particles: vec![Default::default()], ..Default::default() };
-        assert!(validate_frame(&particle).unwrap_err().to_string().contains("particles"));
-        let texture = FrameSubmit { texture_uploads: vec![xray_render_api::TextureUpload { width:1,height:1,pixels:vec![0;4],..Default::default() }], ..Default::default() };
-        assert!(validate_frame(&texture).unwrap_err().to_string().contains("texture uploads"));
+        assert!(validate_frame(&particle).is_ok());
+
+        let texture = FrameSubmit {
+            texture_uploads: vec![xray_render_api::TextureUpload {
+                width:1, height:1, mip_levels:1, pixels:vec![0;4], ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&texture).is_ok());
     }
     #[test]
     fn light_roundtrip_preserves_fields() {
