@@ -292,9 +292,25 @@ impl SoundOcclusionMesh {
     }
 
     pub fn from_polygons(version: u32, polygons: Vec<SomPolygon>) -> Result<Self, FormatError> {
-        let mut vertices = Vec::with_capacity(polygons.len() * 3);
-        let mut triangles = Vec::with_capacity(polygons.len() * 2);
-        let mut tri_transmission = Vec::with_capacity(polygons.len() * 2);
+        if polygons.len() > (u32::MAX as usize) / 3 {
+            return Err(FormatError::InvalidValue(
+                "sound occlusion polygon count exceeds the u32 vertex index space",
+            ));
+        }
+        for poly in &polygons {
+            if poly.verts.iter().flatten().any(|value| !value.is_finite())
+                || !poly.occ.is_finite()
+            {
+                return Err(FormatError::InvalidValue(
+                    "sound occlusion polygon contains non-finite data",
+                ));
+            }
+        }
+        let vertex_count = polygons.len().checked_mul(3).ok_or(FormatError::UnexpectedEof)?;
+        let triangle_count = polygons.len().checked_mul(2).ok_or(FormatError::UnexpectedEof)?;
+        let mut vertices = Vec::with_capacity(vertex_count);
+        let mut triangles = Vec::with_capacity(triangle_count);
+        let mut tri_transmission = Vec::with_capacity(triangle_count);
 
         for poly in &polygons {
             let base = vertices.len() as u32;
@@ -374,7 +390,20 @@ impl LevelSoundEnv {
         let vc = fc.read_u32()? as usize;
         let tc = fc.read_u32()? as usize;
         let _ = fc.read_bytes(24)?;
-        let _ = fc.read_bytes(vc * 12)?;
+        let vertex_bytes = vc.checked_mul(12).ok_or(FormatError::UnexpectedEof)?;
+        let triangle_bytes = tc.checked_mul(16).ok_or(FormatError::UnexpectedEof)?;
+        let required_bytes = vertex_bytes
+            .checked_add(triangle_bytes)
+            .ok_or(FormatError::UnexpectedEof)?;
+        if required_bytes > fc.remaining() {
+            return Err(FormatError::UnexpectedEof);
+        }
+        let _ = fc.read_bytes(vertex_bytes)?;
+        if tc > fc.remaining() / 16 {
+            return Err(FormatError::InvalidValue(
+                "level.snd_env triangle count exceeds available CFORM data",
+            ));
+        }
         let mut env_pairs = Vec::with_capacity(tc);
         for _ in 0..tc {
             let _ = fc.read_bytes(12)?;
