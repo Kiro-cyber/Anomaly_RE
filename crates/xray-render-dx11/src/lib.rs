@@ -4,12 +4,14 @@
 
 use xray_render_api::{FrameSubmit, RendererBackend};
 
+mod depth;
 mod device;
 mod mesh;
 mod pipeline;
 mod scene;
 mod swapchain;
 
+pub use depth::{DepthDesc, DepthTarget};
 pub use device::{Dx11Device, Dx11Error};
 pub use mesh::UploadedMesh;
 pub use pipeline::{FrameConstants, PipelineDesc, PrimitiveTopology, VERTEX_STRIDE};
