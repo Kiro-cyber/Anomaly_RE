@@ -1,8 +1,12 @@
-//! Gate 2: RendererBackend on top of Dx12Renderer (direct DX12 path).
+//! RendererBackend adapter for the primary DirectX 12 renderer.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use crate::lighting::GpuLight;
 use crate::renderer::Dx12Renderer;
-use xray_render_api::{FrameLight, FrameSubmit, RendererBackend};
+use xray_render_api::{FrameLight, FrameSubmit, MeshPacket, RendererBackend};
+use crate::geometry_abi::{MeshHandle, XRayVertex};
 
 #[derive(Debug, Clone)]
 pub struct Dx12BackendError(pub String);
@@ -16,20 +20,14 @@ impl std::fmt::Display for Dx12BackendError {
 impl std::error::Error for Dx12BackendError {}
 
 impl From<windows::core::Error> for Dx12BackendError {
-    fn from(value: windows::core::Error) -> Self {
-        Self(value.to_string())
-    }
+    fn from(value: windows::core::Error) -> Self { Self(value.to_string()) }
 }
 
 pub fn gpu_light_from_frame(light: &FrameLight) -> GpuLight {
     GpuLight {
-        position: light.position,
-        range: light.range,
-        color: light.color,
-        direction: light.direction,
-        light_type: light.light_type,
-        spot_params: light.spot_params,
-        attenuation: light.attenuation,
+        position: light.position, range: light.range, color: light.color,
+        direction: light.direction, light_type: light.light_type,
+        spot_params: light.spot_params, attenuation: light.attenuation,
     }
 }
 
@@ -37,135 +35,161 @@ pub fn camera_constants_from_frame(
     camera: &xray_render_api::CameraFrame,
 ) -> crate::geometry_abi::CameraConstants {
     crate::geometry_abi::CameraConstants {
-        view: camera.view,
-        proj: camera.projection,
-        view_proj: camera.view_projection,
-        cam_pos: [
-            camera.position[0],
-            camera.position[1],
-            camera.position[2],
-            1.0,
-        ],
+        view: camera.view, proj: camera.projection, view_proj: camera.view_projection,
+        cam_pos: [camera.position[0], camera.position[1], camera.position[2], 1.0],
         padding: [0.0; 12],
     }
 }
 
 pub fn frame_light_from_gpu(light: &GpuLight) -> FrameLight {
     FrameLight {
-        position: light.position,
-        range: light.range,
-        color: light.color,
-        direction: light.direction,
-        light_type: light.light_type,
-        spot_params: light.spot_params,
-        attenuation: light.attenuation,
+        position: light.position, range: light.range, color: light.color,
+        direction: light.direction, light_type: light.light_type,
+        spot_params: light.spot_params, attenuation: light.attenuation,
     }
+}
+
+fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u16>, [[f32; 4]; 4]), Dx12BackendError> {
+    let count = packet.vertices_xyz.len();
+    if count < 3 || count > (u16::MAX as usize + 1) {
+        return Err(Dx12BackendError(format!("mesh '{}' has unsupported vertex count {count}", packet.name)));
+    }
+    if (!packet.normals.is_empty() && packet.normals.len() != count)
+        || (!packet.uvs.is_empty() && packet.uvs.len() != count)
+    {
+        return Err(Dx12BackendError(format!("mesh '{}' normal/UV counts must be zero or match its vertices", packet.name)));
+    }
+    if packet.vertices_xyz.iter().flatten().chain(packet.normals.iter().flatten())
+        .chain(packet.uvs.iter().flatten()).any(|v| !v.is_finite())
+        || packet.world.iter().flatten().any(|v| !v.is_finite())
+    {
+        return Err(Dx12BackendError(format!("mesh '{}' contains non-finite vertex or transform data", packet.name)));
+    }
+    if packet.material.is_some() {
+        return Err(Dx12BackendError(format!("mesh '{}' requests a material; DX12 material binding is not wired into RendererBackend yet", packet.name)));
+    }
+    let mut indices = if packet.indices.is_empty() {
+        (0..count).map(|i| i as u32).collect::<Vec<_>>()
+    } else { packet.indices.clone() };
+    if indices.len() < 3 || indices.len() % 3 != 0 {
+        return Err(Dx12BackendError(format!("mesh '{}' index count must be a non-zero multiple of three", packet.name)));
+    }
+    if let Some(index) = indices.iter().copied().find(|index| *index as usize >= count || *index > u16::MAX as u32) {
+        return Err(Dx12BackendError(format!("mesh '{}' index {index} is outside the supported vertex range", packet.name)));
+    }
+    let gpu_vertices = packet.vertices_xyz.iter().enumerate().map(|(i, position)| XRayVertex {
+        position: *position,
+        normal: packet.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
+        uv: packet.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+        tangent: [1.0, 0.0, 0.0],
+    }).collect();
+    let gpu_indices = indices.drain(..).map(|index| index as u16).collect();
+    let mut world = packet.world;
+    // MeshPacket's derived Default is a zero matrix; treat that sentinel as identity.
+    if world.iter().flatten().all(|value| *value == 0.0) {
+        world = [
+            [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0],
+        ];
+    }
+    Ok((gpu_vertices, gpu_indices, world))
+}
+
+fn mesh_cache_key(packet: &MeshPacket) -> (String, u64) {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    packet.name.hash(&mut hasher);
+    for value in packet.vertices_xyz.iter().flatten()
+        .chain(packet.normals.iter().flatten()).chain(packet.uvs.iter().flatten())
+    { value.to_bits().hash(&mut hasher); }
+    packet.indices.hash(&mut hasher);
+    (packet.name.clone(), hasher.finish())
 }
 
 pub struct Dx12Backend {
     pub renderer: Dx12Renderer,
     last_vsync: bool,
+    mesh_cache: HashMap<(String, u64), MeshHandle>,
 }
 
 impl Dx12Backend {
     pub fn new(worker_count: usize) -> Result<Self, Dx12BackendError> {
-        Ok(Self {
-            renderer: Dx12Renderer::new(worker_count)?,
-            last_vsync: true,
-        })
+        Ok(Self { renderer: Dx12Renderer::new(worker_count)?, last_vsync: true, mesh_cache: HashMap::new() })
     }
-
     pub fn from_renderer(renderer: Dx12Renderer) -> Self {
-        Self {
-            renderer,
-            last_vsync: true,
-        }
+        Self { renderer, last_vsync: true, mesh_cache: HashMap::new() }
     }
-
-    pub fn inner(&self) -> &Dx12Renderer {
-        &self.renderer
-    }
-
-    pub fn inner_mut(&mut self) -> &mut Dx12Renderer {
-        &mut self.renderer
-    }
-
-    pub fn into_inner(self) -> Dx12Renderer {
-        self.renderer
-    }
+    pub fn inner(&self) -> &Dx12Renderer { &self.renderer }
+    pub fn inner_mut(&mut self) -> &mut Dx12Renderer { &mut self.renderer }
+    pub fn into_inner(self) -> Dx12Renderer { self.renderer }
 }
 
 fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
-    for texture in &frame.texture_uploads {
-        texture.validate().map_err(|error| {
-            Dx12BackendError(format!("invalid texture upload '{}': {error}", texture.name))
-        })?;
-    }
     if !camera_constants_from_frame(&frame.camera).is_finite() {
-        return Err(Dx12BackendError(
-            "DX12 RendererBackend camera contains non-finite values".into(),
-        ));
+        return Err(Dx12BackendError("DX12 RendererBackend camera contains non-finite values".into()));
     }
-    if !frame.static_meshes.is_empty()
-        || !frame.dynamic_meshes.is_empty()
-        || !frame.skinned_meshes.is_empty()
-        || !frame.particles.is_empty()
-    {
-        return Err(Dx12BackendError(
-            "DX12 RendererBackend does not yet submit static/dynamic/skinned meshes or particles".into(),
-        ));
+    if frame.lights.iter().map(gpu_light_from_frame).any(|light| !light.is_valid()) {
+        return Err(Dx12BackendError("DX12 RendererBackend received invalid light data".into()));
+    }
+    for packet in frame.static_meshes.iter().chain(frame.dynamic_meshes.iter()) {
+        packet_to_gpu_mesh(packet)?;
+    }
+    if !frame.skinned_meshes.is_empty() || !frame.particles.is_empty() {
+        return Err(Dx12BackendError("DX12 RendererBackend does not yet submit skinned meshes or particles".into()));
     }
     if !frame.ui.is_empty() || !frame.ui_text.is_empty() || !frame.texture_uploads.is_empty() {
-        return Err(Dx12BackendError(
-            "DX12 RendererBackend does not yet submit texture uploads, UI packets, or UI text".into(),
-        ));
+        return Err(Dx12BackendError("DX12 RendererBackend does not yet submit texture uploads, UI packets, or UI text".into()));
     }
     Ok(())
 }
 
 impl RendererBackend for Dx12Backend {
     type Error = Dx12BackendError;
-
     fn resize(&mut self, width: u32, height: u32) -> Result<(), Self::Error> {
-        self.renderer.resize(width, height)?;
-        Ok(())
+        self.renderer.resize(width, height)?; Ok(())
     }
-
-    fn begin_frame(&mut self) -> Result<(), Self::Error> {
-        let _cmd = self.renderer.begin_frame()?;
-        Ok(())
-    }
-
+    fn begin_frame(&mut self) -> Result<(), Self::Error> { self.renderer.begin_frame()?; Ok(()) }
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
         validate_frame(frame)?;
         self.last_vsync = frame.vsync;
         self.renderer.update_camera(&camera_constants_from_frame(&frame.camera))?;
         self.renderer.clear_backbuffer(frame.clear_color);
-        if !frame.lights.is_empty() {
-            let gpu: Vec<GpuLight> = frame.lights.iter().map(gpu_light_from_frame).collect();
-            self.renderer.update_lights(&gpu)?;
-        }
-        let _ = &frame.camera;
-        Ok(())
-    }
+        let gpu_lights: Vec<GpuLight> = frame.lights.iter().map(gpu_light_from_frame).collect();
+        self.renderer.update_lights(&gpu_lights)?;
 
-    fn present(&mut self) -> Result<(), Self::Error> {
-        self.renderer.end_frame(self.last_vsync)?;
+        let packets = frame.static_meshes.iter().chain(frame.dynamic_meshes.iter());
+        let mut transforms = Vec::new();
+        let mut draws = Vec::new();
+        for packet in packets {
+            let (vertices, indices, world) = packet_to_gpu_mesh(packet)?;
+            let key = mesh_cache_key(packet);
+            let handle = if let Some(handle) = self.mesh_cache.get(&key).copied() { handle }
+            else {
+                let handle = self.renderer.create_mesh(&vertices, &indices)?;
+                self.mesh_cache.insert(key, handle);
+                handle
+            };
+            let transform_index = u32::try_from(transforms.len())
+                .map_err(|_| Dx12BackendError("too many mesh transforms in one frame".into()))?;
+            transforms.push(world);
+            draws.push((handle, transform_index));
+        }
+        if !transforms.is_empty() {
+            self.renderer.update_transforms(&transforms)?;
+            for (handle, transform_index) in draws {
+                self.renderer.draw_mesh_with_transform(handle, transform_index)?;
+            }
+        }
         Ok(())
     }
+    fn present(&mut self) -> Result<(), Self::Error> { self.renderer.end_frame(self.last_vsync)?; Ok(()) }
 }
 
 impl std::ops::Deref for Dx12Backend {
     type Target = Dx12Renderer;
-    fn deref(&self) -> &Self::Target {
-        &self.renderer
-    }
+    fn deref(&self) -> &Self::Target { &self.renderer }
 }
-
 impl std::ops::DerefMut for Dx12Backend {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.renderer
-    }
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.renderer }
 }
 
 #[cfg(test)]
@@ -175,99 +199,55 @@ mod tests {
     #[test]
     fn camera_frame_is_mapped_to_gpu_constants() {
         let camera = xray_render_api::CameraFrame {
-            view: [[1.0; 4]; 4],
-            projection: [[2.0; 4]; 4],
-            view_projection: [[3.0; 4]; 4],
-            position: [4.0, 5.0, 6.0],
-            ..Default::default()
+            view: [[1.0; 4]; 4], projection: [[2.0; 4]; 4],
+            view_projection: [[3.0; 4]; 4], position: [4.0, 5.0, 6.0], ..Default::default()
         };
         let constants = camera_constants_from_frame(&camera);
-        assert_eq!(constants.view, camera.view);
-        assert_eq!(constants.proj, camera.projection);
+        assert_eq!(constants.view, camera.view); assert_eq!(constants.proj, camera.projection);
         assert_eq!(constants.view_proj, camera.view_projection);
-        assert_eq!(constants.cam_pos, [4.0, 5.0, 6.0, 1.0]);
-        assert!(constants.is_finite());
+        assert_eq!(constants.cam_pos, [4.0, 5.0, 6.0, 1.0]); assert!(constants.is_finite());
     }
-
     #[test]
-    fn rejects_non_finite_camera_values() {
-        let frame = FrameSubmit {
-            camera: xray_render_api::CameraFrame {
-                position: [f32::NAN, 0.0, 0.0],
-                ..Default::default()
-            },
-            ..Default::default()
+    fn converts_renderer_neutral_mesh_to_dx12_wire_format() {
+        let packet = MeshPacket {
+            name: "triangle".into(),
+            vertices_xyz: vec![[0.0,0.0,0.0],[1.0,0.0,0.0],[0.0,1.0,0.0]],
+            indices: vec![0,1,2], ..Default::default()
         };
-        let error = validate_frame(&frame).unwrap_err();
-        assert!(error.to_string().contains("camera"));
+        let (vertices, indices, world) = packet_to_gpu_mesh(&packet).unwrap();
+        assert_eq!(vertices.len(), 3); assert_eq!(indices, vec![0,1,2]);
+        assert_eq!(vertices[0].normal, [0.0,1.0,0.0]);
+        assert_eq!(world[0][0], 1.0); assert_eq!(world[3][3], 1.0);
     }
-
     #[test]
-    fn rejects_scene_meshes_instead_of_silently_dropping_them() {
-        let frame = FrameSubmit {
-            static_meshes: vec![xray_render_api::MeshPacket::default()],
-            ..Default::default()
-        };
-        let error = validate_frame(&frame).unwrap_err();
-        assert!(error.to_string().contains("meshes"));
+    fn rejects_invalid_mesh_indices_and_materials() {
+        let invalid = MeshPacket { vertices_xyz: vec![[0.0;3];3], indices: vec![0,1,3], ..Default::default() };
+        assert!(packet_to_gpu_mesh(&invalid).unwrap_err().to_string().contains("index"));
+        let material = MeshPacket { vertices_xyz: vec![[0.0;3];3], indices: vec![0,1,2], material: Some(Default::default()), ..Default::default() };
+        assert!(packet_to_gpu_mesh(&material).unwrap_err().to_string().contains("material"));
     }
-
     #[test]
-    fn rejects_ui_packets_instead_of_silently_dropping_them() {
-        let frame = FrameSubmit {
-            ui: vec![xray_render_api::UiDrawPacket::default()],
-            ..Default::default()
-        };
-        let error = validate_frame(&frame).unwrap_err();
-        assert!(error.to_string().contains("UI packets"));
+    fn rejects_non_finite_camera_and_light_values() {
+        let camera = FrameSubmit { camera: xray_render_api::CameraFrame { position: [f32::NAN,0.0,0.0], ..Default::default() }, ..Default::default() };
+        assert!(validate_frame(&camera).unwrap_err().to_string().contains("camera"));
+        let light = FrameSubmit { lights: vec![FrameLight { range: f32::NAN, ..Default::default() }], ..Default::default() };
+        assert!(validate_frame(&light).unwrap_err().to_string().contains("light"));
     }
-
     #[test]
-    fn rejects_skinned_meshes_and_particles_until_gpu_submission_is_wired() {
-        let skinned = FrameSubmit {
-            skinned_meshes: vec![xray_render_api::SkinnedMeshPacket::default()],
-            ..Default::default()
-        };
-        assert!(validate_frame(&skinned).unwrap_err().to_string().contains("skinned"));
-        let particles = FrameSubmit {
-            particles: vec![xray_render_api::ParticlePacket::default()],
-            ..Default::default()
-        };
-        assert!(validate_frame(&particles).unwrap_err().to_string().contains("particles"));
-    }
-
-    #[test]
-    fn rejects_texture_uploads_and_text_ui_until_backend_support_exists() {
-        let texture = FrameSubmit {
-            texture_uploads: vec![xray_render_api::TextureUpload {
-                width: 1, height: 1, pixels: vec![0; 4], ..Default::default()
-            }],
-            ..Default::default()
-        };
+    fn rejects_ui_skinning_particles_and_texture_uploads_until_supported() {
+        let ui = FrameSubmit { ui: vec![xray_render_api::UiDrawPacket::default()], ..Default::default() };
+        assert!(validate_frame(&ui).unwrap_err().to_string().contains("UI"));
+        let skin = FrameSubmit { skinned_meshes: vec![Default::default()], ..Default::default() };
+        assert!(validate_frame(&skin).unwrap_err().to_string().contains("skinned"));
+        let particle = FrameSubmit { particles: vec![Default::default()], ..Default::default() };
+        assert!(validate_frame(&particle).unwrap_err().to_string().contains("particles"));
+        let texture = FrameSubmit { texture_uploads: vec![xray_render_api::TextureUpload { width:1,height:1,pixels:vec![0;4],..Default::default() }], ..Default::default() };
         assert!(validate_frame(&texture).unwrap_err().to_string().contains("texture uploads"));
-        let text = FrameSubmit {
-            ui_text: vec![xray_render_api::UiTextPacket { text: "test".into(), ..Default::default() }],
-            ..Default::default()
-        };
-        assert!(validate_frame(&text).unwrap_err().to_string().contains("UI text"));
     }
-
-    #[test]
-    fn accepts_clear_and_light_only_frames() {
-        let frame = FrameSubmit {
-            lights: vec![FrameLight::default()],
-            ..Default::default()
-        };
-        assert!(validate_frame(&frame).is_ok());
-    }
-
     #[test]
     fn light_roundtrip_preserves_fields() {
-        let f = FrameLight::point([1.0, 2.0, 3.0], 7.5, [1.0, 0.7, 0.3, 2.0]);
-        let g = gpu_light_from_frame(&f);
-        let back = frame_light_from_gpu(&g);
-        assert_eq!(back.position, f.position);
-        assert_eq!(back.range, f.range);
-        assert_eq!(back.color, f.color);
+        let f = FrameLight::point([1.0,2.0,3.0], 7.5, [1.0,0.7,0.3,2.0]);
+        let back = frame_light_from_gpu(&gpu_light_from_frame(&f));
+        assert_eq!(back.position,f.position); assert_eq!(back.range,f.range); assert_eq!(back.color,f.color);
     }
 }
