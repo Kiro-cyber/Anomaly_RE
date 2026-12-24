@@ -9,6 +9,8 @@ use std::sync::Mutex;
 
 pub const INVALID_DESCRIPTOR_INDEX: u32 = u32::MAX;
 pub const MAX_BINDLESS_DESCRIPTORS: u32 = 1_000_000; // SM 6.6 Tier 2 / 3 limit
+/// Capacity actually allocated by `Dx12Renderer`; keep descriptor tables in sync.
+pub const RENDERER_BINDLESS_CAPACITY: u32 = 100_000;
 
 /// Strongly typed 32-bit descriptor index referencing a slot in the GPU descriptor heap
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
