@@ -1,165 +1,225 @@
-# X-Ray Monolith — Pure-Rust Standalone Engine
+# Anomaly_RE
 
-A clean-room, pure-Rust reimplementation of the **X-Ray 1.6 / S.T.A.L.K.E.R. Anomaly (Monolith)** engine runtime (`crates/`), featuring a bindless **DirectX 12 (Shader Model 6.6)** 7-stage render graph, **pure-Rust Ogg Vorbis I / WASAPI 3D spatial audio**, native **3-tier P2P co-op multiplayer** (no third-party VPN drivers required), native VFS streaming of `.db*`/`.xdb*`/gamedata assets, first-person ballistic combat, interactive Inventory/PDA UI, and synchronized co-op level transitions.
+**Чистый порт движка X-Ray / S.T.A.L.K.E.R. Anomaly на Rust.**
 
-> For a deep dive into crate boundaries, the render graph pass order, and state machines, see the **[Architecture Guide](docs/ARCHITECTURE.md)**.
+Проект переписывает рантайм Monolith/Anomaly на безопасный Rust: виртуальная ФС, форматы, DX12-рендер, сеть, звук и игровой цикл. Цель — запускать оригинальные данные Anomaly без C++-рантайма X-Ray.
 
----
-
-## Table of Contents
-
-- [Workspace Architecture](#workspace-architecture)
-- [Prerequisites](#prerequisites)
-- [Single-Command Build & Verification](#single-command-build--verification)
-- [CLI Usage Guide](#cli-usage-guide)
-- [Controls](#controls)
-- [Native P2P Co-Op Multiplayer](#native-p2p-co-op-multiplayer)
-- [Visual & Audio Subsystems](#visual--audio-subsystems)
-- [Clean-Room Verification & Legacy Provenance](#clean-room-verification--legacy-provenance)
+> Репозиторий: [github.com/Kiro-cyber/Anomaly_RE](https://github.com/Kiro-cyber/Anomaly_RE)
 
 ---
 
-## Workspace Architecture
+## Статус порта
 
-All engine code resides in the Cargo workspace under [`crates/Cargo.toml`](crates/Cargo.toml):
+| Подсистема | Состояние |
+|---|---|
+| VFS + LTX / OGF / OMF / ANM | Работает |
+| LZO (безопасная декомпрессия) | Исправлено (overflow-hardened) |
+| DX12 render graph (7 стадий) | Работает |
+| HUD: idle / locomotion / aim-walk | Работает |
+| HUD: выстрел / перезарядка / убирание | Работает |
+| HUD: script layers (`.anm`, pivot, L/R) | Работает |
+| Hand IK (two-bone + magazine grab) | Базовый solve готов |
+| Сеть P2P + STUN / relay CLI | Работает |
+| ALife / инвентарь / КПК | В работе |
+| Полный single-player parity | Частично |
 
-| Crate | Role |
-| --- | --- |
-| [`xray-core`](crates/xray-core/Cargo.toml) | Zero-copy LTX parser, multi-parent inheritance, **DLTX** mod diff/override/tombstone resolution, `#include`/wildcard loader, and concurrent `shared_str` string table. |
-| [`xray-core-ffi`](crates/xray-core-ffi/Cargo.toml) | Optional C ABI `cdylib` wrapper around `xray-core` with generational handle safety. |
-| [`xray-vfs`](crates/xray-vfs/Cargo.toml) | Win32 memory-mapped `.db*` / `.xdb*` Chunk 666 archive reader, pure-Rust **LZO1X** & **LZHuf** decompressors, `$game_*$` alias resolver, and `gamedata/` priority layering. |
-| [`xray-formats`](crates/xray-formats/Cargo.toml) | Pure-Rust binary/config codecs for `level` / `level.geom` / `level.cform` (BVH + SAT), `level.hom` (`OccRasterizer`), `ogf` / `omf` / skinning, `details`, `particles.xr`, `shaders.xr`, `sun` CSM, `weather`, `lanims`, `gamemtl.xr`, `level.som` / `snd_static`, `ai_graph` / `game.graph`, `all.spawn` / `spawn_overlays`, `.scop` saves, `.scoc` Lua marshal state, UI XML DOM & bitmap fonts, and `world_maps`. |
-| [`xray-render-dx12`](crates/xray-render-dx12/Cargo.toml) | DirectX 12 SM 6.6 bindless renderer, DAG Render Graph barrier compiler, transient heap aliasing, 3-split CSM shadows, deferred MRT + SSFX volumetric lighting, filmic postprocessing, weather/particles/wallmarks, and `UiCanvas`. |
-| [`xray-net`](crates/xray-net/Cargo.toml) | Reliable UDP co-op protocol (`HostSession` / `ClientSession`), 32-bit ACK bitmask reliability, RFC 5389 STUN hole punching, XRRL fallback relay, and synchronous `LevelChangeNotice` handshakes. |
-| [`xray-audio`](crates/xray-audio/Cargo.toml) | Pure-Rust OggS + Vorbis I stream decoder, `xr_sound` metadata parser, `level.som` occlusion + 3D spatial attenuation/panning, 48 kHz software mixer, and Windows WASAPI backend with headless fallback. |
-| [`xray-engine`](crates/xray-engine/Cargo.toml) | Standalone runtime & binary (`xray-engine.exe`) combining Win32 windowing, input, 60 Hz capsule/BVH physics, ALife & co-op sync, HUD weapons & ballistics, Inventory/PDA/Dialogue UI, dynamic level transitions, audio, and DX12 rendering. |
-
----
-
-## Prerequisites
-
-- **OS:** Windows 10 (1903+) / Windows 11 (x86_64) with DirectX 12 (Feature Level 12_0 / Shader Model 6.6 capable GPU) and WASAPI audio.
-- **Toolchain:** Rust stable with Edition 2024 support (Rust 1.85+; verified here with 1.98.0), the MSVC x64 linker and Windows SDK from Visual Studio Build Tools.
-- **Runtime shaders:** DirectX Shader Compiler (`dxc.exe` and its companion DLLs) from the Windows SDK, discoverable via `DXC_PATH` (full executable path), SDK locations, or `PATH`. Required for rendered execution; headless mode skips DX12.
-- **Game Assets (for live Zone play):** Standard S.T.A.L.K.E.R. Anomaly 1.5.x / Call of Pripyat `fsgame.ltx`, `db/` archives, and/or `gamedata/` directory. *(All workspace unit & integration tests synthesize self-contained in-memory/temp assets and require no external files to pass.)*
+Активная ветка разработок: `feature/port-parity`.
 
 ---
 
-## Single-Command Build & Verification
+## Возможности
 
-Build the optimized release executable (`crates/target/release/xray-engine.exe`, thin LTO, `opt-level = 3`):
+- **Standalone pure-Rust runtime** — без runtime-зависимости от C++ X-Ray
+- **Совместимость с данными Anomaly** — `fsgame.ltx`, уровни, `.scop`/`.scoc` сейвы
+- **Окно + DX12** — нативный Win32 message pump, 7-стадийный deferred pipeline
+- **Первое лицо** — оружие, скелетные hands/item, ADS, отдача, muzzle flash
+- **Сеть** — P2P UDP, STUN hole-punch, XRRL relay, co-op sync
+- **Звук** — pure-Rust Vorbis + 3D spatial mixer (WASAPI)
+- **CLI** — `-level`, `-save`, `-connect`, `--host`, `--stun-query`, `--relay-server`, `--host-ipv6`
+
+---
+
+## Требования
+
+| Компонент | Минимум |
+|---|---|
+| ОС | Windows 10/11 x64 |
+| GPU | DirectX 12 Feature Level 12_0 |
+| Rust | **1.85+** (edition 2024) |
+| Данные | Установка S.T.A.L.K.E.R. Anomaly (gamedata + levels) |
+
+Опционально: [DirectX Shader Compiler (DXC)](https://github.com/microsoft/DirectXShaderCompiler/releases) в `PATH` для компиляции HLSL.
+
+---
+
+## Сборка
 
 ```powershell
-cargo build --release --locked --manifest-path crates/Cargo.toml -p xray-engine --bin xray-engine
+git clone https://github.com/Kiro-cyber/Anomaly_RE.git
+cd Anomaly_RE
+
+cargo build --release --manifest-path crates/Cargo.toml -p xray-engine
+
+crates\target\release\xray-engine.exe
 ```
 
-From `crates/`, the equivalent short command is `cargo build --release -p xray-engine`. Use `--offline` only with dependencies already cached. Headless execution below exercises the runtime loop without GPU rendering or a loaded game level.
-
-Verify headless execution (60 frames):
+Проверка headless (60 кадров):
 
 ```powershell
-crates/target/release/xray-engine.exe --headless --max-frames 60
+crates\target\release\xray-engine.exe --headless --max-frames 60
 ```
 
-Run the full workspace test suite & strict Clippy verification:
+Тесты и Clippy:
 
 ```powershell
-cargo clippy --offline --locked --manifest-path crates/Cargo.toml -p xray-audio -p xray-engine -p xray-core -p xray-vfs -p xray-formats -p xray-net --all-targets --no-deps -- -D warnings
-cargo clippy --offline --locked --manifest-path crates/Cargo.toml -p xray-render-dx12 --lib --no-deps -- -D warnings
 cargo test --offline --locked --manifest-path crates/Cargo.toml
+cargo clippy --offline --locked --manifest-path crates/Cargo.toml `
+  -p xray-audio -p xray-engine -p xray-core -p xray-vfs -p xray-formats -p xray-net `
+  --all-targets --no-deps -- -D warnings
 ```
 
 ---
 
-## CLI Usage Guide
-
-`crates/xray-engine/src/main.rs` supports classic X-Ray launch flags alongside standalone runtime options:
+## Запуск
 
 ```text
 xray-engine [OPTIONS]
 
-OPTIONS:
-  -fsltx <path>         Path to fsgame.ltx (default: ./fsgame.ltx if present)
-  -level <name>         Level name or vpath (e.g. l01_escape or levels/l01_escape)
-  -save <name>          Saved game name or .scop vpath (e.g. quicksave)
-  -connect <ip[:port]>  Connect to co-op host (default port 5445)
-  --host [port]         Listen as co-op host (default port 5445)
-  --nickname <name>     Player nickname for co-op sessions (default: Stalker)
-  --width <px>          Window width (default: 1280)
-  --height <px>         Window height (default: 720)
-  --no-vsync            Disable VSync swapchain present
-  --headless            Create hidden window without DX12 initialization
-  --max-frames <n>      Exit cleanly after rendering <n> frames
-  -h, --help            Print help message
+  -fsltx <path>         Путь к fsgame.ltx (по умолчанию ./fsgame.ltx)
+  -level <name>         Уровень (l01_escape, zaton, …)
+  -save <name>          Сейв (.scop)
+  -connect <ip[:port]>  Подключение к co-op хосту (порт по умолчанию 5445)
+  --host [port]         Хост co-op сессии
+  --host-ipv6           Слушать IPv6
+  --stun-query [server] Однократный STUN-запрос (публичный mapped address)
+  --relay-server [bind] Запуск XRRL relay forwarder
+  --nickname <name>     Ник в co-op (по умолчанию Stalker)
+  --width / --height    Размер окна
+  --no-vsync            Без VSync
+  --headless            Скрытое окно без DX12 (CI)
+  --max-frames <n>      Выход после N кадров
+  -h, --help            Справка
 ```
 
-### Common Launch Examples
+### Примеры
 
 ```powershell
-# Launch Cordon from an existing Anomaly installation
-crates\target\release\xray-engine.exe -fsltx D:\Anomaly\fsgame.ltx -level l01_escape
+# Кордон из установки Anomaly
+xray-engine.exe -fsltx D:\Anomaly\fsgame.ltx -level l01_escape
 
-# Load a saved .scop game at 1920x1080 without VSync
-crates\target\release\xray-engine.exe -fsltx D:\Anomaly\fsgame.ltx -level l01_escape -save quicksave --width 1920 --height 1080 --no-vsync
+# Сейв, 1080p, без VSync
+xray-engine.exe -fsltx D:\Anomaly\fsgame.ltx -level l01_escape -save quicksave --width 1920 --height 1080 --no-vsync
 
-# Host a 2+ player co-op session in Zaton on UDP port 5445
-crates\target\release\xray-engine.exe -fsltx D:\Anomaly\fsgame.ltx -level zaton --host 5445 --nickname Falcon
+# Хост co-op на Затоне
+xray-engine.exe -fsltx D:\Anomaly\fsgame.ltx -level zaton --host 5445 --nickname Сокол
 
-# Join the current CLI host over IPv4
-crates\target\release\xray-engine.exe -fsltx D:\Anomaly\fsgame.ltx -level zaton -connect 192.168.1.42:5445 --nickname Honey
+# Клиент
+xray-engine.exe -fsltx D:\Anomaly\fsgame.ltx -level zaton -connect 192.168.1.42:5445 --nickname Мёд
+
+# STUN-диагностика
+xray-engine.exe --stun-query stun.l.google.com:19302
+
+# Relay
+xray-engine.exe --relay-server 0.0.0.0:9000
 ```
 
 ---
 
-## Controls
+## Управление
 
-| Input | Action |
-| --- | --- |
-| `W` / `A` / `S` / `D` | Move |
-| `Shift` / `Ctrl` / `Space` | Sprint / Crouch / Jump |
-| `LMB` / `RMB` | Fire / Aim Down Sights (ADS with FOV zoom & crosshair auto-hide) |
-| `R` / `1`–`6` | Reload / Swap Weapon Slots 1–6 |
-| `Tab` or `I` | Toggle Inventory & Equipment Grid (drag-and-drop equip, right-click consumables) |
-| `P` | Toggle PDA (level minimap, co-op peer radar, active story quests) |
-| `E` | Interact (NPC/Trader dialogue, item pickup, confirm Level Transition) |
-| `Esc` | Dismiss active modal / menu |
-
----
-
-## Native P2P Co-Op Multiplayer
-
-`xray-net` provides built-in P2P networking with **zero third-party virtual LAN drivers (no Radmin/Hamachi required)**:
-
-The library exposes three transport tiers; the shipped CLI currently wires direct sessions only:
-
-1. **Tier 1 — IPv6 direct UDP:** supported by `TransportConfig` and the session API. An IPv6 client is selected by an IPv6 `-connect` address, but `--host` currently calls `HostSession::new(port, false)` and binds IPv4. IPv6 hosting requires library integration.
-2. **Tier 2 — STUN / UDP hole punching:** `HolePunchCoordinator` implements endpoint discovery and punching. The binary does not invoke it or expose rendezvous configuration. Success depends on NAT behavior; arbitrary CGNAT traversal is not guaranteed.
-3. **Tier 3 — XRRL relay:** `RelayServer` / `RelayClient` implement relay datagrams. A reachable relay and library integration are required; the binary has no relay flag or automatic fallback.
-
-For the available CLI path, host with `--host 5445` and join with `-connect <host IPv4>:5445`, using reachable UDP endpoints and matching game assets. Internet connectivity may require existing firewall/router configuration; no public rendezvous or relay service is bundled. WAN traversal was not verified by the headless smoke check.
-
-Co-op gameplay synchronization includes:
-- Reliable sequenced & 32-bit ACK-bitmask delivery alongside unreliable entity transform deltas (`EntityDelta`).
-- Cross-player `.scoc` inventory/avatar state (`RemotePeerAvatar` blips on the PDA radar and rendered in-world avatars).
-- Synchronous **Level Transition Handshake** (`PacketType::LevelChangeNotice`: `PrepareTransition` → `ReadyAtDestination` → `CommitSpawn` / `Abort`) so host and clients save `.scoc`/`.scop` state, load destination assets, and spawn together.
+| Клавиша | Действие |
+|---|---|
+| `W` `A` `S` `D` | Ходьба |
+| `Shift` / `Ctrl` / `Space` | Бег / присед / прыжок |
+| `ЛКМ` / `ПКМ` | Огонь / прицел (ADS) |
+| `R` / `1`–`6` | Перезарядка / слоты оружия |
+| `Tab` или `I` | Инвентарь |
+| `P` | КПК (карта, радар co-op, квесты) |
+| `E` | Взаимодействие / подтверждение перехода |
+| `Esc` | Закрыть модальное окно / меню |
 
 ---
 
-## Visual & Audio Subsystems
+## Архитектура workspace
 
-### DirectX 12 7-Stage Render Graph (`xray-render-dx12` + `render_bridge.rs`)
-- **SM 6.6 Bindless Descriptor Indexing**: Zero per-draw descriptor table churn across world/dynamic meshes and textures (`DXT1`, `DXT5`, `ATI1`/`BC4`, `ATI2`/`BC5`, `BGRA8`).
-- **Pass Pipeline**: Early-Z Depth Prepass → G-Buffer MRT → 3-Split Cascaded Shadow Map (`CascadedShadowAtlas`) → Deferred Combine (**SSFX 16-step volumetric sun shafts** + dynamic `GpuLight`s) → Filmic Postprocess (`Bloom` + `Uncharted2`/`ACES`/`Reinhard`) → Depth-tested Forward Sky/Clouds/Grass Details/Bullet Wallmarks/Rain/Sparks + dedicated **HUD projection weapon pass** → `UiCanvas` overlay & Loading Splash screen.
+```text
+crates/
+  xray-core          # Общие типы, математика, утилиты
+  xray-vfs           # Виртуальная ФС, LZO, fsgame.ltx
+  xray-formats       # OGF / OMF / ANM / LTX / envelopes
+  xray-render-dx12   # DX12 backend, G-buffer, CSM, post
+  xray-audio         # Vorbis + spatial mixer + WASAPI
+  xray-net           # UDP sessions, STUN, XRRL relay
+  xray-engine        # Игровой цикл, HUD, физика, UI, CLI
+  xray-core-ffi      # Опциональный FFI (не runtime-зависимость)
+```
 
-### Pure-Rust 3D Spatial Audio (`xray-audio`)
-- **Streaming Vorbis Decoder**: Pure-Rust `OggS` demuxer + Vorbis I decoder (Floor 0/1, Residue 0/1/2, polar coupling, FFT IMDCT) reading directly from `xray-vfs` plus `xr_sound` OGG comment chunks (`min_dist`, `max_dist`, `base_volume`, `game_type`).
-- **3D Spatial Mixer**: Listener-relative distance attenuation, equal-power stereo panning, `level.som` acoustic occlusion, Doppler shift, and soft `tanh` limiting mixed at 48 kHz onto Windows **WASAPI** shared mode (with automatic `HeadlessNull` fallback for CI/headless runs).
-- **Gameplay Triggers**: Material-aware footsteps/landings (`gamemtl.xr`), weather wind/rain/3D thunder, `level.snd_static` ambient loops, 3D weapon discharge & bullet impact audio, and UI/consumable feedback.
+В корне репозитория также лежит **эталонный C++-код** X-Ray/Monolith (`src/`) — только как reference для parity. Рантайм порта его не линкует.
 
 ---
 
-## Clean-Room Verification & Legacy Provenance
+## Сеть (P2P co-op)
 
-- The standalone dependency graph uses Rust workspace crates and Microsoft's `windows` crate family; `xray-core-ffi` is not an engine dependency. No `build.rs`, `.c`, or `.cpp` files were found under `crates/`. The repository still contains legacy C++ source outside that workspace.
-- These checks establish build/link separation, not clean-room provenance. Establishing independent authorship requires an auditable specification/source-access history; it cannot be inferred from Rust syntax or a successful build. Existing code and documentation reference canonical C++ behavior.
-- Runtime independence still includes Windows system DLLs and DXC for shader compilation; game assets are separate and are not bundled. See the [Phase E verification record](docs/PHASE_E_VERIFICATION.md) for the measured checks and packaging limits.
+Три уровня транспорта (`xray-net`):
+
+1. **Прямой UDP** (IPv4/IPv6) — `--host` / `-connect`
+2. **STUN / hole punching** — `HolePunchCoordinator`; CLI: `--stun-query`, авто-discovery на `-connect`
+3. **XRRL relay** — `RelayServer` / `RelayClient`; CLI: `--relay-server`
+
+Синхронизация:
+
+- Надёжная доставка с ACK-bitmask + ненадёжные `EntityDelta`
+- Аватары peer'ов (`.scoc`) на радаре КПК
+- Handshake смены уровня (`LevelChangeNotice`)
+
+Для WAN нужны открытые UDP-порты / NAT traversal; публичный rendezvous-сервис в комплект не входит.
+
+---
+
+## Рендер и звук
+
+**DX12 (7 стадий):** Early-Z → G-Buffer → Cascaded Shadow Maps → Deferred Combine (SSFX volumetrics + dynamic lights) → Post (Bloom / ACES) → Forward (небо, трава, wallmarks, искры, **HUD**) → UI.
+
+**Аудио:** pure-Rust Ogg/Vorbis из VFS, 3D attenuation, stereo pan, Doppler, occlusion (`level.som`), footsteps по `gamemtl.xr`, выстрелы и UI.
+
+---
+
+## HUD (parity с Monolith)
+
+| Monolith | Rust |
+|---|---|
+| `anm_idle` / walk / sprint / crouch | `HudCyclePlayer` + locomotion aliases |
+| `anm_idle_aim` / aim-walk | `anm_idle_aim`, `anm_idle_aim_moving` |
+| `anm_shots` / `anm_reload` / `anm_hide` | `HudActionPlayback` |
+| `script_layer` + `.anm` | `ScriptLayer` + `CameraMotionPlayer` |
+| Pivot-bone `B * blend * inv(B)` | `pivot_relative_xform` |
+| `m_arm_ik` | `HandIkChain` (two-bone) |
+| Muzzle flash light | `hud_dynamic_lights` (fill + muzzle) |
+
+---
+
+## Безопасность и clean-room
+
+- LZO: checked length accumulation (защита от integer overflow при zero-run)
+- Нет `build.rs` / `.c` / `.cpp` **внутри** workspace `crates/` как runtime-зависимостей
+- Эталонный C++ в `src/` — только для сравнения поведения
+- Ассеты игры **не** поставляются: нужен свой каталог Anomaly
+
+Подробнее: [docs/PHASE_E_VERIFICATION.md](docs/PHASE_E_VERIFICATION.md), [docs/PORT_PROGRESS.md](docs/PORT_PROGRESS.md).
+
+---
+
+## Лицензия и данные
+
+Код порта — см. [License.txt](License.txt).  
+Игровые данные S.T.A.L.K.E.R. / Anomaly принадлежат правообладателям; в репозиторий не входят.
+
+---
+
+## Участие
+
+1. Форк / ветка от `main` (для порта — `feature/port-parity`)
+2. `cargo test` / `cargo clippy` в `crates/`
+3. PR с описанием parity-цели и ссылкой на C++ reference path
+
+Вопросы и баги — Issues на GitHub.
