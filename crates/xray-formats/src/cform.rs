@@ -620,6 +620,13 @@ impl<'a> CformBvh<'a> {
             center[1] + half_extents[1],
             center[2] + half_extents[2],
         ];
+        if qmin
+            .iter()
+            .chain(qmax.iter())
+            .any(|value| !value.is_finite())
+        {
+            return results;
+        }
 
         let mut stack = Vec::with_capacity(64);
         stack.push(0u32);
@@ -977,7 +984,12 @@ fn ray_triangle_xray(
             return None;
         }
         let inv_det = 1.0 / det;
-        Some((dot(e2, qvec) * inv_det, u * inv_det, v * inv_det))
+        let hit = (dot(e2, qvec) * inv_det, u * inv_det, v * inv_det);
+        if hit.0.is_finite() && hit.1.is_finite() && hit.2.is_finite() {
+            Some(hit)
+        } else {
+            None
+        }
     } else {
         if det.abs() < EPS {
             return None;
@@ -993,7 +1005,12 @@ fn ray_triangle_xray(
         if v < 0.0 || (u + v) > 1.0 {
             return None;
         }
-        Some((dot(e2, qvec) * inv_det, u, v))
+        let range = dot(e2, qvec) * inv_det;
+        if range.is_finite() && u.is_finite() && v.is_finite() {
+            Some((range, u, v))
+        } else {
+            None
+        }
     }
 }
 
@@ -1037,6 +1054,13 @@ pub fn triangle_aabb_overlap(
         box_center[1] + half[1],
         box_center[2] + half[2],
     ];
+    if bmin
+        .iter()
+        .chain(bmax.iter())
+        .any(|value| !value.is_finite())
+    {
+        return false;
+    }
     let tmin = [
         p0[0].min(p1[0]).min(p2[0]),
         p0[1].min(p1[1]).min(p2[1]),
