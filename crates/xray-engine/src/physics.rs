@@ -168,16 +168,28 @@ impl StalkerController {
     /// Reposition feet so that `eye_position()` matches `eye_pos` (e.g., on spawn or `.scop` load).
     #[inline]
     pub fn sync_from_eye(&mut self, eye_pos: [f32; 3]) {
-        self.feet_position = [
-            eye_pos[0],
-            eye_pos[1] - self.active_eye_height(),
-            eye_pos[2],
-        ];
+        if eye_pos.iter().any(|value| !value.is_finite())
+            || !self.config.is_valid()
+        {
+            return;
+        }
+        let feet_y = eye_pos[1] - self.active_eye_height();
+        if !feet_y.is_finite() {
+            return;
+        }
+        self.feet_position = [eye_pos[0], feet_y, eye_pos[2]];
     }
 
     /// Snap feet onto the nearest walkable ground triangle beneath `[x, y + probe_up, z]`.
     /// Returns `true` if ground was found and feet were clamped.
     pub fn snap_to_ground(&mut self, bvh: &CformBvh<'_>, probe_up: f32, max_drop: f32) -> bool {
+        if !self.config.is_valid()
+            || self.feet_position.iter().any(|value| !value.is_finite())
+            || !probe_up.is_finite()
+            || !max_drop.is_finite()
+        {
+            return false;
+        }
         let min_floor_ny = self.config.max_slope_deg.to_radians().cos();
         if let Some((ground_y, normal, material)) = sample_ground_height(
             bvh,
@@ -863,6 +875,8 @@ mod tests {
 
         controller.config.gravity = f32::NAN;
         let stable_position = controller.feet_position;
+        controller.sync_from_eye([f32::NAN, 1.0, 0.0]);
+        assert_eq!(controller.feet_position, stable_position);
         controller.step([0.0, 1.0], 5.0, true, false, 1.0 / 60.0, None);
         assert_eq!(controller.feet_position, stable_position);
     }
