@@ -1456,7 +1456,7 @@ mod tests {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&1u32.to_le_bytes()); // one mark
-        bytes.extend_from_slice(b"foot\n");
+        bytes.extend_from_slice(b"foot\0");
         bytes.extend_from_slice(&1u32.to_le_bytes()); // one interval
         bytes.extend_from_slice(&2.0f32.to_le_bytes());
         bytes.extend_from_slice(&1.0f32.to_le_bytes());
