@@ -4,6 +4,7 @@ use xray_render_api::Mat4;
 
 pub const VERTEX_STRIDE: u32 = (3 + 3 + 2) * 4;
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct FrameConstants {
     pub view_proj: Mat4,
@@ -48,6 +49,16 @@ pub struct PipelineDesc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn frame_constants_have_stable_c_buffer_layout() {
+        use std::mem::{align_of, offset_of, size_of};
+        assert_eq!(size_of::<FrameConstants>(), 128);
+        assert_eq!(align_of::<FrameConstants>(), 4);
+        assert_eq!(offset_of!(FrameConstants, view_proj), 0);
+        assert_eq!(offset_of!(FrameConstants, world), 64);
+    }
 
     #[test]
     fn stride_matches_vertex() {
