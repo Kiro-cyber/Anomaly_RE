@@ -369,9 +369,8 @@ impl Dx12Renderer {
                 .direct_queue
                 .Signal(&self.fence, next_fence_value)?;
         }
-        self.command_mgr
-            .worker(0)
-            .unwrap()
+        self.command_mgr.worker(0)
+            .ok_or(windows::Win32::Foundation::E_FAIL)?
             .tag_submission_fence(self.frame_index, self.fence_value);
         self.geometry.tag_submission(self.fence_value);
         self.textures.tag_submission(self.fence_value);
@@ -427,9 +426,10 @@ impl Dx12Renderer {
     }
 
     fn acquire_command_list(&mut self) -> WinResult<ID3D12GraphicsCommandList> {
-        let required_fence = self.command_mgr.worker(0).unwrap().required_fence(self.frame_index);
+        let worker = self.command_mgr.worker(0).ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let required_fence = worker.required_fence(self.frame_index);
         let completed = self.wait_for_fence(required_fence)?;
-        let allocator = self.command_mgr.worker(0).unwrap().begin_frame(self.frame_index, completed)
+        let allocator = worker.begin_frame(self.frame_index, completed)
             .map_err(|_| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         self.command_mgr.acquire_command_list(allocator)
     }
@@ -1426,7 +1426,7 @@ impl Dx12Renderer {
         if self.gbuffer.is_none() {
             self.gbuffer = Some(crate::deferred::GBufferManager::new());
         }
-        let gbuffer = self.gbuffer.as_mut().unwrap();
+        let gbuffer = self.gbuffer.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
         gbuffer.ensure_initialized(
             &self.device_ctx.device,
             self.width,
@@ -1440,7 +1440,7 @@ impl Dx12Renderer {
     /// Access mutable reference to G-Buffer manager
     pub fn gbuffer_manager_mut(&mut self) -> WinResult<&mut crate::deferred::GBufferManager> {
         self.ensure_gbuffer()?;
-        Ok(self.gbuffer.as_mut().unwrap())
+        self.gbuffer.as_mut().ok_or(windows::Win32::Foundation::E_FAIL.into())
     }
 
     /// Begin G-Buffer MRT rasterization pass
@@ -1450,8 +1450,8 @@ impl Dx12Renderer {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
         };
-        let gbuffer = self.gbuffer.as_ref().unwrap();
-        let targets = gbuffer.targets.as_ref().unwrap();
+        let gbuffer = self.gbuffer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let targets = gbuffer.targets.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         targets.begin_gbuffer_pass(cmd);
         targets.clear_gbuffer(cmd);
@@ -1516,9 +1516,9 @@ impl Dx12Renderer {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
         };
-        let gbuffer = self.gbuffer.as_ref().unwrap();
-        let pipeline = gbuffer.mesh_pipeline.as_ref().unwrap();
-        let targets = gbuffer.targets.as_ref().unwrap();
+        let gbuffer = self.gbuffer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let pipeline = gbuffer.mesh_pipeline.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let targets = gbuffer.targets.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         let rtvs = targets.gbuffer_rtvs();
         let dsv = targets.dsv_handle();
@@ -1642,8 +1642,8 @@ impl Dx12Renderer {
         let lt_va = self.geometry.lights_gpu_va(&self.device_ctx.device)?;
 
         let lighting_va = self.geometry.upload_lighting_uniforms(&self.device_ctx.device, light_params)?;
-        let gbuffer = self.gbuffer.as_mut().unwrap();
-        let targets = gbuffer.targets.as_ref().unwrap();
+        let gbuffer = self.gbuffer.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let targets = gbuffer.targets.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         targets.begin_combine_pass(cmd);
         targets.clear_hdr(cmd);
@@ -1666,7 +1666,7 @@ impl Dx12Renderer {
         let height = self.height;
         let hdr_srv = targets.hdr_srv;
 
-        let combine = gbuffer.combine_pipeline.as_mut().unwrap();
+        let combine = gbuffer.combine_pipeline.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
         combine.render(
             &self.device_ctx.device,
             cmd,
@@ -1681,7 +1681,8 @@ impl Dx12Renderer {
             height,
         )?;
 
-        let targets = self.gbuffer.as_ref().unwrap().targets.as_ref().unwrap();
+        let targets = self.gbuffer.as_ref().and_then(|gbuffer| gbuffer.targets.as_ref())
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         targets.end_combine_pass(cmd);
 
         Ok(hdr_srv)
