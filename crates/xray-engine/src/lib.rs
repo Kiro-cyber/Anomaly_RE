@@ -11,6 +11,7 @@ pub mod level_transition;
 mod loading_screen;
 pub mod physics;
 pub mod render_bridge;
+mod script_bootstrap;
 pub mod timer;
 pub mod ui_inventory;
 pub mod ui_pda;
@@ -26,6 +27,7 @@ pub use alife_manager::{AlifeManager, EntityRole, LiveAlifeEntity, RemotePeerAva
 pub use camera::{FirstPersonCamera, DEFAULT_FAR_Z, DEFAULT_FOV_DEG, DEFAULT_NEAR_Z};
 pub use game_loop::{EngineConfig, EngineRuntime, NetworkSession};
 pub use launcher::{resolve_game_root, validate_game_root, LauncherConfig, LauncherError};
+pub use script_bootstrap::bootstrap_scripts;
 pub use hud_weapon::{
     hud_projection_matrix, BallisticImpact, HudDrawPart, HudWeaponController, ShotReport,
     WeaponFireMode, WeaponSpec, WeaponState,
