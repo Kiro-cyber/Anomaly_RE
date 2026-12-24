@@ -539,6 +539,15 @@ mod session_timing_tests {
 
         assert_eq!(client.state(), ClientState::Connected);
         assert!(host.has_peer());
+
+        client.last_sent_heartbeat = Instant::now() - HEARTBEAT_INTERVAL;
+        client.update().unwrap();
+        host.update().unwrap();
+        assert!(
+            host.peer
+                .as_ref()
+                .is_some_and(|peer| peer.last_seen.elapsed() < Duration::from_secs(1))
+        );
     }
 
     #[test]
