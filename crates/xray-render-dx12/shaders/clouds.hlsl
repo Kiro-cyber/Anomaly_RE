@@ -76,6 +76,14 @@ CloudsVSOutput vs_main(uint vertex_id : SV_VertexID)
     return output;
 }
 
+float3 safe_normalize(float3 value, float3 fallback)
+{
+    float len_sq = dot(value, value);
+    return isfinite(len_sq) && len_sq > 1.0e-8
+        ? value * rsqrt(len_sq)
+        : fallback;
+}
+
 float4 sample_or_fallback(uint texture_index, float2 uv)
 {
     if (texture_index != 0xFFFFFFFF)
@@ -91,7 +99,7 @@ float4 sample_or_fallback(uint texture_index, float2 uv)
 
 float4 ps_main(CloudsVSOutput input) : SV_Target0
 {
-    float3 dir = normalize(input.ray_dir);
+    float3 dir = safe_normalize(input.ray_dir, float3(0.0, 1.0, 0.0));
 
     // Planar cloud canopy UV projection
     float2 planar_uv = (dir.y > 0.01) ? (dir.xz / dir.y * 0.3 + 0.5) : (dir.xz * 0.5 + 0.5);
@@ -104,7 +112,7 @@ float4 ps_main(CloudsVSOutput input) : SV_Target0
     float4 blended = lerp(col0, col1, saturate(blend_factor));
 
     // Atmospheric sun forward scattering
-    float sun_dot = saturate(dot(dir, normalize(sun_dir.xyz)));
+    float sun_dot = saturate(dot(dir, safe_normalize(sun_dir.xyz, float3(0.0, -1.0, 0.0))));
     float sun_scatter = pow(sun_dot, 8.0) * sun_color.a;
 
     float3 final_rgb = blended.rgb * clouds_color.rgb + sun_color.rgb * sun_scatter;
