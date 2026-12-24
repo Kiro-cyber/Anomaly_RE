@@ -209,7 +209,7 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
                 99 => (DXGI_FORMAT_BC7_UNORM_SRGB, true, 16),
                 28 => (DXGI_FORMAT_R8G8B8A8_UNORM, false, 4),
                 29 => (DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, false, 4),
-                _ => (DXGI_FORMAT(dxgi_fmt_raw as i32), false, 4),
+                _ => return Err(TextureError::UnsupportedFormat),
             }
         } else if pf_fourcc == FOURCC_DXT1 {
             (DXGI_FORMAT_BC1_UNORM, true, 8)
@@ -654,6 +654,16 @@ mod tests {
         buf[80..84].copy_from_slice(&DDPF_FOURCC.to_le_bytes());
         buf[84..88].copy_from_slice(&fourcc.to_le_bytes());
         buf
+    }
+
+    #[test]
+    fn rejects_unknown_dx10_formats_instead_of_assuming_four_bytes_per_pixel() {
+        let mut buf = create_test_dds(4, 4, FOURCC_DX10, 64);
+        buf[128..132].copy_from_slice(&999u32.to_le_bytes());
+        buf[132..136].copy_from_slice(&3u32.to_le_bytes()); // TEXTURE2D
+        buf[136..140].copy_from_slice(&0u32.to_le_bytes());
+        buf[140..144].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(parse_dds(&buf), Err(TextureError::UnsupportedFormat));
     }
 
     #[test]
