@@ -1303,16 +1303,16 @@ impl LevelData {
                     let mut verts = [[0.0f32; 3]; 6];
                     for v in &mut verts {
                         *v = pc.read_f32_3()?;
-                        if v.iter().any(|value| !value.is_finite()) {
-                            return Err(FormatError::InvalidValue(
-                                "level portal contains a non-finite vertex",
-                            ));
-                        }
                     }
                     let count = pc.read_u32()? as usize;
                     if count > 6 {
                         return Err(FormatError::InvalidValue(
                             "level portal vertex count exceeds 6",
+                        ));
+                    }
+                    if verts[..count].iter().flatten().any(|value| !value.is_finite()) {
+                        return Err(FormatError::InvalidValue(
+                            "level portal contains a non-finite vertex",
                         ));
                     }
                     out.push(LevelPortal {
