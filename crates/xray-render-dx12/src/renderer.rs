@@ -426,10 +426,13 @@ impl Dx12Renderer {
     }
 
     fn acquire_command_list(&mut self) -> WinResult<ID3D12GraphicsCommandList> {
-        let worker = self.command_mgr.worker(0).ok_or(windows::Win32::Foundation::E_FAIL)?;
-        let required_fence = worker.required_fence(self.frame_index);
+        let required_fence = self.command_mgr.worker(0)
+            .ok_or(windows::Win32::Foundation::E_FAIL)?
+            .required_fence(self.frame_index);
         let completed = self.wait_for_fence(required_fence)?;
-        let allocator = worker.begin_frame(self.frame_index, completed)
+        let allocator = self.command_mgr.worker(0)
+            .ok_or(windows::Win32::Foundation::E_FAIL)?
+            .begin_frame(self.frame_index, completed)
             .map_err(|_| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         self.command_mgr.acquire_command_list(allocator)
     }
