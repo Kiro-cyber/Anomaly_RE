@@ -4,7 +4,7 @@
 
 Проект переписывает рантайм Monolith/Anomaly на безопасный Rust: VFS, форматы, **DX12-рендерер**, LuaJIT, сеть, звук и игровой цикл. Цель — Anomaly 1.5.3 + 22 мода на установленном каталоге игры, без C++-рантайма X-Ray.
 
-Текущий workspace ещё содержит **временный DX12** backend; он не является конечной целью (см. `docs/RUST_EDITION_MIGRATION.md`).
+DX12 — единственный поддерживаемый графический backend проекта.
 
 > Репозиторий: [github.com/Kiro-cyber/Anomaly_RE](https://github.com/Kiro-cyber/Anomaly_RE)
 
@@ -48,7 +48,7 @@ DX12 runtime и сцена должны пройти все acceptance gates; н
 | Компонент | Минимум |
 |---|---|
 | ОС | Windows 10/11 x64 |
-| GPU | **Целевой:** DirectX 11; временно в runtime используется DX12 |
+| GPU | DirectX 12 (единственный поддерживаемый backend) |
 | Rust | **1.85+** (edition 2024) |
 | Данные | Установка S.T.A.L.K.E.R. Anomaly (gamedata + levels) |
 
