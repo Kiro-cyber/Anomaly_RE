@@ -30,6 +30,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn malformed_catalog_group_hierarchy_leaves_menu_selection_unchanged() {
+        let malformed = [
+            vec![catalog::Group {
+                id: "orphan".into(),
+                parent: Some(7),
+                header: None,
+                rows: Vec::new(),
+            }],
+            vec![
+                catalog::Group {
+                    id: "first".into(),
+                    parent: Some(1),
+                    header: None,
+                    rows: Vec::new(),
+                },
+                catalog::Group {
+                    id: "second".into(),
+                    parent: Some(0),
+                    header: None,
+                    rows: Vec::new(),
+                },
+            ],
+        ];
+
+        for groups in malformed {
+            let mut menu = PauseMenu::default();
+            menu.catalog = Some(catalog::Catalog { groups, rows: Vec::new() });
+            menu.family = [Some(0), None, None];
+            menu.settings_offset = 9;
+            menu.catalog_controls = vec![Control::Apply];
+
+            menu.select_group(0);
+
+            assert_eq!(menu.family, [Some(0), None, None]);
+            assert_eq!(menu.settings_offset, 9);
+            assert_eq!(menu.catalog_controls, vec![Control::Apply]);
+        }
+    }
+
+    #[test]
     fn stale_settings_row_uses_safe_fallback_label() {
         assert_eq!(settings_row_caption(SettingsTab::Basic, usize::MAX), "Unavailable");
     }
