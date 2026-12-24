@@ -353,6 +353,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn generic_ui_text_with_shaped_glyphs_passes_dx12_frame_validation() {
+        let frame = FrameSubmit {
+            ui_text: vec![xray_render_api::UiTextPacket {
+                text: "A".into(),
+                size_px: 16.0,
+                font_vpath: Some("textures/ui/font.dds".into()),
+                glyphs: vec![xray_render_api::UiGlyphPacket {
+                    screen_rect: [0.0, 0.0, 8.0, 12.0],
+                    uv_rect: [0.0, 0.0, 0.5, 0.5],
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&frame).is_ok());
+    }
+
+    #[test]
     fn allows_solid_ui_particle_and_texture_upload_packets() {
         let solid_ui = FrameSubmit {
             ui: vec![xray_render_api::UiDrawPacket {
