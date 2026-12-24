@@ -355,14 +355,30 @@ impl std::fmt::Display for TextureUploadError {
 
 impl std::error::Error for TextureUploadError {}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct UiDrawPacket {
     pub x: f32,
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// Normalized texture coordinates in [u0, v0, u1, v1] order.
+    pub uv_rect: [f32; 4],
     pub color: ColorRgba,
     pub texture_vpath: Option<String>,
+}
+
+impl Default for UiDrawPacket {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            color: [0.0; 4],
+            texture_vpath: None,
+        }
+    }
 }
 
 /// Renderer-neutral glyph geometry for a pre-shaped bitmap-font run.
@@ -546,6 +562,12 @@ impl FrameSubmit {
                 || !(rect.x + rect.w).is_finite() || !(rect.y + rect.h).is_finite()
             {
                 return Err(FrameValidationError("UI rectangle contains invalid numeric values"));
+            }
+            if rect.uv_rect.iter().any(|uv| !uv.is_finite() || !(0.0..=1.0).contains(uv))
+                || rect.uv_rect[2] < rect.uv_rect[0]
+                || rect.uv_rect[3] < rect.uv_rect[1]
+            {
+                return Err(FrameValidationError("UI rectangle contains invalid texture coordinates"));
             }
             if rect.texture_vpath.as_deref().is_some_and(|path| path.trim().is_empty()) {
                 return Err(FrameValidationError("UI rectangle contains an empty texture path"));
@@ -732,6 +754,35 @@ mod tests {
             let frame = FrameSubmit { camera, ..Default::default() };
             assert!(frame.validate().unwrap_err().to_string().contains("projection parameters"));
         }
+    }
+
+    #[test]
+    fn frame_validation_rejects_invalid_ui_texture_coordinates() {
+        for uv_rect in [
+            [f32::NAN, 0.0, 1.0, 1.0],
+            [0.0, 0.0, 1.01, 1.0],
+            [0.0, 0.0, -0.1, 1.0],
+            [0.8, 0.0, 0.2, 1.0],
+            [0.0, 0.9, 1.0, 0.1],
+        ] {
+            let frame = FrameSubmit {
+                ui: vec![UiDrawPacket {
+                    texture_vpath: Some("textures/ui/map.dds".into()),
+                    uv_rect,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            assert!(frame.validate().unwrap_err().to_string().contains("texture coordinates"));
+        }
+        assert!(FrameSubmit {
+            ui: vec![UiDrawPacket {
+                texture_vpath: Some("textures/ui/map.dds".into()),
+                uv_rect: [0.1, 0.2, 0.9, 0.8],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }.validate().is_ok());
     }
 
     #[test]
