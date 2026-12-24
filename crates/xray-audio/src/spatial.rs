@@ -248,7 +248,14 @@ pub fn compute_spatial_gains(
 
     let occlusion_transmission = if emitter.occlusion_enabled && distance_attenuation > 1e-4 {
         occlusion
-            .map(|som| som.query_occlusion(listener.position, emitter.position).clamp(0.0, 1.0))
+            .map(|som| {
+                let transmission = som.query_occlusion(listener.position, emitter.position);
+                if transmission.is_finite() {
+                    transmission.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                }
+            })
             .unwrap_or(1.0)
     } else {
         1.0
