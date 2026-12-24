@@ -82,6 +82,14 @@ impl ShaderXrlcLibrary {
             let vert_translucency = f32::from_le_bytes([rec[132], rec[133], rec[134], rec[135]]);
             let vert_ambient = f32::from_le_bytes([rec[136], rec[137], rec[138], rec[139]]);
             let lm_density = f32::from_le_bytes([rec[140], rec[141], rec[142], rec[143]]);
+            if !vert_translucency.is_finite()
+                || !vert_ambient.is_finite()
+                || !lm_density.is_finite()
+            {
+                return Err(FormatError::InvalidValue(
+                    "shaders_xrlc entry contains non-finite parameters",
+                ));
+            }
             entries.push(ShaderXrlcEntry {
                 name,
                 flags,
@@ -142,6 +150,11 @@ impl WaveForm {
             cur.read_f32()?,
             cur.read_f32()?,
         ];
+        if arg.iter().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "shader waveform contains non-finite parameters",
+            ));
+        }
         Ok(Self { func, arg })
     }
 
@@ -499,10 +512,16 @@ fn parse_blender_chunk(bytes: &[u8]) -> Result<BlenderShader, FormatError> {
                 }
                 BlenderPropertyValue::Integer { value, min, max }
             }
-            5 => BlenderPropertyValue::Float {
-                value: cur.read_f32()?,
-                min: cur.read_f32()?,
-                max: cur.read_f32()?,
+            5 => {
+                let value = cur.read_f32()?;
+                let min = cur.read_f32()?;
+                let max = cur.read_f32()?;
+                if !value.is_finite() || !min.is_finite() || !max.is_finite() {
+                    return Err(FormatError::InvalidValue(
+                        "blender float property contains non-finite values",
+                    ));
+                }
+                BlenderPropertyValue::Float { value, min, max }
             },
             6 => {
                 let v = cur.read_u32()? != 0;
@@ -659,6 +678,15 @@ impl LevelEnvModifiers {
             } else {
                 env_mod_flags::ALL
             };
+            if position.into_iter().chain(fog_color).chain(ambient)
+                .chain(sky_color).chain(hemi_color)
+                .chain([radius, power, far_plane, fog_density])
+                .any(|value| !value.is_finite()) || radius < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "environment modifier contains invalid numeric parameters",
+                ));
+            }
             modifiers.push(EnvModifier {
                 name: None,
                 position,
@@ -894,6 +922,11 @@ fn read_xray_matrix(cur: &mut ByteCursor<'_>) -> Result<XRayMatrix, FormatError>
         for cell in row.iter_mut() {
             *cell = cur.read_f32()?;
         }
+    }
+    if m.iter().flatten().any(|value| !value.is_finite()) {
+        return Err(FormatError::InvalidValue(
+            "level particle/fog transform contains non-finite values",
+        ));
     }
     Ok(m)
 }
@@ -5667,6 +5700,42 @@ pub const fn ui_primitive_count(prim_type: UiPrimitiveType, vertex_count: usize)
         UiPrimitiveType::LineStrip => vertex_count.saturating_sub(1),
         UiPrimitiveType::LineList => vertex_count / 2,
         UiPrimitiveType::None => 0,
+    }
+}
+
+#[cfg(test)]
+mod shader_numeric_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_waveform_parameters() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&f32::NAN.to_le_bytes());
+        for value in [0.0f32; 3] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(matches!(
+            WaveForm::parse(&mut ByteCursor::new(&bytes)),
+            Err(FormatError::InvalidValue(
+                "shader waveform contains non-finite parameters"
+            ))
+        ));
+    }
+
+    #[test]
+    fn rejects_non_finite_static_shader_transform() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // version
+        bytes.extend_from_slice(&0xFFFFu16.to_le_bytes()); // game type mask
+        bytes.extend_from_slice(b"particle\\0");
+        for index in 0..16 {
+            let value = if index == 5 { f32::INFINITY } else { 0.0 };
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut writer = crate::chunk::ChunkWriter::new();
+        writer.write_chunk(1, &bytes);
+        assert!(LevelStaticParticles::parse(&writer.into_bytes()).is_err());
     }
 }
 
