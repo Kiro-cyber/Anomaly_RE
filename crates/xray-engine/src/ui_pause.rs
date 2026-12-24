@@ -1265,7 +1265,7 @@ impl PauseMenu {
             let label = match self.page {
                 Page::Main => self.main_button(row).1,
                 Page::Load => self.saves.get(row).map_or("Back", |(name, _)| name),
-                Page::Settings => self.settings_tab.controls().nth(row).unwrap().caption().1,
+                Page::Settings => self.settings_tab.controls().nth(row).map_or("Unavailable", |control| control.caption().1),
                 _ => self.page.rows()[row],
             };
             let [left, top, w, h] = self.button_rect(row, size);
