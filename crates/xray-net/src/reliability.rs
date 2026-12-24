@@ -285,6 +285,17 @@ mod tests {
     }
 
     #[test]
+    fn reliable_queue_has_a_hard_per_peer_limit() {
+        let mut tracker = ReliabilityTracker::new();
+        for sequence in 0..MAX_PENDING_RELIABLE {
+            assert!(tracker.can_queue_reliable());
+            tracker.queue_reliable(sequence as u32, vec![0; 1400]);
+        }
+        assert_eq!(tracker.pending_reliable_count(), MAX_PENDING_RELIABLE);
+        assert!(!tracker.can_queue_reliable());
+    }
+
+    #[test]
     fn test_ack_processing_retires_packets() {
         let mut tracker = ReliabilityTracker::new();
         tracker.queue_reliable(5, vec![1, 2, 3]);
