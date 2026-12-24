@@ -313,6 +313,9 @@ impl AlifeManager {
     pub fn insert_entity(&mut self, entity: LiveAlifeEntity) {
         let entity_id = entity.id;
         let is_host_actor = matches!(entity.role, EntityRole::LocalHostActor) || entity_id == 0;
+        if !matches!(entity.role, EntityRole::RemotePeerActor { .. }) {
+            self.remote_peers.remove(&entity_id);
+        }
 
         // Remove indexes belonging to the entity being replaced before installing its new state.
         if let Some(previous) = self.entities.get(&entity_id) {
@@ -346,6 +349,7 @@ impl AlifeManager {
     /// Remove an entity and all indexes that point to it.
     pub fn remove_entity(&mut self, entity_id: u16) -> Option<LiveAlifeEntity> {
         let removed = self.entities.remove(&entity_id)?;
+        self.remote_peers.remove(&entity_id);
         if removed.story_id != INVALID_STORY_ID
             && self.story_id_index.get(&removed.story_id) == Some(&entity_id)
         {
@@ -801,12 +805,32 @@ mod tests {
     }
 
     #[test]
-    fn removing_entity_cleans_story_index() {
+    fn removing_entity_cleans_story_and_remote_peer_indexes() {
         let mut manager = AlifeManager::default();
-        manager.insert_entity(test_entity(51, 901, EntityRole::Stalker));
+        manager.insert_entity(test_entity(51, 901, EntityRole::RemotePeerActor {
+            slot: 2,
+            nickname: "peer".to_string(),
+        }));
+        manager.remote_peers.insert(51, RemotePeerAvatar {
+            slot: 2,
+            entity_id: 51,
+            nickname: "peer".to_string(),
+            lan_id: 99,
+            peer_state: ScocPeerState::default(),
+            position: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            velocity: [0.0; 3],
+            health: 1.0,
+            anim_state: 0,
+            weapon_state: 0,
+            last_sync_tick: 0,
+        });
+
         assert!(manager.remove_entity(51).is_some());
         assert!(manager.entity(51).is_none());
         assert!(manager.find_by_story_id(901).is_none());
+        assert!(!manager.remote_peers.contains_key(&51));
     }
 }
 
