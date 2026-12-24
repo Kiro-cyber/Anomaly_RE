@@ -193,11 +193,11 @@ pub fn compute_spatial_gains(
         };
     }
 
-    let dx = emitter.position[0] - listener.position[0];
-    let dy = emitter.position[1] - listener.position[1];
-    let dz = emitter.position[2] - listener.position[2];
-    let dist_sq = dx * dx + dy * dy + dz * dz;
-    let dist = dist_sq.sqrt();
+    // Use f64 for intermediate distance math to avoid f32 square overflow.
+    let dx = emitter.position[0] as f64 - listener.position[0] as f64;
+    let dy = emitter.position[1] as f64 - listener.position[1] as f64;
+    let dz = emitter.position[2] as f64 - listener.position[2] as f64;
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt() as f32;
     if !dist.is_finite() {
         return SpatialMixGains {
             left_gain: 0.0,
@@ -371,6 +371,20 @@ mod tests {
         let gains = compute_spatial_gains(&AudioListener::default(), &emitter, None);
         assert_eq!(gains.left_gain, 0.0);
         assert_eq!(gains.right_gain, 0.0);
+    }
+
+    #[test]
+    fn large_finite_distance_does_not_overflow_before_sqrt() {
+        let listener = AudioListener::default();
+        let emitter = AudioEmitter3D {
+            position: [2.0e19, 0.0, 0.0],
+            ..AudioEmitter3D::default()
+        };
+        let gains = compute_spatial_gains(&listener, &emitter, None);
+        assert!(gains.distance.is_finite());
+        assert!(gains.distance > 1.0e19);
+        assert!(gains.left_gain.is_finite());
+        assert!(gains.right_gain.is_finite());
     }
 
     #[test]
