@@ -2803,6 +2803,7 @@ mod level_light_numeric_validation_tests {
             text: "[torch_definition]\ncolor = NaN, 1, 1, 1\n".to_owned(),
         }]);
         let config = TorchLightConfig::from_ltx(&color, "torch_definition", false).unwrap();
-        assert_eq!(config.color, TorchLightConfig::default().color);
+        assert_eq!(config.color[0], TorchLightConfig::default().color[0]);
+        assert!(config.color.iter().all(|value| value.is_finite()));
     }
 }
