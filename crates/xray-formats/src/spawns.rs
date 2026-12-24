@@ -978,7 +978,9 @@ impl SpawnPacket {
             out.extend_from_slice(&self.spawn_id.to_le_bytes());
         }
 
-        let state_total = (2 + self.state_payload.len()) as u16;
+        let state_total = self.state_payload.len().checked_add(2)
+            .and_then(|len| u16::try_from(len).ok())
+            .unwrap_or(u16::MAX);
         out.extend_from_slice(&state_total.to_le_bytes());
         out.extend_from_slice(&self.state_payload);
         out.extend_from_slice(&self.trailing_update_payload);
