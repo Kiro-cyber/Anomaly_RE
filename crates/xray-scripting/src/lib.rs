@@ -175,9 +175,9 @@ impl ScriptHost {
         }
         #[cfg(not(feature = "lua"))]
         {
-            self.log
-                .push(format!("do_file staged (no lua runtime): {path}"));
-            Ok(())
+            Err(ScriptError::NotImplemented(
+                "Lua execution requires the LuaJIT runtime feature",
+            ))
         }
     }
 
@@ -217,6 +217,17 @@ mod tests {
             decode_script_source(&[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]),
             "Привет"
         );
+    }
+
+    #[test]
+    fn do_file_never_reports_success_without_a_lua_runtime() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("scripts/test.script".into(), "return true".into());
+        let result = host.do_file("scripts/test.script");
+        #[cfg(not(feature = "lua"))]
+        assert!(matches!(result, Err(ScriptError::NotImplemented(_))));
+        #[cfg(feature = "lua")]
+        assert!(matches!(result, Err(ScriptError::NotImplemented(_))));
     }
 
     #[test]
