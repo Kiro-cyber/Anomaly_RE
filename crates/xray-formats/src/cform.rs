@@ -154,7 +154,10 @@ impl CformModel {
         vertices: Vec<[f32; 3]>,
         triangles: Vec<CformTriangle>,
     ) -> Result<Self, FormatError> {
-        let vcount = vertices.len() as u32;
+        let vcount = u32::try_from(vertices.len())
+            .map_err(|_| FormatError::InvalidValue("CFORM vertex count exceeds u32"))?;
+        let face_count = u32::try_from(triangles.len())
+            .map_err(|_| FormatError::InvalidValue("CFORM face count exceeds u32"))?;
         for tri in &triangles {
             if tri.verts.iter().any(|&v| v >= vcount) {
                 return Err(FormatError::InvalidValue(
@@ -184,7 +187,7 @@ impl CformModel {
             header: CformHeader {
                 version: CFORM_CURRENT_VERSION,
                 vert_count: vcount,
-                face_count: triangles.len() as u32,
+                face_count,
                 aabb,
             },
             vertices,
