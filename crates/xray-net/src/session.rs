@@ -555,6 +555,19 @@ impl ClientSession {
 }
 
 #[cfg(test)]
+mod ack_flag_tests {
+    use super::*;
+
+    #[test]
+    fn sequence_zero_is_acknowledged_only_when_an_ack_is_present() {
+        let mut tracker = ReliabilityTracker::new();
+        assert_eq!(ack_flags(0, &tracker), 0);
+        tracker.on_packet_received(0);
+        assert_eq!(ack_flags(0, &tracker), flags::ACK_VALID);
+    }
+}
+
+#[cfg(test)]
 mod session_timing_tests {
     use super::*;
 
