@@ -340,7 +340,7 @@ impl AudioManager {
 
     pub fn set_master_volume(&self, volume: f32) {
         if let Ok(mut m) = self.mixer.lock() {
-            m.master_volume = volume.clamp(0.0, 2.0);
+            m.master_volume = if volume.is_finite() { volume.clamp(0.0, 2.0) } else { 0.0 };
         }
     }
 
