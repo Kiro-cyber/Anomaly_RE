@@ -89,6 +89,9 @@ impl ReliabilityTracker {
             true
         } else if diff < 0 && diff > -64 && !self.received_sequences.contains(&sequence) {
             self.received_sequences.push_back(sequence);
+            if self.received_sequences.len() > 64 {
+                self.received_sequences.pop_back();
+            }
             true
         } else {
             // Reject duplicates and packets older than the receive window.
