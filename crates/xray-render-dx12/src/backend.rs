@@ -50,6 +50,39 @@ pub fn frame_light_from_gpu(light: &GpuLight) -> FrameLight {
     }
 }
 
+fn encode_texture_upload_dds(upload: &xray_render_api::TextureUpload) -> Result<Vec<u8>, Dx12BackendError> {
+    upload.validate().map_err(|error| Dx12BackendError(error.to_string()))?;
+    let (format, is_dx10) = match upload.format {
+        xray_render_api::TextureFormat::Rgba8 => (28u32, true),
+        xray_render_api::TextureFormat::Bgra8 => (87u32, true),
+        xray_render_api::TextureFormat::R8 => (61u32, true),
+        xray_render_api::TextureFormat::Bc1 => (71u32, true),
+        xray_render_api::TextureFormat::Bc3 => (77u32, true),
+        xray_render_api::TextureFormat::Bc5 => (83u32, true),
+        xray_render_api::TextureFormat::Bc7 => (98u32, true),
+    };
+    let mut bytes = vec![0u8; if is_dx10 { 148 } else { 128 }];
+    let put = |bytes: &mut [u8], offset: usize, value: u32| bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    put(&mut bytes, 0, crate::texture::DDS_MAGIC);
+    put(&mut bytes, 4, 124);
+    let mut flags = crate::texture::DDSD_CAPS | crate::texture::DDSD_HEIGHT | crate::texture::DDSD_WIDTH | crate::texture::DDSD_PIXELFORMAT | crate::texture::DDSD_LINEARSIZE;
+    if upload.mip_levels > 1 { flags |= crate::texture::DDSD_MIPMAPCOUNT; }
+    put(&mut bytes, 8, flags);
+    put(&mut bytes, 12, upload.height);
+    put(&mut bytes, 16, upload.width);
+    let top_size = upload.pixels.len().min(u32::MAX as usize) as u32;
+    put(&mut bytes, 20, top_size);
+    put(&mut bytes, 28, upload.mip_levels);
+    put(&mut bytes, 76, 32);
+    put(&mut bytes, 80, crate::texture::DDPF_FOURCC);
+    put(&mut bytes, 84, crate::texture::FOURCC_DX10);
+    put(&mut bytes, 108, if upload.mip_levels > 1 { 0x0040_1008 } else { 0x1000 });
+    put(&mut bytes, 128, format);
+    put(&mut bytes, 132, 3); // D3D10_RESOURCE_DIMENSION_TEXTURE2D
+    put(&mut bytes, 140, 1); // array size
+    bytes.extend_from_slice(&upload.pixels);
+    Ok(bytes)
+}
 fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u16>, [[f32; 4]; 4]), Dx12BackendError> {
     let count = packet.vertices_xyz.len();
     if count < 3 || count > (u16::MAX as usize + 1) {
@@ -146,9 +179,7 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
     if frame.particles.iter().any(|particle| particle.texture_vpath.is_some()) {
         return Err(Dx12BackendError("DX12 particle texture paths must be resolved to bindless descriptors by the engine before submission".into()));
     }
-    if !frame.texture_uploads.is_empty() {
-        return Err(Dx12BackendError("DX12 generic texture uploads require format-aware staging; use the DDS texture loader until that adapter is available".into()));
-    }
+
     Ok(())
 }
 
@@ -165,6 +196,12 @@ impl RendererBackend for Dx12Backend {
         self.renderer.clear_backbuffer(frame.clear_color);
         let gpu_lights: Vec<GpuLight> = frame.lights.iter().map(gpu_light_from_frame).collect();
         self.renderer.update_lights(&gpu_lights)?;
+
+        // Upload renderer-neutral texture payloads through the existing DDS staging path.
+        for upload in &frame.texture_uploads {
+            let dds = encode_texture_upload_dds(upload)?;
+            self.renderer.load_texture_from_dds(&upload.name, &dds)?;
+        }
 
         let skinned_packets = frame.skinned_meshes.iter()
             .map(|packet| packet.skin_cpu().map_err(|error| Dx12BackendError(error.to_string())))
@@ -218,6 +255,10 @@ impl RendererBackend for Dx12Backend {
                 rotation: packet.rotation_radians,
                 size: packet.size,
                 color: packet.color,
+                texture_index: packet.texture_vpath.as_deref()
+                    .and_then(|path| self.renderer.get_texture(path))
+                    .map(|texture| texture.descriptor_index.0)
+                    .unwrap_or(u32::MAX),
                 blend_mode: if packet.blend == ParticleBlendMode::Additive { 1 } else { 0 },
                 ..Default::default()
             });
@@ -271,7 +312,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn allows_solid_ui_and_particle_packets_but_keeps_unresolved_features_explicit() {
+    fn allows_solid_ui_particle_and_texture_upload_packets() {
         let solid_ui = FrameSubmit {
             ui: vec![xray_render_api::UiDrawPacket {
                 x: 2.0, y: 3.0, w: 40.0, h: 12.0, color: [1.0; 4],
@@ -292,9 +333,15 @@ mod tests {
                 texture_vpath: Some("textures\\ui\\panel".into()),
                 ..Default::default()
             }],
+            texture_uploads: vec![xray_render_api::TextureUpload {
+                name: "textures\\ui\\panel".into(), width: 1, height: 1, mip_levels: 1,
+                pixels: vec![255, 255, 255, 255], ..Default::default()
+            }],
             ..Default::default()
         };
         assert!(validate_frame(&textured_ui).is_ok());
+        let dds = encode_texture_upload_dds(&textured_ui.texture_uploads[0]).unwrap();
+        assert_eq!(crate::texture::parse_dds(&dds).unwrap().width, 1);
     }
 
     #[test]
