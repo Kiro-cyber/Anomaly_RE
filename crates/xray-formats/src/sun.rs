@@ -1876,10 +1876,10 @@ mod tests {
         assert!(matrix_invert_44(&non_finite).is_none());
 
         let mut overflowing = XRAY_IDENTITY_MATRIX;
-        overflowing[0][0] = f32::MIN_POSITIVE;
-        overflowing[1][1] = f32::MIN_POSITIVE;
-        overflowing[2][2] = f32::MIN_POSITIVE;
-        overflowing[3][3] = f32::MIN_POSITIVE;
+        overflowing[0][0] = 1.0e-40;
+        overflowing[1][1] = 1.0e10;
+        overflowing[2][2] = 1.0e10;
+        overflowing[3][3] = 1.0e10;
         assert!(matrix_invert_44(&overflowing).is_none());
     }
 
