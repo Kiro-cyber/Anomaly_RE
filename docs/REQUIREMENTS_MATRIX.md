@@ -7,9 +7,9 @@
 |---|---|---|---|
 | 0 | Baseline: воспроизводимая Windows x64 сборка и зафиксированные тесты | **частично** | Есть тесты отдельных crates; актуальный полный baseline workspace на Windows в этой матрице не зафиксирован. |
 | 1 | Поддерживаемый renderer backend (DX12-only) | **DX12 implementation exists; runtime validation pending** | `xray-engine` currently constructs `Dx12Renderer`. DX12 is the sole supported backend; DX11 is out of scope. |
-| 2 | Renderer boundary where backend independence is needed | **частично** | `xray-render-api` exists, but engine still directly owns/constructs `Dx12Renderer`. Keep DX12 backend-specific types out of neutral gameplay contracts; backend adapters may use them. |
+| 2 | Renderer boundary where backend independence is needed | **частично** | `xray-render-api` defines frame, mesh, material, texture and UI packet contracts and `Dx12Backend` adapts them. Engine UI producers and `render_bridge` still use DX12-specific types directly. |
 | 3 | Реальный рендеринг игровой сцены на каждом утверждённом backend | **частично / не подтверждено** | DX12 runtime path exists; scene parity and runtime validation remain outstanding. DX12 scene parity and runtime validation remain outstanding. |
-| 4 | LuaJIT 5.1 и совместимый X-Ray/Anomaly API | **scaffold / не пройден** | `xray-scripting` содержит загрузку и хранение текста скриптов; `do_file_lua` возвращает `NotImplemented`. В manifest нет LuaJIT runtime dependency. |
+| 4 | LuaJIT 5.1 и совместимый X-Ray/Anomaly API | **VM работает; API parity не пройден** | `mlua` с vendored LuaJIT 5.1; persistent VM, VFS discovery/preload, `do_file`, global registration и ordered bootstrap execution. X-Ray/Anomaly globals, userdata, callbacks и фактическая интеграция gameplay API ещё неполные. |
 | 5 | Совместимость с оригинальным Anomaly и расширяемым набором сторонних модов | **не проверено** | 22 мода — исходный regression baseline, не предел. Нужна поимённая матрица модов и проверка штатной установки/данных/скриптов Anomaly. |
 | 6 | Самостоятельный запуск и безопасная упаковка runtime | **частично / не пройден** | В репозитории есть вспомогательные механизмы, но завершённый first-run launcher/package с выбором установки игры и проверкой путей не подтверждён. |
 
