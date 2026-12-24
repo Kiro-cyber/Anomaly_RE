@@ -31,7 +31,7 @@ Important verified gaps:
 5. The workspace contains no LuaJIT runtime crate and no `mlua`, `rlua`, or equivalent Lua interpreter dependency. `.scoc` parsing/marshalling is not execution of Lua scripts.
 6. The repository README documents the DX12/Shader Model 6.6 renderer. DX11 scaffolding was incomplete and has been removed from the supported workspace.
 
-Therefore the previous DX12 renderer cannot be switched to DX11 by changing a setting. The renderer-facing API and resource model must be migrated.
+The engine currently constructs DX12 directly. The remaining renderer work is to complete the DX12 frame, resource and UI paths; DX11 is intentionally not part of the target architecture.
 
 ## Required target workspace
 
@@ -41,11 +41,11 @@ Retain and complete `xray-render-dx12` and its `Dx12Renderer` implementation as 
 
 Do not implement or reintroduce a DX11 backend. Concentrate renderer work on completing DX12 scene, material, texture, animation, lighting, post-processing and UI paths.
 
-Do not carry over DX12-only concepts such as bindless descriptor heaps, command lists, resource barriers, or transient descriptor indexing as if they were native D3D11 features. Replace them with D3D11-appropriate resource binding and state management.
+Keep DX12-native concepts (descriptor heaps, command lists and resource barriers) inside the DX12 backend; do not expose them through renderer-neutral gameplay and UI contracts.
 
 ### Renderer-neutral engine boundary
 
-Before replacing the renderer implementation, extract renderer-neutral data contracts from the current DX12-specific bridge:
+Preserve and extend renderer-neutral data contracts alongside the DX12-specific bridge:
 
 - camera matrices and frame constants;
 - mesh/vertex/index data;
@@ -98,7 +98,7 @@ Keep these separate so each can be tested:
 
 - Move camera/frame/mesh/material/UI packet types out of DX12 crate.
 - Port the engine bridge and UI callers to the neutral interface.
-- Remove all direct DX12 imports from `xray-engine`.
+- Keep backend-specific DX12 resource operations inside the render bridge; migrate gameplay/UI packet production to renderer-neutral contracts where practical.
 
 ### Gate 3 — Scene rendering
 
