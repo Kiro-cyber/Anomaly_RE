@@ -6,6 +6,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use xray_vfs::VirtualFileSystem;
 
+/// Lua value conversion types used by engine subsystems when registering native globals.
+#[cfg(feature = "lua")]
+pub use mlua;
+
 #[derive(Clone, Debug, Default)]
 pub struct ScriptHostConfig {
     pub script_roots: Vec<PathBuf>,
