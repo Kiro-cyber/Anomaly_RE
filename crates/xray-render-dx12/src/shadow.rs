@@ -82,6 +82,8 @@ fn valid_atlas_plan(
             && y.checked_add(height).is_some_and(|bottom| bottom <= atlas_height)
             && slot.split_distance.is_finite()
             && slot.split_distance > 0.0
+            && (slot.split_distance - plan.split_distances[index]).abs()
+                <= plan.split_distances[index].abs().max(1.0) * 1e-5
             && slot.depth_bias.is_finite()
             && slot.texel_world_size.is_finite()
             && slot.texel_world_size > 0.0
@@ -630,6 +632,10 @@ mod dimension_tests {
         let mut invalid_matrix = plan.clone();
         invalid_matrix.slots[0].col_major_view_proj[0][0] = f32::INFINITY;
         assert!(!valid_atlas_plan(&invalid_matrix, 192, 64, 64, CsmAtlasPacking::Row3x1));
+
+        let mut mismatched_split = plan.clone();
+        mismatched_split.slots[1].split_distance = 1.0;
+        assert!(!valid_atlas_plan(&mismatched_split, 192, 64, 64, CsmAtlasPacking::Row3x1));
 
         let mut invalid_uv = plan.clone();
         invalid_uv.slots[1].atlas_uv_scale_offset[2] = 0.0;
