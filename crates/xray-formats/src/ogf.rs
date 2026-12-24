@@ -2662,6 +2662,32 @@ fn read_bone_shape(cur: &mut ByteCursor<'_>) -> Result<BoneShape, FormatError> {
     })
 }
 
+fn validate_bone_hierarchy(bones: &[OgfBone]) -> Result<(), FormatError> {
+    let mut state = vec![0u8; bones.len()];
+    for start in 0..bones.len() {
+        let mut path = Vec::new();
+        let mut current = Some(start);
+        while let Some(index) = current {
+            if index >= bones.len() {
+                return Err(FormatError::InvalidValue("OGF bone parent index is out of range"));
+            }
+            match state[index] {
+                1 => return Err(FormatError::InvalidValue("OGF skeleton contains a bone-parent cycle")),
+                2 => break,
+                _ => {
+                    state[index] = 1;
+                    path.push(index);
+                    current = bones[index].parent_id.map(usize::from);
+                }
+            }
+        }
+        for index in path {
+            state[index] = 2;
+        }
+    }
+    Ok(())
+}
+
 fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkeleton>, FormatError> {
     use ogf_chunks::*;
     let Some(bones_bytes) = reader.open_chunk(OGF_S_BONE_NAMES)? else {
@@ -2779,6 +2805,8 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
             });
         }
     }
+
+    validate_bone_hierarchy(&bones)?;
 
     let user_data = match reader.open_chunk(OGF_S_USERDATA)? {
         Some(bytes) => {
@@ -4474,6 +4502,34 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod ogf_bone_hierarchy_validation_tests {
+    use super::*;
+
+    fn bone(id: u16, parent_id: Option<u16>) -> OgfBone {
+        OgfBone {
+            id,
+            name: format!("bone_{id}"),
+            parent_name: String::new(),
+            parent_id,
+            children: Vec::new(),
+            obb: OgfObb {
+                rotate: [[1.0, 0.0, 0.0]; 3],
+                translate: [0.0; 3],
+                halfsize: [1.0; 3],
+            },
+            ik: None,
+        }
+    }
+
+    #[test]
+    fn rejects_bone_parent_cycles_and_out_of_range_links() {
+        assert!(validate_bone_hierarchy(&[bone(0, Some(1)), bone(1, Some(0))]).is_err());
+        assert!(validate_bone_hierarchy(&[bone(0, Some(2))]).is_err());
+        assert!(validate_bone_hierarchy(&[bone(0, None), bone(1, Some(0))]).is_ok());
+    }
+}
 
 #[cfg(test)]
 mod ogf_bone_geometry_validation_tests {
