@@ -3905,3 +3905,32 @@ blood_drop_size = 0.1
         assert_eq!(pool.len(), 0);
     }
 }
+
+
+#[cfg(test)]
+mod particle_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_domains_and_compiled_action_parameters() {
+        let mut domain_bytes = Vec::new();
+        domain_bytes.extend_from_slice(&(ParticleDomainType::Point as u32).to_le_bytes());
+        domain_bytes.extend_from_slice(&f32::NAN.to_le_bytes());
+        for _ in 0..15 {
+            domain_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        assert!(ParticleDomain::read_binary(&mut ByteCursor::new(&domain_bytes)).is_err());
+
+        let mut action_bytes = Vec::new();
+        action_bytes.extend_from_slice(&1u32.to_le_bytes());
+        action_bytes.extend_from_slice(&4u32.to_le_bytes()); // Damping
+        action_bytes.extend_from_slice(&0u32.to_le_bytes());
+        action_bytes.extend_from_slice(&0u32.to_le_bytes());
+        action_bytes.extend_from_slice(&f32::INFINITY.to_le_bytes());
+        action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        assert!(parse_compiled_action_list(&action_bytes).is_err());
+    }
+}
