@@ -771,14 +771,6 @@ fn resolve_level_visuals(
     let mut out = Vec::new();
     let mut shader_textures: BTreeMap<u16, Vec<ResolvedTextureLinks>> = BTreeMap::new();
     for (visual_index, visual) in level_data.visuals.iter().enumerate() {
-        if visual.tree_def.is_some() {
-    eprintln!(
-        "[tree-found] visual={} type={:?} sphere={:?}",
-        visual_index,
-        visual.header.visual_type,
-        visual.header.bsphere
-    );
-}
         let has_geometry =
             visual.gcontainer.is_some() || visual.vcontainer.is_some() || visual.vertices.is_some();
         if !has_geometry {
@@ -801,127 +793,13 @@ fn resolve_level_visuals(
                 })?,
             None => None,
         };
-        if matches!(visual_index, 4665 | 4667) {
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
-
-    for vertex in &mesh.vertices {
-        for axis in 0..3 {
-            min[axis] = min[axis].min(vertex.position[axis]);
-            max[axis] = max[axis].max(vertex.position[axis]);
-        }
-    }
-
-    eprintln!(
-        "[tree-before-transform] id={} min={:?} max={:?}",
-        visual_index, min, max
-    );
-}
         if let Some(tree) = &visual.tree_def {
             let buffer_id = visual.gcontainer.map(|gc| gc.vb_id)
                 .or_else(|| visual.vcontainer.map(|vc| vc.id));
             place_tree_mesh(&mut mesh, &tree.xform, geom, buffer_id);
-            if matches!(visual_index, 4665 | 4667 | 4669 | 4671 | 4673) {
-    let sphere = visual.header.bsphere;
-    let transformed_center =
-        matrix_transform_point(&tree.xform, sphere.center);
-
-    let mut radius_from_source = 0.0_f32;
-    let mut radius_from_transformed = 0.0_f32;
-
-    let mut bounds_min = [f32::INFINITY; 3];
-    let mut bounds_max = [f32::NEG_INFINITY; 3];
-
-    for vertex in &mesh.vertices {
-        let p = vertex.position;
-
-        for axis in 0..3 {
-            bounds_min[axis] = bounds_min[axis].min(p[axis]);
-            bounds_max[axis] = bounds_max[axis].max(p[axis]);
-        }
-
-        let distance_sq = |center: [f32; 3]| {
-            (0..3)
-                .map(|i| (p[i] - center[i]).powi(2))
-                .sum::<f32>()
-        };
-
-        radius_from_source =
-            radius_from_source.max(distance_sq(sphere.center).sqrt());
-
-        radius_from_transformed =
-            radius_from_transformed.max(distance_sq(transformed_center).sqrt());
-    }
-
-    eprintln!(
-    "[tree-sphere] id={} src_r={:.3} src_req={:.3} dst_req={:.3} src=({:.2},{:.2},{:.2}) dst=({:.2},{:.2},{:.2})",
-    visual_index,
-    sphere.radius,
-    radius_from_source,
-    radius_from_transformed,
-    sphere.center[0],
-    sphere.center[1],
-    sphere.center[2],
-    transformed_center[0],
-    transformed_center[1],
-    transformed_center[2],
-);
-
-eprintln!(
-    "[tree-transform] id={} row0={:?}",
-    visual_index, tree.xform[0]
-);
-eprintln!(
-    "[tree-transform] id={} row1={:?}",
-    visual_index, tree.xform[1]
-);
-eprintln!(
-    "[tree-transform] id={} row2={:?}",
-    visual_index, tree.xform[2]
-);
-eprintln!(
-    "[tree-transform] id={} row3={:?}",
-    visual_index, tree.xform[3]
-);
-}
             if let (Some(fp), Some(gx), Some(gc)) = (&mut fastpath, level_geomx, visual.fastpath_gcontainer) {
                 place_tree_mesh(fp, &tree.xform, gx, Some(gc.vb_id));
-                            let source_sphere = visual.header.bsphere;
-            let transformed_center =
-                matrix_transform_point(&tree.xform, source_sphere.center);
 
-            let mut required_radius = 0.0_f32;
-            let mut bounds_min = [f32::INFINITY; 3];
-            let mut bounds_max = [f32::NEG_INFINITY; 3];
-
-            for vertex in &mesh.vertices {
-                for axis in 0..3 {
-                    bounds_min[axis] =
-                        bounds_min[axis].min(vertex.position[axis]);
-                    bounds_max[axis] =
-                        bounds_max[axis].max(vertex.position[axis]);
-                }
-
-                let dx = vertex.position[0] - transformed_center[0];
-                let dy = vertex.position[1] - transformed_center[1];
-                let dz = vertex.position[2] - transformed_center[2];
-
-                required_radius =
-                    required_radius.max((dx * dx + dy * dy + dz * dz).sqrt());
-            }
-
-            if !mesh.vertices.is_empty() {
-                eprintln!(
-                    "[tree-sphere] visual={} source_center={:?} source_radius={:.3} transformed_center={:?} required_radius={:.3} bounds_min={:?} bounds_max={:?}",
-                    visual_index,
-                    source_sphere.center,
-                    source_sphere.radius,
-                    transformed_center,
-                    required_radius,
-                    bounds_min,
-                    bounds_max,
-                );
-            }
             }
         }
 
