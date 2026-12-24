@@ -3090,39 +3090,37 @@ impl InventoryManager {
                 let uid = self.add_item(section);
                 if let Some(it) = self.item_mut(uid) {
                     it.source_id = Some(i64::from(entity_id));
-                    if let Some(entity) = &source_entity {
-                        if let Some(source) = &entity.source_scop {
-                            if let Some((_, condition)) = source.inventory_item_client_state() {
-                                it.condition = condition;
+                    if let Some(source) = &source_entity.source_scop {
+                        if let Some((_, condition)) = source.inventory_item_client_state() {
+                            it.condition = condition;
+                        }
+                        if let Some(uses) = source.eatable_item_remaining_uses() {
+                            it.remaining_uses = Some(i64::from(uses));
+                        }
+                        match &source.payload {
+                            ScopAlifePayload::Weapon(weapon) => {
+                                it.condition = sanitize_condition(weapon.item.condition);
+                                it.has_upgrades = !weapon.item.upgrades.is_empty();
+                                it.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
+                                it.ammo_type = Some(i64::from(weapon.ammo_type));
                             }
-                            if let Some(uses) = source.eatable_item_remaining_uses() {
-                                it.remaining_uses = Some(i64::from(uses));
+                            ScopAlifePayload::InventoryItem(saved) => {
+                                it.condition = sanitize_condition(saved.condition);
+                                it.has_upgrades = !saved.upgrades.is_empty();
                             }
-                            match &source.payload {
-                                ScopAlifePayload::Weapon(weapon) => {
-                                    it.condition = sanitize_condition(weapon.item.condition);
-                                    it.has_upgrades = !weapon.item.upgrades.is_empty();
-                                    it.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
-                                    it.ammo_type = Some(i64::from(weapon.ammo_type));
-                                }
-                                ScopAlifePayload::InventoryItem(saved) => {
-                                    it.condition = sanitize_condition(saved.condition);
-                                    it.has_upgrades = !saved.upgrades.is_empty();
-                                }
-                                _ => {}
-                            }
-                            if it.category == ItemCategory::Ammo
-                                && let Ok(ammo) = AlifeItemAmmoState::parse(
-                                    source.spawn.version,
-                                    &source.spawn.state_payload,
-                                )
-                            {
-                                it.ammo_elapsed = Some(i64::from(ammo.ammo_left));
-                                if let Some(settings) = &self.item_settings {
-                                    let box_size = settings.read_f32(&it.section, "box_size", 0.0);
-                                    if box_size.is_finite() && box_size > 0.0 {
-                                        it.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
-                                    }
+                            _ => {}
+                        }
+                        if it.category == ItemCategory::Ammo
+                            && let Ok(ammo) = AlifeItemAmmoState::parse(
+                                source.spawn.version,
+                                &source.spawn.state_payload,
+                            )
+                        {
+                            it.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                            if let Some(settings) = &self.item_settings {
+                                let box_size = settings.read_f32(&it.section, "box_size", 0.0);
+                                if box_size.is_finite() && box_size > 0.0 {
+                                    it.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
                                 }
                             }
                         }
