@@ -23,7 +23,7 @@ use xray_formats::level::{
     LevelData, LevelGeometry, LevelShaderRef, PortalTraversalOptions, PortalTraversalResult,
     ResolvedLevelMesh, d3d_decl_type, d3d_decl_usage,
 };
-use xray_formats::ogf::{matrix_invert_43, matrix_mul_44, matrix_transform_point, OgfBBox, OgfBSphere, OgfModel, OgfTextureLink, OgfVisualType, StaticVertex, XRayMatrix};
+use xray_formats::ogf::{matrix_invert_43, matrix_mul_44, matrix_transform_point, OgfBBox, OgfBSphere, OgfModel, OgfTextureLink, OgfVisualType, XRayMatrix};
 use xray_formats::scop::ScopWeatherState;
 use xray_formats::shaders_xr::{LevelEnvModifiers, LevelFogVolumes, LevelStaticParticles};
 use xray_formats::skinning::matrix_transform_dir;
@@ -848,7 +848,6 @@ fn resolve_level_visuals(
 
     Ok(out)
 }
-
 
 /// Derive a conservative world-space AABB and sphere from an already transformed mesh.
 fn mesh_bounds(mesh: &ResolvedLevelMesh) -> Option<(OgfBBox, OgfBSphere)> {
