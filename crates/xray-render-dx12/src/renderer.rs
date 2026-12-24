@@ -184,6 +184,7 @@ impl Dx12Renderer {
         if self.in_frame {
             return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
         }
+        let (width, height) = normalized_dimensions(width, height);
         self.wait_for_gpu()?;
         let swapchain = SwapChainManager::new_with_frame_latency(
             &self.device_ctx.factory,
