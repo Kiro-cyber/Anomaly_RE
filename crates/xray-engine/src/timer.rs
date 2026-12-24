@@ -94,6 +94,12 @@ impl EngineTimer {
 
     /// Run fixed-timestep updates (e.g. 60Hz physics/network step)
     pub fn step_fixed<F: FnMut(f32)>(&mut self, fixed_dt: f32, mut update_fn: F) {
+        // Invalid timesteps must never enter the accumulator loop: zero or negative
+        // values can otherwise execute the maximum number of simulation steps per frame.
+        if !fixed_dt.is_finite() || fixed_dt <= 0.0 {
+            return;
+        }
+
         let max_steps = 4; // Prevent spiral of death
         let mut step = 0;
         while self.accumulator >= fixed_dt && step < max_steps {
