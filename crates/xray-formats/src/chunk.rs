@@ -350,21 +350,43 @@ impl ChunkWriter {
         Self { buf: Vec::new() }
     }
 
-    pub fn write_chunk(&mut self, id: u32, payload: &[u8]) {
+    /// Fallible chunk writer that rejects payloads outside the on-disk u32 length field.
+    pub fn try_write_chunk(&mut self, id: u32, payload: &[u8]) -> Result<(), FormatError> {
+        let size = u32::try_from(payload.len())
+            .map_err(|_| FormatError::InvalidValue("chunk payload exceeds u32 length"))?;
+        let additional = payload.len().checked_add(8).ok_or(FormatError::UnexpectedEof)?;
+        self.buf.try_reserve(additional)
+            .map_err(|_| FormatError::InvalidValue("chunk buffer allocation failed"))?;
         let clean_id = id & !CFS_COMPRESS_MARK;
         self.buf.extend_from_slice(&clean_id.to_le_bytes());
-        self.buf
-            .extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        self.buf.extend_from_slice(&size.to_le_bytes());
         self.buf.extend_from_slice(payload);
+        Ok(())
     }
 
-    pub fn write_compressed_chunk(&mut self, id: u32, payload: &[u8]) {
-        let raw_id = (id & !CFS_COMPRESS_MARK) | CFS_COMPRESS_MARK;
+    /// Compatibility wrapper; oversized chunks are not emitted.
+    pub fn write_chunk(&mut self, id: u32, payload: &[u8]) {
+        let _ = self.try_write_chunk(id, payload);
+    }
+
+    /// Fallible compressed writer with a checked on-disk compressed length.
+    pub fn try_write_compressed_chunk(&mut self, id: u32, payload: &[u8]) -> Result<(), FormatError> {
         let compressed = compress_lzhuf(payload);
+        let size = u32::try_from(compressed.len())
+            .map_err(|_| FormatError::InvalidValue("compressed chunk exceeds u32 length"))?;
+        let additional = compressed.len().checked_add(8).ok_or(FormatError::UnexpectedEof)?;
+        self.buf.try_reserve(additional)
+            .map_err(|_| FormatError::InvalidValue("compressed chunk buffer allocation failed"))?;
+        let raw_id = (id & !CFS_COMPRESS_MARK) | CFS_COMPRESS_MARK;
         self.buf.extend_from_slice(&raw_id.to_le_bytes());
-        self.buf
-            .extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+        self.buf.extend_from_slice(&size.to_le_bytes());
         self.buf.extend_from_slice(&compressed);
+        Ok(())
+    }
+
+    /// Compatibility wrapper; oversized compressed chunks are not emitted.
+    pub fn write_compressed_chunk(&mut self, id: u32, payload: &[u8]) {
+        let _ = self.try_write_compressed_chunk(id, payload);
     }
 
     pub fn into_bytes(self) -> Vec<u8> {
@@ -375,6 +397,16 @@ impl ChunkWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallible_chunk_writer_preserves_valid_header_and_payload() {
+        let mut writer = ChunkWriter::new();
+        writer.try_write_chunk(7, b"safe").unwrap();
+        let bytes = writer.into_bytes();
+        assert_eq!(&bytes[..4], &7u32.to_le_bytes());
+        assert_eq!(&bytes[4..8], &4u32.to_le_bytes());
+        assert_eq!(&bytes[8..], b"safe");
+    }
 
     #[test]
     fn test_chunk_writer_reader_and_compressed_chunks() {
