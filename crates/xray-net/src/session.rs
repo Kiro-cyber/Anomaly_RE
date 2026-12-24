@@ -519,6 +519,23 @@ mod session_timing_tests {
     }
 
     #[test]
+    fn host_drops_peer_after_heartbeat_timeout() {
+        let now = Instant::now();
+        let mut host = HostSession::new(0, false).unwrap();
+        host.peer = Some(PeerInfo {
+            slot: 1,
+            lan_id: 7,
+            nickname: "stale".to_string(),
+            endpoint: SocketAddr::from(([127, 0, 0, 1], 5445)),
+            last_seen: now - TIMEOUT_THRESHOLD - Duration::from_millis(1),
+            reliability: ReliabilityTracker::new(),
+        });
+
+        host.update().unwrap();
+        assert!(!host.has_peer());
+    }
+
+    #[test]
     fn timed_out_client_clears_connected_state() {
         let now = Instant::now();
         let transport = UdpTransport::bind(TransportConfig {
