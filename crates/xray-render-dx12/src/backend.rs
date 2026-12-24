@@ -101,9 +101,13 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
             "DX12 RendererBackend camera contains non-finite values".into(),
         ));
     }
-    if !frame.static_meshes.is_empty() || !frame.dynamic_meshes.is_empty() {
+    if !frame.static_meshes.is_empty()
+        || !frame.dynamic_meshes.is_empty()
+        || !frame.skinned_meshes.is_empty()
+        || !frame.particles.is_empty()
+    {
         return Err(Dx12BackendError(
-            "DX12 RendererBackend does not yet submit scene meshes".into(),
+            "DX12 RendererBackend does not yet submit static/dynamic/skinned meshes or particles".into(),
         ));
     }
     if !frame.ui.is_empty() {
@@ -200,7 +204,7 @@ mod tests {
             ..Default::default()
         };
         let error = validate_frame(&frame).unwrap_err();
-        assert!(error.to_string().contains("scene meshes"));
+        assert!(error.to_string().contains("meshes"));
     }
 
     #[test]
@@ -211,6 +215,20 @@ mod tests {
         };
         let error = validate_frame(&frame).unwrap_err();
         assert!(error.to_string().contains("UI packets"));
+    }
+
+    #[test]
+    fn rejects_skinned_meshes_and_particles_until_gpu_submission_is_wired() {
+        let skinned = FrameSubmit {
+            skinned_meshes: vec![xray_render_api::SkinnedMeshPacket::default()],
+            ..Default::default()
+        };
+        assert!(validate_frame(&skinned).unwrap_err().to_string().contains("skinned"));
+        let particles = FrameSubmit {
+            particles: vec![xray_render_api::ParticlePacket::default()],
+            ..Default::default()
+        };
+        assert!(validate_frame(&particles).unwrap_err().to_string().contains("particles"));
     }
 
     #[test]
