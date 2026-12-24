@@ -57,6 +57,7 @@ fn create_test_dds(width: u32, height: u32, fourcc: u32, data: &[u8]) -> Vec<u8>
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_end_to_end_vfs_streaming_ogf_dds_render() {
     let temp_dir = std::env::temp_dir().join(format!("xray_e2e_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&temp_dir);
