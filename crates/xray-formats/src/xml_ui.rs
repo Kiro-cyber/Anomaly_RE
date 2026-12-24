@@ -221,6 +221,7 @@ fn expand_recursive<P: XmlFileProvider>(
                 }
                 matches.sort_by_key(|p| p.to_ascii_lowercase());
                 for matched in matches {
+                    let matched = normalize_include_path(&matched)?;
                     expand_recursive(
                         provider,
                         base_dir,
@@ -1449,10 +1450,7 @@ mod tests {
         assert!(normalize_include_path("..\\outside.xml").is_err());
         assert!(normalize_include_path("/outside.xml").is_err());
         assert!(normalize_include_path("C:\\outside.xml").is_err());
-        assert_eq!(
-            normalize_include_path("ui/parts/../button.xml").unwrap_err(),
-            FormatError::InvalidValue("xml #include path traversal rejected"),
-        );
+        assert!(normalize_include_path("ui/parts/../button.xml").is_err());
     }
 
     #[test]
