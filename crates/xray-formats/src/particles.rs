@@ -181,7 +181,7 @@ impl ParticleDomain {
     /// Read a 68-byte compiled `pDomain` struct from `ByteCursor`.
     pub fn read_binary(cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
         let dtype = ParticleDomainType::from_u32(cur.read_u32()?)?;
-        Ok(Self {
+        let domain = Self {
             domain_type: dtype,
             p1: cur.read_f32_3()?,
             p2: cur.read_f32_3()?,
@@ -191,7 +191,19 @@ impl ParticleDomain {
             radius2: cur.read_f32()?,
             radius1_sqr: cur.read_f32()?,
             radius2_sqr: cur.read_f32()?,
-        })
+        };
+        if !domain.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "PAPI particle domain contains a non-finite value",
+            ));
+        }
+        Ok(domain)
+    }
+
+    fn is_finite(&self) -> bool {
+        self.p1.iter().chain(self.p2.iter()).chain(self.u.iter()).chain(self.v.iter())
+            .chain([&self.radius1, &self.radius2, &self.radius1_sqr, &self.radius2_sqr])
+            .all(|value| value.is_finite())
     }
 
     pub fn write_binary(&self, out: &mut Vec<u8>) {
@@ -788,6 +800,64 @@ impl CompiledParticleAction {
     }
 }
 
+impl ParticleActionKind {
+    fn validate_numeric(&self) -> Result<(), FormatError> {
+        let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
+        let valid_domain = |domain: &ParticleDomain| domain.is_finite();
+        let valid = match self {
+            Self::Avoid { position, look_ahead, magnitude, epsilon } =>
+                valid_domain(position) && finite(&[*look_ahead, *magnitude, *epsilon]),
+            Self::Bounce { position, one_minus_friction, resilience, cutoff_sqr } =>
+                valid_domain(position) && finite(&[*one_minus_friction, *resilience, *cutoff_sqr]),
+            Self::CopyVertexB { .. } | Self::Move => true,
+            Self::Damping { damping, v_low_sqr, v_high_sqr } =>
+                finite(damping) && finite(&[*v_low_sqr, *v_high_sqr]),
+            Self::Explosion { center, velocity, magnitude, stdev, age, epsilon } =>
+                finite(center) && finite(&[*velocity, *magnitude, *stdev, *age, *epsilon]),
+            Self::Follow { magnitude, epsilon, max_radius }
+            | Self::Gravitate { magnitude, epsilon, max_radius }
+            | Self::MatchVelocity { magnitude, epsilon, max_radius }
+            | Self::Scatter { center: _, magnitude, epsilon, max_radius } =>
+                finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Gravity { direction } => finite(direction),
+            Self::Jet { center, acc, magnitude, epsilon, max_radius } =>
+                finite(center) && valid_domain(acc) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::KillOld { age_limit, .. } | Self::Restore { time_left: age_limit } =>
+                finite(&[*age_limit]),
+            Self::OrbitLine { p, axis, magnitude, epsilon, max_radius } =>
+                finite(p) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::OrbitPoint { center, magnitude, epsilon, max_radius }
+            | Self::Vortex { center, axis: _, magnitude, epsilon, max_radius } =>
+                finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::RandomAccel { gen_acc } => valid_domain(gen_acc),
+            Self::RandomDisplace { gen_disp } => valid_domain(gen_disp),
+            Self::RandomVelocity { gen_vel } => valid_domain(gen_vel),
+            Self::Sink { position, .. } => valid_domain(position),
+            Self::SinkVelocity { velocity, .. } => valid_domain(velocity),
+            Self::Source { position, velocity, rot, size, color, alpha, particle_rate, age, age_sigma, parent_vel, parent_motion } =>
+                valid_domain(position) && valid_domain(velocity) && valid_domain(rot)
+                    && valid_domain(size) && valid_domain(color)
+                    && finite(&[*alpha, *particle_rate, *age, *age_sigma, *parent_motion])
+                    && finite(parent_vel),
+            Self::SpeedLimit { min_speed, max_speed } => finite(&[*min_speed, *max_speed]),
+            Self::TargetColor { color, alpha, scale, time_from, time_to } =>
+                finite(color) && finite(&[*alpha, *scale, *time_from, *time_to]),
+            Self::TargetSize { size, scale } => finite(size) && finite(scale),
+            Self::TargetRotate { rot, scale, .. } => finite(rot) && finite(&[*scale]),
+            Self::TargetVelocity { velocity, scale, .. } => finite(velocity) && finite(&[*scale]),
+            Self::Turbulence { frequency, magnitude, epsilon, offset, .. } =>
+                finite(&[*frequency, *magnitude, *epsilon]) && finite(offset),
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(FormatError::InvalidValue(
+                "PAPI particle action contains a non-finite parameter",
+            ))
+        }
+    }
+}
+
 /// Parse `PED_CHUNK_ACTIONLIST` (`CParticleManager::LoadActions`).
 pub fn parse_compiled_action_list(bytes: &[u8]) -> Result<Vec<CompiledParticleAction>, FormatError> {
     if bytes.is_empty() {
@@ -959,6 +1029,7 @@ pub fn parse_compiled_action_list(bytes: &[u8]) -> Result<Vec<CompiledParticleAc
                 ));
             }
         };
+        kind.validate_numeric()?;
         actions.push(CompiledParticleAction {
             outer_type,
             flags,
