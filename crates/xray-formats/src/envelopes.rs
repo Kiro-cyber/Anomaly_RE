@@ -126,6 +126,13 @@ impl EnvelopeKey {
         let continuity = cur.read_f32()?;
         let bias = cur.read_f32()?;
         let param = cur.read_f32_4()?;
+        if [value, time, tension, continuity, bias]
+            .into_iter()
+            .chain(param)
+            .any(|component| !component.is_finite())
+        {
+            return Err(FormatError::InvalidValue("envelope key contains a non-finite value"));
+        }
         Ok(Self {
             value,
             time,
@@ -141,6 +148,9 @@ impl EnvelopeKey {
     pub fn read_load2(cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
         let value = cur.read_f32()?;
         let time = cur.read_f32()?;
+        if !value.is_finite() || !time.is_finite() {
+            return Err(FormatError::InvalidValue("envelope key contains a non-finite value"));
+        }
         let shape = EnvelopeShape::from_u8(cur.read_u8()?)?;
         if shape != EnvelopeShape::Step {
             let tension = decode_q16(cur.read_u16()?, Q16_MIN, Q16_MAX);
@@ -273,10 +283,14 @@ impl Envelope {
                 .trim();
             let nums: Vec<f32> = rest
                 .split_whitespace()
-                .filter_map(|p| p.parse::<f32>().ok())
-                .collect();
+                .map(|part| part.parse::<f32>()
+                    .map_err(|_| FormatError::InvalidValue("invalid float in ASCII envelope Key")))
+                .collect::<Result<_, _>>()?;
             if nums.len() < 9 {
                 return Err(FormatError::InvalidValue("expected 9 floats in ASCII Key"));
+            }
+            if nums.iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("ASCII envelope Key contains a non-finite value"));
             }
             let shape = EnvelopeShape::from_u8(nums[2] as u8)?;
             let mut key = EnvelopeKey {
