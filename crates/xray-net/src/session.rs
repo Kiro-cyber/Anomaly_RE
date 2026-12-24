@@ -91,6 +91,9 @@ impl HostSession {
             match header.packet_type {
                 PacketType::ConnectRequest => {
                     if let Ok(req) = ConnectRequest::read_from(payload) {
+                        if req.protocol_version != crate::protocol::PROTOCOL_VERSION {
+                            continue;
+                        }
                         // Generate challenge response
                         let challenge = ConnectChallenge {
                             cookie: self.expected_cookie,
@@ -457,16 +460,30 @@ mod malformed_packet_tests {
         let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_addr.port());
         let client = UdpSocket::bind("127.0.0.1:0").expect("bind client");
 
-        let request = ConnectRequest {
+        let mut incompatible = Vec::new();
+        PacketHeader::new(PacketType::ConnectRequest, 0, 1, 0, 0).write_to(&mut incompatible);
+        ConnectRequest {
+            protocol_version: crate::protocol::PROTOCOL_VERSION + 1,
+            lan_id: 7,
+            nickname: "wrong-version".to_string(),
+        }
+        .write_to(&mut incompatible);
+        client.send_to(&incompatible, target).expect("send incompatible request");
+        for _ in 0..10 {
+            host.update().expect("reject incompatible request");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!host.has_peer());
+
+        let mut connect = Vec::new();
+        PacketHeader::new(PacketType::ConnectRequest, 0, 2, 0, 0).write_to(&mut connect);
+        ConnectRequest {
             protocol_version: crate::protocol::PROTOCOL_VERSION,
             lan_id: 7,
             nickname: "test".to_string(),
-        };
-        let mut connect = Vec::new();
-        PacketHeader::new(PacketType::ConnectRequest, 0, 1, 0, 0).write_to(&mut connect);
-        request.write_to(&mut connect);
+        }
+        .write_to(&mut connect);
         client.send_to(&connect, target).expect("send connect request");
-
         for _ in 0..20 {
             host.update().expect("process connect request");
             if host.has_peer() {
