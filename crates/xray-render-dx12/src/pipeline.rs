@@ -5,7 +5,7 @@
 //! and caches compiled PSOs to eliminate runtime driver shader compilation hitches.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use windows::core::Result as WinResult;
 use windows::Win32::Graphics::Direct3D12::{
     D3D12SerializeRootSignature, ID3D12Device, ID3D12PipelineState, ID3D12RootSignature,
@@ -67,6 +67,14 @@ pub struct ComputePipelineKey {
 pub enum PipelineKey {
     Graphics(GraphicsPipelineKey),
     Compute(ComputePipelineKey),
+}
+
+
+/// Recover the PSO cache after a worker panics while holding its lock.
+/// A poisoned cache is still structurally valid: entries are inserted only
+/// after successful PSO creation, so keep serving existing pipelines.
+fn lock_cache<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Manages creation and caching of Direct3D 12 Root Signatures and PSOs
@@ -164,7 +172,7 @@ impl PipelineManager {
         desc: &D3D12_GRAPHICS_PIPELINE_STATE_DESC,
     ) -> WinResult<ID3D12PipelineState> {
         let pkey = PipelineKey::Graphics(key);
-        let mut cache = self.pso_cache.lock().unwrap();
+        let mut cache = lock_cache(&self.pso_cache);
         if let Some(pso) = cache.get(&pkey) {
             return Ok(pso.clone());
         }
@@ -253,6 +261,17 @@ mod tests {
         } else {
             eprintln!("Skipping hardware root signature test: D3D12 adapter unavailable");
         }
+    }
+
+    #[test]
+    fn poisoned_pipeline_cache_lock_is_recovered() {
+        let cache = Mutex::new(HashMap::<PipelineKey, ()>::new());
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = cache.lock().unwrap();
+            panic!("simulated worker panic while holding cache lock");
+        }));
+        assert!(poisoned.is_err());
+        assert!(lock_cache(&cache).is_empty());
     }
 
     #[test]
