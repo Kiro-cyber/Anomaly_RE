@@ -64,11 +64,11 @@ impl DeferredPipeline {
 
     /// Build the complete Render Graph for a frame containing GBuffer, Lighting, and Presentation passes.
     pub fn build_graph(&self, graph: &mut RenderGraph) -> (GBufferResources, CompiledSchedule) {
-        let albedo = graph.create_resource("GBuffer_Albedo", ResourceState::Common, true);
-        let normal = graph.create_resource("GBuffer_Normal", ResourceState::Common, true);
-        let material = graph.create_resource("GBuffer_Material", ResourceState::Common, true);
-        let depth = graph.create_resource("GBuffer_Depth", ResourceState::Common, true);
-        let hdr_output = graph.create_resource("HDR_Accumulation", ResourceState::Common, true);
+        let albedo = graph.create_resource("GBuffer_Albedo", ResourceState::PixelShaderResource, true);
+        let normal = graph.create_resource("GBuffer_Normal", ResourceState::PixelShaderResource, true);
+        let material = graph.create_resource("GBuffer_Material", ResourceState::PixelShaderResource, true);
+        let depth = graph.create_resource("GBuffer_Depth", ResourceState::PixelShaderResource, true);
+        let hdr_output = graph.create_resource("HDR_Accumulation", ResourceState::PixelShaderResource, true);
         let backbuffer = graph.create_resource("BackBuffer", ResourceState::Present, false);
 
         let resources = GBufferResources {
@@ -1515,7 +1515,7 @@ mod tests {
         )));
         assert!(transitions.contains(&(
             resources.hdr_output,
-            ResourceState::Common,
+            ResourceState::PixelShaderResource,
             ResourceState::RenderTarget
         )));
     }
