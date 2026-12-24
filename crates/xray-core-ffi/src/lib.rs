@@ -10,7 +10,7 @@ use std::os::raw::c_char;
 use std::panic::catch_unwind;
 use std::ptr;
 use std::sync::{Arc, LazyLock, RwLock};
-use xray_core::LtxDocument;
+use xray_core::ltx_loader::{LoadedLtxSource, OwnedLtxDocument};
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -30,8 +30,7 @@ pub type XrConfigHandle = u64;
 pub const XR_INVALID_HANDLE: XrConfigHandle = 0;
 
 struct ConfigEntry {
-    _source: String,
-    doc: LtxDocument<'static>,
+    doc: OwnedLtxDocument,
 }
 
 struct Slot {
@@ -140,14 +139,14 @@ pub unsafe extern "C" fn xr_config_open_memory(
             }
         };
 
-        // Leak string slice safely into 'static memory for zero-copy parsing
-        let boxed_str: &'static str = Box::leak(s.into_boxed_str());
-        let doc = LtxDocument::parse(boxed_str);
+        // Materialize an owned document so the registry controls all parsed data's lifetime.
+        let doc = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "<memory>".to_string(),
+            depth: 0,
+            text: s,
+        }]);
 
-        let entry = ConfigEntry {
-            _source: String::new(),
-            doc,
-        };
+        let entry = ConfigEntry { doc };
 
         let mut reg = REGISTRY.write().expect("lock poisoned");
         let handle = reg.insert(entry);
