@@ -19,7 +19,7 @@ DX12 — единственный поддерживаемый графичес�
 | **DX12 renderer** (Gate 1–3) | Основной backend; развитие продолжается |
 | Renderer-neutral API (Gate 2) | Scaffold `xray-render-api` |
 | DX12 runtime | Основной и единственный графический backend |
-| LuaJIT 5.1 + API (Gate 4) | Scaffold `xray-scripting` |
+| LuaJIT 5.1 runtime (Gate 4) | Embedded through `mlua`/vendored LuaJIT; X-Ray/Anomaly API and script parity incomplete |
 | HUD / сеть / аудио на текущем runtime | В работе (parity) |
 | 22 целевых мода (Gate 5) | Не проверено |
 | Упаковка standalone (Gate 6) | Не готово |
