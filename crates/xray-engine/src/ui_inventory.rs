@@ -30,6 +30,7 @@ use xray_formats::vfs_bridge::{load_ltx_tree_from_vfs, load_system_ltx_from_vfs,
 use xray_formats::xml_ui::{UiTextureAtlasMap, UiViewport, XmlDocument, XmlNode};
 use xray_render_dx12::bindless::DescriptorIndex;
 use xray_render_dx12::renderer::Dx12Renderer;
+use xray_render_api::{UiGlyphPacket, UiTextPacket};
 use xray_render_dx12::ui_canvas::GlyphQuad;
 use xray_vfs::VirtualFileSystem;
 
@@ -50,6 +51,7 @@ pub struct UiFontResource {
     pub atlas: FontAtlas,
     pub texture_index: DescriptorIndex,
     pub texture_size: [u32; 2],
+    pub atlas_vpath: String,
 }
 
 impl UiFontResource {
@@ -65,6 +67,42 @@ impl UiFontResource {
         self.draw_aligned(renderer, text, pos_xy, line_height_px, FontAlignment::Left, color)
     }
 
+    /// Shape text into renderer-neutral glyph geometry. The backend resolves the atlas path.
+    pub fn build_text_packet(
+        &self,
+        text: &str,
+        pos_xy: [f32; 2],
+        line_height_px: f32,
+        align: FontAlignment,
+        color: [f32; 4],
+    ) -> UiTextPacket {
+        let params = FontDrawParams {
+            current_height: line_height_px,
+            align,
+            ..Default::default()
+        };
+        let glyphs = self.atlas.build_string_quads(self.texture_size, pos_xy, text, &params)
+            .into_iter()
+            .map(|q| UiGlyphPacket {
+                screen_rect: [
+                    q.min_xy[0], q.min_xy[1],
+                    (q.max_xy[0] - q.min_xy[0]).max(1.0),
+                    (q.max_xy[1] - q.min_xy[1]).max(1.0),
+                ],
+                uv_rect: [q.uv_min[0], q.uv_min[1], q.uv_max[0], q.uv_max[1]],
+            })
+            .collect();
+        UiTextPacket {
+            text: text.to_owned(),
+            x: pos_xy[0],
+            y: pos_xy[1],
+            size_px: line_height_px,
+            color,
+            font_vpath: Some(self.atlas_vpath.clone()),
+            glyphs,
+        }
+    }
+
     pub(crate) fn draw_aligned(
         &self,
         renderer: &mut Dx12Renderer,
@@ -74,32 +112,16 @@ impl UiFontResource {
         align: FontAlignment,
         color: [f32; 4],
     ) -> u32 {
-        if text.is_empty() {
-            return 0;
-        }
-        let params = FontDrawParams {
-            current_height: line_height_px,
-            align,
-            ..Default::default()
-        };
-        let font_quads = self.atlas.build_string_quads(self.texture_size, pos_xy, text, &params);
-        if font_quads.is_empty() {
-            return 0;
-        }
-        let glyphs: Vec<GlyphQuad> = font_quads
-            .into_iter()
-            .map(|q| GlyphQuad {
-                screen_rect: [
-                    q.min_xy[0],
-                    q.min_xy[1],
-                    (q.max_xy[0] - q.min_xy[0]).max(1.0),
-                    (q.max_xy[1] - q.min_xy[1]).max(1.0),
-                ],
-                uv_rect: [q.uv_min[0], q.uv_min[1], q.uv_max[0], q.uv_max[1]],
-            })
-            .collect();
+        if text.is_empty() { return 0; }
+        let packet = self.build_text_packet(text, pos_xy, line_height_px, align, color);
+        let glyphs: Vec<GlyphQuad> = packet.glyphs.into_iter().map(|glyph| GlyphQuad {
+            screen_rect: glyph.screen_rect,
+            uv_rect: glyph.uv_rect,
+        }).collect();
         let count = glyphs.len() as u32;
-        renderer.ui_draw_glyph_quads(&glyphs, self.texture_index, color);
+        if count != 0 {
+            renderer.ui_draw_glyph_quads(&glyphs, self.texture_index, color);
+        }
         count
     }
 }
