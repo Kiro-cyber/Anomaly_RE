@@ -2574,14 +2574,14 @@ impl InventoryManager {
         rounds: u32,
         mut alife: Option<&mut AlifeManager>,
     ) {
-        let Some(box_size) = self.ammo_box_size(ammo_section) else {
-            // Without a configured box size, only consume boxes whose remaining rounds are explicit.
-            if !self.items.iter().any(|item| {
+        // Without a configured box size, only consume boxes whose remaining rounds are explicit.
+        if self.ammo_box_size(ammo_section).is_none()
+            && !self.items.iter().any(|item| {
                 item.section.eq_ignore_ascii_case(ammo_section) && item.ammo_elapsed.is_some()
-            }) {
-                return;
-            }
-        };
+            })
+        {
+            return;
+        }
         let candidates: Vec<u64> = self.items.iter()
             .filter(|item| self.counts_rounds(item) && item.section.eq_ignore_ascii_case(ammo_section))
             .map(|item| item.uid)
