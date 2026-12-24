@@ -273,11 +273,20 @@ impl ScriptHost {
     /// Execute available core Anomaly bootstrap chunks in canonical dependency order.
     /// Call only after the engine has registered the globals those chunks require.
     pub fn execute_bootstrap(&mut self) -> Result<usize, ScriptError> {
-        let paths: Vec<String> = anomaly_bootstrap_order().iter().flat_map(|name| {
-            self.loaded.keys()
-                .filter(move |path| Path::new(path.as_str()).file_name().and_then(|part| part.to_str()) == Some(*name))
+        // HashMap iteration is intentionally unordered. Keep the canonical bootstrap
+        // dependency order, then use a stable path order for duplicate script basenames
+        // (for example, mod-provided copies mounted under distinct virtual roots).
+        let mut paths = Vec::new();
+        for name in anomaly_bootstrap_order() {
+            let mut matching: Vec<String> = self.loaded.keys()
+                .filter(|path| {
+                    Path::new(path.as_str()).file_name().and_then(|part| part.to_str()) == Some(*name)
+                })
                 .cloned()
-        }).collect();
+                .collect();
+            matching.sort();
+            paths.extend(matching);
+        }
         let mut executed = 0;
         for path in paths {
             self.do_file(&path)?;
