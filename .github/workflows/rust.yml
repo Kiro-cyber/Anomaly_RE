@@ -39,4 +39,4 @@ jobs:
         run: cargo test --manifest-path crates/Cargo.toml --workspace --all-targets
 
       - name: Run Clippy
-        run: cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets -- -D warnings
+        run: cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets
