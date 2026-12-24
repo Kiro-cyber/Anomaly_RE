@@ -134,6 +134,9 @@ impl EngineInput {
 
     /// Record mouse position change and accumulate delta
     pub fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
         let dx = x - self.mouse_pos.0;
         let dy = y - self.mouse_pos.1;
         self.mouse_pos = (x, y);
@@ -143,11 +146,17 @@ impl EngineInput {
 
     /// Explicitly supply relative mouse motion (e.g. from RawInput or centered cursor)
     pub fn on_mouse_delta(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
         self.mouse_delta.0 += dx;
         self.mouse_delta.1 += dy;
     }
 
     pub(crate) fn sync_mouse_position(&mut self, x: f32, y: f32) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
         self.mouse_pos = (x, y);
         self.mouse_delta = (0.0, 0.0);
     }
@@ -182,6 +191,9 @@ impl EngineInput {
 
     /// Record mouse wheel delta
     pub fn on_mouse_wheel(&mut self, delta: f32) {
+        if !delta.is_finite() {
+            return;
+        }
         self.wheel_delta += delta;
     }
 
@@ -358,7 +370,11 @@ impl EngineInput {
 
     pub fn set_sensitivity(&mut self, sens: f32) {
         // X-Ray's 0.001 minimum mouse_sens becomes 0.00002 radians per count.
-        self.sensitivity = sens.clamp(0.00002, 0.05);
+        self.sensitivity = if sens.is_finite() {
+            sens.clamp(0.00002, 0.05)
+        } else {
+            0.002
+        };
     }
 
     #[inline]
@@ -371,5 +387,35 @@ impl EngineInput {
             self.mouse_delta = (0.0, 0.0);
         }
         self.cursor_locked = locked;
+    }
+}
+
+
+#[cfg(test)]
+mod finite_input_tests {
+    use super::*;
+
+    #[test]
+    fn non_finite_mouse_events_and_sensitivity_are_ignored() {
+        let mut input = EngineInput::new();
+        input.on_mouse_move(f32::NAN, 12.0);
+        input.on_mouse_move(10.0, 20.0);
+        input.on_mouse_delta(f32::INFINITY, 1.0);
+        input.on_mouse_wheel(f32::NEG_INFINITY);
+        input.set_sensitivity(f32::NAN);
+
+        assert_eq!(input.mouse_position(), (10.0, 20.0));
+        assert_eq!(input.mouse_delta(), (10.0, 20.0));
+        assert_eq!(input.wheel_delta(), 0.0);
+        assert_eq!(input.sensitivity(), 0.002);
+    }
+
+    #[test]
+    fn finite_sensitivity_still_clamps_to_supported_range() {
+        let mut input = EngineInput::new();
+        input.set_sensitivity(10.0);
+        assert_eq!(input.sensitivity(), 0.05);
+        input.set_sensitivity(0.0);
+        assert_eq!(input.sensitivity(), 0.00002);
     }
 }
