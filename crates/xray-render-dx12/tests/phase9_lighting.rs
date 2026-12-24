@@ -194,6 +194,7 @@ fn create_test_quad(renderer: &mut Dx12Renderer) -> xray_render_dx12::MeshHandle
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_point_light_attenuation_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -291,6 +292,7 @@ fn test_point_light_attenuation_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_spot_light_cone_falloff_hardware_readback() {
     use std::f32::consts::PI;
 
@@ -394,6 +396,7 @@ fn test_spot_light_cone_falloff_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_animated_light_hardware_readback() {
     use std::collections::BTreeMap;
 
