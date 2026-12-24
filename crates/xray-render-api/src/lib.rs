@@ -162,12 +162,23 @@ pub struct ParticlePacket {
     pub blend: ParticleBlendMode,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct MaterialDesc {
     pub name: String,
     pub diffuse_vpath: Option<String>,
     pub bump_vpath: Option<String>,
     pub base_color: ColorRgba,
+}
+
+impl Default for MaterialDesc {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            diffuse_vpath: None,
+            bump_vpath: None,
+            base_color: [1.0; 4],
+        }
+    }
 }
 
 /// CPU-side texture upload description. Pixels are tightly packed in the declared format; backends own GPU allocation.
