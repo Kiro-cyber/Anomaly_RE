@@ -1929,7 +1929,7 @@ mod unicode_path_safety_tests {
     fn font_atlas_ini_path_handles_non_ascii_names_without_panicking() {
         assert_eq!(
             font_atlas_ini_vpath("textures\\ééééé"),
-            "textures\\textures\\ééééé.ini"
+            "textures\\ééééé.ini"
         );
         assert_eq!(
             font_atlas_ini_vpath("ééééé界"),
