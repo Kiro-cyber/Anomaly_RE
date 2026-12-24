@@ -675,6 +675,31 @@ impl Dx12Renderer {
         )
     }
 
+    /// Record an untextured mesh draw with an explicit instance/world transform.
+    pub fn draw_mesh_with_transform(
+        &mut self,
+        handle: crate::geometry_abi::MeshHandle,
+        transform_index: u32,
+    ) -> WinResult<()> {
+        let cmd = self.current_cmd_list.as_ref().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let sc = self.swapchain.as_ref().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let push_constants = crate::geometry::PushDrawConstants {
+            transform_index,
+            ..Default::default()
+        };
+        self.geometry.draw(
+            &self.device_ctx.device,
+            cmd,
+            sc.current_rtv_handle(),
+            Some(sc.dsv_handle()),
+            self.width,
+            self.height,
+            handle,
+            Some(&self.bindless_heap),
+            Some(&push_constants),
+        )
+    }
+
     /// Record a textured mesh draw call with a bindless albedo texture descriptor index
     pub fn draw_textured_mesh(
         &mut self,
