@@ -255,7 +255,7 @@ impl Envelope {
     pub fn try_write_load2(&self, out: &mut Vec<u8>) -> Result<(), FormatError> {
         let count = u16::try_from(self.keys.len())
             .map_err(|_| FormatError::InvalidValue("envelope key count exceeds u16"))?;
-        let additional = self.keys.len().checked_mul(8).and_then(|n| n.checked_add(4))
+        let additional = self.keys.len().checked_mul(23).and_then(|n| n.checked_add(4))
             .ok_or(FormatError::UnexpectedEof)?;
         out.try_reserve(additional)
             .map_err(|_| FormatError::InvalidValue("envelope serialization allocation failed"))?;
