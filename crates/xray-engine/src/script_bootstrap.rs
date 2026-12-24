@@ -55,7 +55,7 @@ mod tests {
         std::fs::write(scripts.join("custom.script"), b"function custom_update() end").unwrap();
 
         let vfs = VirtualFileSystem::mount_game_root(&root).expect("mount temporary game root");
-        let host = bootstrap_scripts(&vfs);
+        let host = try_bootstrap_scripts(&vfs).expect("script preload should succeed");
 
         assert_eq!(host.loaded_count(), 3);
         assert!(host.has_source("gamedata/scripts/_g.script"));
