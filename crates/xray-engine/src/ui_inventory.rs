@@ -3880,6 +3880,60 @@ mod tests {
     }
 
     #[test]
+    fn alife_hydration_preserves_ammo_box_rounds_and_partial_weight() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut saved = inventory_scop_entity(56, 1.0, 0);
+        saved.spawn.parent_id = 0;
+        saved.spawn.section = "ammo_9x39_pab9".to_string();
+        let item_state = match &saved.payload {
+            ScopAlifePayload::InventoryItem(state) => state.clone(),
+            _ => unreachable!(),
+        };
+        saved.spawn.state_payload = xray_formats::spawns::AlifeItemAmmoState {
+            item: item_state,
+            ammo_left: 17,
+            trailing: Vec::new(),
+        }.to_bytes();
+
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "items.ltx".to_owned(),
+            depth: 0,
+            text: "[ammo_9x39_pab9]\\ninv_weight = 0.6\\nbox_size = 30\\n".to_owned(),
+        }])));
+        inventory.hydrate_from_alife(&alife, None);
+
+        let item = inventory.items.iter().find(|item| item.source_id == Some(56)).unwrap();
+        assert_eq!(item.ammo_elapsed, Some(17));
+        assert!((item.weight_kg - 0.34).abs() < 0.001);
+    }
+
+    #[test]
     fn alife_hydration_preserves_consumable_uses_and_upgrades() {
         let mut saved = inventory_scop_entity(55, 0.67, 4);
         saved.spawn.parent_id = 0;
