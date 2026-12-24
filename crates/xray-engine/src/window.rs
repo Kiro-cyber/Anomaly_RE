@@ -33,6 +33,24 @@ use crate::input::{EngineInput, MouseButton};
 
 #[cfg(test)]
 #[test]
+fn rejects_zero_and_oversized_window_dimensions() {
+    let zero = WindowConfig {
+        width: 0,
+        height: 720,
+        ..Default::default()
+    };
+    assert!(EngineWindow::new(&zero).is_err());
+
+    let oversized = WindowConfig {
+        width: u32::MAX,
+        height: 720,
+        ..Default::default()
+    };
+    assert!(EngineWindow::new(&oversized).is_err());
+}
+
+#[cfg(test)]
+#[test]
 fn poisoned_window_event_queue_lock_is_recovered() {
     let events = std::sync::Arc::new(Mutex::new(Vec::<WindowEvent>::new()));
     let worker_events = std::sync::Arc::clone(&events);
@@ -233,6 +251,16 @@ impl EngineWindow {
         borderless: bool,
         monitor: u32,
     ) -> Result<Self, windows::core::Error> {
+        if config.width == 0
+            || config.height == 0
+            || config.width > 16_384
+            || config.height > 16_384
+        {
+            return Err(windows::core::Error::new(
+                windows::core::HRESULT(0x80070057u32 as i32),
+                "window dimensions must be within 1..=16384",
+            ));
+        }
         let instance = unsafe { GetModuleHandleW(None)? };
         let arrow = unsafe { LoadCursorW(None, IDC_ARROW)? };
         let class_name = w!("XRayMonolithEngineClass");
