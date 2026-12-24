@@ -320,20 +320,37 @@ impl LevelChangerVolume {
 
 /// Evaluate whether `point` lies within a `CSE_Shape` attached at entity `origin`.
 pub fn point_in_server_shape(point: [f32; 3], origin: [f32; 3], shape: &ServerShapeDef) -> bool {
+    if !point.iter().chain(origin.iter()).all(|value| value.is_finite()) {
+        return false;
+    }
     let rel = [
         point[0] - origin[0],
         point[1] - origin[1],
         point[2] - origin[2],
     ];
+    if !rel.iter().all(|value| value.is_finite()) {
+        return false;
+    }
     match shape {
         ServerShapeDef::Sphere { center, radius } => {
-            let dx = rel[0] - center[0];
-            let dy = rel[1] - center[1];
-            let dz = rel[2] - center[2];
-            let r = radius.max(0.0);
-            dx * dx + dy * dy + dz * dz <= r * r
+            if !center.iter().all(|value| value.is_finite()) || !radius.is_finite() || *radius < 0.0 {
+                return false;
+            }
+            // Use f64 intermediates: finite f32 coordinates can still overflow
+            // when subtracted or squared in f32, making infinity <= infinity true.
+            let distance_sq: f64 = (0..3)
+                .map(|axis| {
+                    let delta = f64::from(rel[axis]) - f64::from(center[axis]);
+                    delta * delta
+                })
+                .sum();
+            let radius = f64::from(*radius);
+            distance_sq.is_finite() && distance_sq <= radius * radius
         }
         ServerShapeDef::Box(m) => {
+            if !m.iter().all(|value| value.is_finite()) {
+                return false;
+            }
             // `Fmatrix`: columns are i=[m0,m1,m2], j=[m3,m4,m5], k=[m6,m7,m8], offset c=[m9,m10,m11]
             // Local unit box spans [-0.5, +0.5] along each basis vector.
             let p = [rel[0] - m[9], rel[1] - m[10], rel[2] - m[11]];
@@ -351,10 +368,13 @@ pub fn point_in_server_shape(point: [f32; 3], origin: [f32; 3], shape: &ServerSh
             let c01 = -(a10 * a22 - a12 * a20);
             let c02 = a10 * a21 - a11 * a20;
             let det = a00 * c00 + a01 * c01 + a02 * c02;
-            if det.abs() < 1e-8 {
+            if !det.is_finite() || det.abs() < 1e-8 {
                 return false;
             }
             let inv_det = 1.0 / det;
+            if !inv_det.is_finite() {
+                return false;
+            }
 
             let det_x = p[0] * (a11 * a22 - a12 * a21)
                 - a01 * (p[1] * a22 - a12 * p[2])
@@ -369,7 +389,8 @@ pub fn point_in_server_shape(point: [f32; 3], origin: [f32; 3], shape: &ServerSh
             let u = det_x * inv_det;
             let v = det_y * inv_det;
             let w = det_z * inv_det;
-            u.abs() <= 0.5001 && v.abs() <= 0.5001 && w.abs() <= 0.5001
+            u.is_finite() && v.is_finite() && w.is_finite()
+                && u.abs() <= 0.5001 && v.abs() <= 0.5001 && w.abs() <= 0.5001
         }
     }
 }
@@ -1546,6 +1567,25 @@ mod tests {
         assert!(explicit.start_transition_internal(
             None, 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
         ).is_none());
+    }
+
+    #[test]
+    fn trigger_shapes_reject_non_finite_and_overflowing_geometry() {
+        let sphere = ServerShapeDef::Sphere { center: [0.0; 3], radius: 5.0 };
+        assert!(point_in_server_shape([3.0, 0.0, 0.0], [0.0; 3], &sphere));
+        assert!(!point_in_server_shape([f32::NAN, 0.0, 0.0], [0.0; 3], &sphere));
+        assert!(!point_in_server_shape([0.0; 3], [f32::INFINITY, 0.0, 0.0], &sphere));
+        let infinite_radius = ServerShapeDef::Sphere { center: [0.0; 3], radius: f32::INFINITY };
+        assert!(!point_in_server_shape([0.0; 3], [0.0; 3], &infinite_radius));
+        let huge_sphere = ServerShapeDef::Sphere {
+            center: [-f32::MAX, 0.0, 0.0],
+            radius: f32::MAX,
+        };
+        assert!(!point_in_server_shape([f32::MAX, 0.0, 0.0], [0.0; 3], &huge_sphere));
+        let invalid_box = ServerShapeDef::Box([
+            f32::NAN, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ]);
+        assert!(!point_in_server_shape([0.0; 3], [0.0; 3], &invalid_box));
     }
 
     #[test]
