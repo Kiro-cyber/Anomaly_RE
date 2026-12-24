@@ -235,8 +235,26 @@ pub fn parse_fsgame_layout(fsltx_path: &Path) -> Result<FsLayout, Box<dyn std::e
                 layout.app_data_dir.clone()
             } else if root_tok.eq_ignore_ascii_case("$game_data$") {
                 layout.game_data_dir.clone()
-            } else if root_tok.starts_with('
-
+            } else if root_tok.starts_with('$') {
+                None
+            } else {
+                let root_path = PathBuf::from(root_tok.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
+                Some(if root_path.is_absolute() { root_path } else { layout.root_dir.join(root_path) })
+            };
+            let Some(base) = base else {
+                continue;
+            };
+            let sub_path = PathBuf::from(sub.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
+            if sub_path.components().any(|component| matches!(component,
+                std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)
+            )) {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
+                    format!("fsgame.ltx path for {key} escapes its configured root")).into());
+            }
+            base.join(sub_path)
+        } else {
+            continue;
+        };
         match key.as_str() {
             "$fs_root$" if resolved_path.is_dir() => {
                 layout.root_dir = resolved_path;
