@@ -3064,7 +3064,15 @@ mod graph_numeric_validation_tests {
         vertex_graph.extend_from_slice(&[0u8; 2]);
         assert!(GameGraph::parse(&vertex_graph).is_err());
 
-        let mut edge_graph = game_graph_header(0, 1, 0);
+        let mut edge_graph = game_graph_header(1, 1, 0);
+        for value in [0.0f32; 6] {
+            edge_graph.extend_from_slice(&value.to_le_bytes());
+        }
+        edge_graph.extend_from_slice(&0u32.to_le_bytes());
+        edge_graph.extend_from_slice(&[0u8; 4]);
+        edge_graph.extend_from_slice(&0u32.to_le_bytes());
+        edge_graph.extend_from_slice(&0u32.to_le_bytes());
+        edge_graph.extend_from_slice(&[0u8; 2]);
         edge_graph.extend_from_slice(&0u16.to_le_bytes());
         edge_graph.extend_from_slice(&f32::NAN.to_le_bytes());
         assert!(GameGraph::parse(&edge_graph).is_err());
