@@ -112,7 +112,7 @@ impl UiCanvasPipeline {
 
         let srv_range = D3D12_DESCRIPTOR_RANGE {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-            NumDescriptors: 4096,
+            NumDescriptors: crate::bindless::RENDERER_BINDLESS_CAPACITY,
             BaseShaderRegister: 0,
             RegisterSpace: 0,
             OffsetInDescriptorsFromTableStart: 0,
