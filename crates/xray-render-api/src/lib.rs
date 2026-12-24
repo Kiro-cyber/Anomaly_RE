@@ -419,6 +419,12 @@ impl FrameSubmit {
         if !camera.into_iter().all(f32::is_finite) {
             return Err(FrameValidationError("camera contains non-finite values"));
         }
+        if self.camera.near_z <= 0.0
+            || self.camera.far_z <= self.camera.near_z
+            || !(0.0..180.0).contains(&self.camera.fov_y_deg)
+        {
+            return Err(FrameValidationError("camera projection parameters are outside valid ranges"));
+        }
         if !finite(&self.clear_color) {
             return Err(FrameValidationError("clear color contains non-finite values"));
         }
@@ -697,6 +703,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn frame_validation_rejects_invalid_camera_projection_ranges() {
+        for camera in [
+            CameraFrame { near_z: 0.0, ..CameraFrame::identity() },
+            CameraFrame { near_z: 10.0, far_z: 10.0, ..CameraFrame::identity() },
+            CameraFrame { fov_y_deg: 180.0, ..CameraFrame::identity() },
+            CameraFrame { fov_y_deg: -1.0, ..CameraFrame::identity() },
+        ] {
+            let frame = FrameSubmit { camera, ..Default::default() };
+            assert!(frame.validate().unwrap_err().to_string().contains("projection parameters"));
+        }
+    }
 
     #[test]
     fn frame_validation_rejects_non_finite_and_negative_packet_values() {
