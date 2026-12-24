@@ -15,6 +15,7 @@
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
 pub mod allocators;
+pub mod backend;
 pub mod bindless;
 pub mod clouds;
 pub mod deferred;
@@ -58,6 +59,7 @@ pub use postprocess::{
     TonemapParams,
 };
 pub use rain::{GpuRainDrop, RainManager, RainPushConstants, RainRenderer};
+pub use backend::{gpu_light_from_frame, frame_light_from_gpu, Dx12Backend, Dx12BackendError};
 pub use renderer::{DeviceState, Dx12Renderer, RenderStats};
 pub use shadow::{CascadedShadowAtlas, DirectionalShadowMap};
 pub use sky::{SkyPushConstants, SkyRenderer};
