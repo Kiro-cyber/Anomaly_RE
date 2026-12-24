@@ -187,6 +187,20 @@ fn lua_snapshot_error(error: mlua::Error) -> ScriptError {
 }
 
 impl ScriptHost {
+    #[cfg(feature = "lua")]
+    fn ensure_runtime(&mut self) -> Result<&mlua::Lua, ScriptError> {
+        if self.runtime.is_none() {
+            let lua = mlua::Lua::new();
+            if !self.config.enable_jit {
+                lua.load("jit.off()")
+                    .exec()
+                    .map_err(|error| ScriptError::Runtime(format!("disable LuaJIT: {error}")))?;
+            }
+            self.runtime = Some(lua);
+        }
+        Ok(self.runtime.as_ref().expect("Lua runtime initialized"))
+    }
+
     pub fn new(config: ScriptHostConfig) -> Self {
         Self {
             config,
@@ -292,7 +306,7 @@ impl ScriptHost {
         &mut self,
         snapshot: RuntimeSnapshot,
     ) -> Result<(), ScriptError> {
-        let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
+        let lua = self.ensure_runtime()?;
         let table = lua.create_table()
             .map_err(|error| ScriptError::Runtime(format!("create xr_engine table: {error}")))?;
         table.set("api_version", 1_u32)
@@ -400,7 +414,7 @@ impl ScriptHost {
         if name.trim().is_empty() {
             return Err(ScriptError::InvalidName("name must not be empty".into()));
         }
-        let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
+        let lua = self.ensure_runtime()?;
         lua.globals()
             .set(name, value)
             .map_err(|error| ScriptError::Runtime(format!("register global '{name}': {error}")))?;
@@ -432,7 +446,7 @@ impl ScriptHost {
             .loaded
             .get(path)
             .ok_or_else(|| ScriptError::Missing(path.to_string()))?;
-        let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
+        let lua = self.ensure_runtime()?;
         lua.load(source.as_str())
             .set_name(path)
             .exec()
@@ -502,6 +516,24 @@ mod tests {
             host.do_file("scripts/test.script"),
             Err(ScriptError::NotImplemented(_))
         ));
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn jit_configuration_is_applied_when_runtime_is_created() {
+        let mut disabled = ScriptHost::new(ScriptHostConfig::default());
+        disabled.ensure_runtime().unwrap();
+        let status: bool = disabled.runtime.as_ref().unwrap()
+            .load("local enabled = jit.status(); return enabled")
+            .eval().unwrap();
+        assert!(!status);
+
+        let mut enabled = ScriptHost::new(ScriptHostConfig { enable_jit: true, ..Default::default() });
+        enabled.ensure_runtime().unwrap();
+        let status: bool = enabled.runtime.as_ref().unwrap()
+            .load("local enabled = jit.status(); return enabled")
+            .eval().unwrap();
+        assert!(status);
     }
 
     #[cfg(feature = "lua")]
