@@ -107,6 +107,7 @@ impl RendererBackend for Dx11Renderer {
     }
 
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
+        frame.validate().map_err(|error| Dx11Error::Other(error.to_string()))?;
         if !frame.clear_color.iter().all(|value| value.is_finite()) {
             return Err(Dx11Error::Other("clear color contains non-finite values".into()));
         }
