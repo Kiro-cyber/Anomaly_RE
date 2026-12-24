@@ -122,10 +122,11 @@ impl Default for StalkerController {
 impl StalkerController {
     /// Construct a controller standing at `feet_position`.
     pub fn new(feet_position: [f32; 3]) -> Self {
-        Self {
-            feet_position,
-            ..Self::default()
+        let mut controller = Self::default();
+        if feet_position.iter().all(|value| value.is_finite()) {
+            controller.feet_position = feet_position;
         }
+        controller
     }
 
     /// Construct a controller whose standing eye position matches `eye_pos`.
@@ -873,12 +874,16 @@ mod tests {
         assert!(controller.velocity.iter().all(|value| value.is_finite()));
         assert!(controller.feet_position.iter().all(|value| value.is_finite()));
 
-        controller.config.gravity = f32::NAN;
         let stable_position = controller.feet_position;
         controller.sync_from_eye([f32::NAN, 1.0, 0.0]);
         assert_eq!(controller.feet_position, stable_position);
+        controller.config.gravity = f32::NAN;
         controller.step([0.0, 1.0], 5.0, true, false, 1.0 / 60.0, None);
         assert_eq!(controller.feet_position, stable_position);
+        assert_eq!(
+            StalkerController::new([f32::INFINITY, 0.0, 0.0]).feet_position,
+            StalkerController::default().feet_position,
+        );
     }
 
     #[test]
