@@ -2001,6 +2001,12 @@ impl InventoryManager {
                     && let Ok(ammo) = AlifeItemAmmoState::parse(ent.spawn.version, &ent.spawn.state_payload)
                 {
                     item.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                    if let Some(settings) = &self.item_settings {
+                        let box_size = settings.read_f32(&item.section, "box_size", 0.0);
+                        if box_size.is_finite() && box_size > 0.0 {
+                            item.weight_kg *= f32::from(ammo.ammo_left) / box_size;
+                        }
+                    }
                 }
                 item.grid_pos = self.place_in_bag(&item);
                 self.items.push(item);
@@ -2820,6 +2826,20 @@ impl InventoryManager {
                                     it.has_upgrades = !saved.upgrades.is_empty();
                                 }
                                 _ => {}
+                            }
+                            if it.category == ItemCategory::Ammo
+                                && let Ok(ammo) = AlifeItemAmmoState::parse(
+                                    source.spawn.version,
+                                    &source.spawn.state_payload,
+                                )
+                            {
+                                it.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                                if let Some(settings) = &self.item_settings {
+                                    let box_size = settings.read_f32(&it.section, "box_size", 0.0);
+                                    if box_size.is_finite() && box_size > 0.0 {
+                                        it.weight_kg *= f32::from(ammo.ammo_left) / box_size;
+                                    }
+                                }
                             }
                         }
                     }
