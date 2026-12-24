@@ -3808,7 +3808,7 @@ mod tests {
         inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
             virtual_path: "items.ltx".to_owned(),
             depth: 0,
-            text: "[medkit_army]\\ninv_weight = NaN\\n".to_owned(),
+            text: "[medkit_army]\ninv_weight = NaN\n".to_owned(),
         }])));
         let uid = inventory.add_item("medkit_army");
 
