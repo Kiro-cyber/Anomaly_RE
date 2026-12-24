@@ -1212,7 +1212,16 @@ impl OccRasterizer {
 
     /// Test a normalized `[0..1]` screen rect against `depth_0` (`occRasterizer::test`).
     pub fn test_rect(&self, _x0: f32, _y0: f32, _x1: f32, _y1: f32, _z: f32) -> bool {
-        let z = df_2_s32_up(_z) + 1;
+        // Invalid projections must remain visible: HOM is a conservative occlusion test.
+        if [_x0, _y0, _x1, _y1, _z]
+            .iter()
+            .any(|value| !value.is_finite())
+        {
+            return true;
+        }
+        let Some(z) = df_2_s32_up(_z).checked_add(1) else {
+            return true;
+        };
         let dim = OCC_DIM_0 as i32;
         let x0 = ((_x0 * OCC_DIM_0 as f32 + 0.5).floor() as i32).clamp(0, dim - 1) as usize;
         let x1 = ((_x1 * OCC_DIM_0 as f32 + 0.5).floor() as i32).clamp(x0 as i32, dim - 1) as usize;
@@ -1668,6 +1677,14 @@ mod tests {
 mod parser_input_safety_tests {
     use super::*;
     use crate::chunk::ChunkWriter;
+
+    #[test]
+    fn test_rect_keeps_invalid_and_overflowing_projections_visible() {
+        let rasterizer = HomRasterizer::new();
+        assert!(rasterizer.test_rect(f32::NAN, 0.0, 1.0, 1.0, 0.5));
+        assert!(rasterizer.test_rect(0.0, 0.0, 1.0, 1.0, f32::INFINITY));
+        assert!(rasterizer.test_rect(0.0, 0.0, 1.0, 1.0, f32::MAX));
+    }
 
     #[test]
     fn rejects_non_finite_hom_triangle_vertices() {
