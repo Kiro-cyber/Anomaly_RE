@@ -1366,6 +1366,9 @@ impl IndexedBinaryHeap {
 
     /// Push a new handle or update its key if strictly smaller.
     pub fn push_or_decrease(&mut self, handle: u32, priority: f32) {
+        if !priority.is_finite() {
+            return;
+        }
         self.ensure_handle(handle);
         let p = self.pos[handle as usize];
         if p == 0 {
@@ -1473,6 +1476,11 @@ impl Default for BucketPriorityQueue {
 impl BucketPriorityQueue {
     pub fn new(bucket_count: usize, min_val: f32, max_val: f32) -> Self {
         let bcnt = bucket_count.max(2);
+        let (min_val, max_val) = if min_val.is_finite() && max_val.is_finite() && max_val >= min_val {
+            (min_val, max_val)
+        } else {
+            (0.0, 1.0)
+        };
         let span = (max_val - min_val).max(1e-3);
         Self {
             buckets: vec![u32::MAX; bcnt],
@@ -1492,6 +1500,11 @@ impl BucketPriorityQueue {
     }
 
     pub fn configure_range(&mut self, min_val: f32, max_val: f32) {
+        let (min_val, max_val) = if min_val.is_finite() && max_val.is_finite() && max_val >= min_val {
+            (min_val, max_val)
+        } else {
+            (0.0, 1.0)
+        };
         self.min_val = min_val;
         self.max_val = max_val;
         let span = (max_val - min_val).max(1e-3);
@@ -3279,6 +3292,26 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod bucket_queue_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_ranges_and_priorities_do_not_corrupt_bucket_order() {
+        let mut queue = BucketPriorityQueue::new(8, f32::NAN, f32::INFINITY);
+        queue.configure_range(f32::NEG_INFINITY, f32::NAN);
+        queue.push_or_decrease(0, f32::NAN);
+        queue.push_or_decrease(1, f32::INFINITY);
+        assert!(queue.is_empty());
+
+        queue.push_or_decrease(2, 0.75);
+        queue.push_or_decrease(3, 0.25);
+        assert_eq!(queue.pop_min(), Some((3, 0.25)));
+        assert_eq!(queue.pop_min(), Some((2, 0.75)));
+        assert!(queue.is_empty());
+    }
+}
 
 #[cfg(test)]
 mod graph_numeric_validation_tests {
