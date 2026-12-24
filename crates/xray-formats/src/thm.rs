@@ -1113,6 +1113,11 @@ impl DdsCubemapLayout {
             {
                 return Err(FormatError::InvalidValue("DDS file is not marked as a cubemap"));
             }
+            if array_size == 0 {
+                return Err(FormatError::InvalidValue(
+                    "DX10 DDS cubemap arraySize must be at least 1",
+                ));
+            }
             if array_size > 1 {
                 return Err(FormatError::InvalidValue(
                     "cubemap arrays (arraySize > 1) are not supported by DdsCubemapLayout",
@@ -1465,6 +1470,24 @@ mod tests {
         dds[8..12].copy_from_slice(&(0x1 | 0x2 | 0x4 | 0x1000 | DDSD_MIPMAPCOUNT).to_le_bytes());
         dds[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(DdsCubemapLayout::parse(&dds).is_err());
+    }
+
+    #[test]
+    fn rejects_dx10_cubemap_with_zero_array_size() {
+        let mut dds = build_synthetic_cubemap_dds(
+            4,
+            4,
+            1,
+            FOURCC_DX10,
+            Some(95),
+            0,
+            dds_caps2::DX10_MISC_TEXTURECUBE,
+        );
+        dds[140..144].copy_from_slice(&0u32.to_le_bytes());
+        assert!(matches!(
+            DdsCubemapLayout::parse(&dds),
+            Err(FormatError::InvalidValue("DX10 DDS cubemap arraySize must be at least 1"))
+        ));
     }
 
     #[test]
