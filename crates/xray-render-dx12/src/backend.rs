@@ -138,8 +138,9 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
     for packet in frame.static_meshes.iter().chain(frame.dynamic_meshes.iter()) {
         packet_to_gpu_mesh(packet)?;
     }
-    if !frame.skinned_meshes.is_empty() {
-        return Err(Dx12BackendError("DX12 skinning requires per-vertex bone indices and weights, which are not present in SkinnedMeshPacket".into()));
+    for skinned in &frame.skinned_meshes {
+        let mesh = skinned.skin_cpu().map_err(|error| Dx12BackendError(error.to_string()))?;
+        packet_to_gpu_mesh(&mesh)?;
     }
     if !frame.ui_text.is_empty() {
         return Err(Dx12BackendError("DX12 generic UI text requires a resolved font atlas; submit glyph quads through the UI font bridge".into()));
@@ -170,7 +171,12 @@ impl RendererBackend for Dx12Backend {
         let gpu_lights: Vec<GpuLight> = frame.lights.iter().map(gpu_light_from_frame).collect();
         self.renderer.update_lights(&gpu_lights)?;
 
-        let packets = frame.static_meshes.iter().chain(frame.dynamic_meshes.iter());
+        let skinned_packets = frame.skinned_meshes.iter()
+            .map(|packet| packet.skin_cpu().map_err(|error| Dx12BackendError(error.to_string())))
+            .collect::<Result<Vec<_>, _>>()?;
+        let packets = frame.static_meshes.iter()
+            .chain(frame.dynamic_meshes.iter())
+            .chain(skinned_packets.iter());
         let mut transforms = Vec::new();
         let mut draws = Vec::new();
         for packet in packets {
@@ -349,8 +355,16 @@ mod tests {
     fn rejects_ui_skinning_particles_and_texture_uploads_until_supported() {
         let ui = FrameSubmit { ui: vec![xray_render_api::UiDrawPacket::default()], ..Default::default() };
         assert!(validate_frame(&ui).unwrap_err().to_string().contains("UI"));
-        let skin = FrameSubmit { skinned_meshes: vec![Default::default()], ..Default::default() };
-        assert!(validate_frame(&skin).unwrap_err().to_string().contains("skinned"));
+        let skin = FrameSubmit {
+            skinned_meshes: vec![xray_render_api::SkinnedMeshPacket {
+                mesh: MeshPacket { vertices_xyz: vec![[0.0,0.0,0.0];3], indices: vec![0,1,2], ..Default::default() },
+                bone_matrices: vec![[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]]],
+                bone_indices: vec![[0;4];3],
+                bone_weights: vec![[1.0,0.0,0.0,0.0];3],
+            }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&skin).is_ok());
         let particle = FrameSubmit { particles: vec![Default::default()], ..Default::default() };
         assert!(validate_frame(&particle).unwrap_err().to_string().contains("particles"));
         let texture = FrameSubmit { texture_uploads: vec![xray_render_api::TextureUpload { width:1,height:1,pixels:vec![0;4],..Default::default() }], ..Default::default() };
