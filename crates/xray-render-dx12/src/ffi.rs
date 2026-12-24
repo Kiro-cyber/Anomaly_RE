@@ -30,6 +30,8 @@ pub unsafe extern "C" fn xr_dx12_renderer_create(
             return XR_DX12_ERR_NULL_PTR;
         }
 
+        unsafe { out_ptr.write(std::ptr::null_mut()); }
+
         match Dx12Renderer::new(worker_count as usize) {
             Ok(renderer) => {
                 unsafe {
@@ -139,6 +141,9 @@ pub unsafe extern "C" fn xr_dx12_renderer_clear(
             return XR_DX12_ERR_NULL_PTR;
         }
 
+        if ![r, g, b, a].iter().all(|value| value.is_finite()) {
+            return XR_DX12_ERR_INVALID_ARGUMENT;
+        }
         let rend = unsafe { &*renderer };
         rend.clear_backbuffer([r, g, b, a]);
         XR_DX12_OK
