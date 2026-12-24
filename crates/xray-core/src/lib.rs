@@ -17,7 +17,7 @@ pub struct DltxItem<'a> {
     pub key: &'a str,
     pub val: &'a str,
     pub depth: i32,
-    pub insertion_index: u32,
+    pub insertion_index: u64,
 }
 
 impl<'a> Ord for DltxItem<'a> {
@@ -70,7 +70,7 @@ impl<'a> LtxDocument<'a> {
     pub fn parse_sources(sources: &[(i32, &'a str)]) -> Self {
         let mut doc = LtxDocument::default();
         let mut raw_items: HashMap<&'a str, Vec<DltxItem<'a>>> = HashMap::new();
-        let mut insertion_counter: u32 = 0;
+        let mut insertion_counter: u64 = 0;
 
         for &(depth, raw_input) in sources {
             let input = raw_input.strip_prefix('\u{feff}').unwrap_or(raw_input);
@@ -163,7 +163,7 @@ impl<'a> LtxDocument<'a> {
                     };
 
                     if !key.is_empty() {
-                        insertion_counter += 1;
+                        insertion_counter = insertion_counter.saturating_add(1);
                         raw_items.entry(sec_name).or_default().push(DltxItem {
                             key,
                             val,
@@ -252,6 +252,7 @@ impl<'a> LtxDocument<'a> {
     pub fn read_f32(&self, section: &str, key: &str, default: f32) -> f32 {
         self.read_str(section, key)
             .and_then(|s| s.parse::<f32>().ok())
+            .filter(|value| value.is_finite())
             .unwrap_or(default)
     }
 
@@ -282,11 +283,12 @@ impl<'a> LtxDocument<'a> {
         if vals.len() < 3 {
             return None;
         }
-        Some([
+        let value = [
             vals[0].parse::<f32>().ok()?,
             vals[1].parse::<f32>().ok()?,
             vals[2].parse::<f32>().ok()?,
-        ])
+        ];
+        value.iter().all(|component| component.is_finite()).then_some(value)
     }
 
     /// Check whether `section` exists (and has not been deleted).
@@ -326,6 +328,17 @@ impl<'a> LtxDocument<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn float_readers_reject_non_finite_values() {
+        let doc = LtxDocument::parse(
+            "[values]\nnan = NaN\ninfinity = inf\nvector = 1.0, NaN, 3.0\nvalid = 1.0, 2.0, 3.0\n",
+        );
+        assert_eq!(doc.read_f32("values", "nan", 7.5), 7.5);
+        assert_eq!(doc.read_f32("values", "infinity", 2.5), 2.5);
+        assert_eq!(doc.read_vec3("values", "vector"), None);
+        assert_eq!(doc.read_vec3("values", "valid"), Some([1.0, 2.0, 3.0]));
+    }
 
     #[test]
     fn test_basic_parsing() {
