@@ -1,20 +1,16 @@
 //! DirectX 11 backend for Anomaly_RE (Gate 1–3).
-//!
-//! ## Windows
-//! Real `D3D11CreateDevice` + DXGI swap chain (`CreateSwapChainForHwnd` / classic).
-//!
-//! ## Non-Windows / CI
-//! Headless stubs keep the `RendererBackend` lifecycle testable without a GPU.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 use xray_render_api::{FrameSubmit, RendererBackend};
 
 mod device;
+mod mesh;
 mod scene;
 mod swapchain;
 
 pub use device::{Dx11Device, Dx11Error};
+pub use mesh::UploadedMesh;
 pub use scene::SceneFrame;
 pub use swapchain::Dx11Swapchain;
 
