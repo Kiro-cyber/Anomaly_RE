@@ -251,10 +251,13 @@ pub struct SmapRect {
 impl SmapRect {
     #[inline]
     pub fn setup(origin: [i32; 2], size: u32) -> Self {
-        let span = size.saturating_sub(1) as i32;
+        let span = size.saturating_sub(1).min(i32::MAX as u32) as i32;
         Self {
             min: origin,
-            max: [origin[0] + span, origin[1] + span],
+            max: [
+                origin[0].saturating_add(span),
+                origin[1].saturating_add(span),
+            ],
         }
     }
 
@@ -274,14 +277,14 @@ impl SmapRect {
     #[inline]
     pub fn critical_points(&self) -> ([i32; 2], [i32; 2]) {
         (
-            [self.max[0] + 1, self.min[1]],
-            [self.min[0], self.max[1] + 1],
+            [self.max[0].saturating_add(1), self.min[1]],
+            [self.min[0], self.max[1].saturating_add(1)],
         )
     }
 
     #[inline]
     pub fn size(&self) -> u32 {
-        (self.max[0] - self.min[0] + 1).max(0) as u32
+        (i64::from(self.max[0]) - i64::from(self.min[0]) + 1).clamp(0, i64::from(u32::MAX)) as u32
     }
 }
 
@@ -301,7 +304,7 @@ impl SmapAllocator {
     }
 
     pub fn initialize(&mut self, pool_size: u32) {
-        self.pool_size = pool_size;
+        // Atlas coordinates are signed 32-bit values; larger pools cannot be represented safely.\n        self.pool_size = pool_size.min(i32::MAX as u32);
         self.stack.clear();
         self.cpoint.clear();
     }
