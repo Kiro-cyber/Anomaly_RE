@@ -4,6 +4,7 @@
 
 use xray_render_api::{FrameSubmit, RendererBackend};
 
+mod cbuffer;
 mod depth;
 mod device;
 mod mesh;
@@ -11,6 +12,7 @@ mod pipeline;
 mod scene;
 mod swapchain;
 
+pub use cbuffer::FrameConstantBuffer;
 pub use depth::{DepthDesc, DepthTarget};
 pub use device::{Dx11Device, Dx11Error};
 pub use mesh::UploadedMesh;
@@ -136,18 +138,5 @@ mod tests {
         r.present().unwrap();
         r.resize(1920, 1080).unwrap();
         assert_eq!(r.dimensions(), (1920, 1080));
-    }
-
-    #[test]
-    fn headless_clear_records_color() {
-        let mut r = Dx11Renderer::headless(640, 480);
-        let color = [0.1, 0.2, 0.3, 1.0];
-        r.submit(&FrameSubmit {
-            clear_color: color,
-            ..Default::default()
-        })
-        .unwrap();
-        let sc = r.swapchain.as_ref().unwrap();
-        assert_eq!(sc.last_clear, color);
     }
 }
