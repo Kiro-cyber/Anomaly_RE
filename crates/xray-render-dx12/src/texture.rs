@@ -207,6 +207,7 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
                 81 => (DXGI_FORMAT_BC4_SNORM, true, 8),
                 83 => (DXGI_FORMAT_BC5_UNORM, true, 16),
                 84 => (DXGI_FORMAT_BC5_SNORM, true, 16),
+                61 => (DXGI_FORMAT_R8_UNORM, false, 1),
                 87 => (DXGI_FORMAT_B8G8R8A8_UNORM, false, 4),
                 91 => (DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, false, 4),
                 98 => (DXGI_FORMAT_BC7_UNORM, true, 16),
@@ -658,6 +659,29 @@ mod tests {
         buf[80..84].copy_from_slice(&DDPF_FOURCC.to_le_bytes());
         buf[84..88].copy_from_slice(&fourcc.to_le_bytes());
         buf
+    }
+
+    #[test]
+    fn parses_dx10_r8_unorm_uploads() {
+        let mut buf = vec![0u8; 148 + 4];
+        buf[0..4].copy_from_slice(&DDS_MAGIC.to_le_bytes());
+        buf[4..8].copy_from_slice(&124u32.to_le_bytes());
+        buf[8..12].copy_from_slice(&(DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT).to_le_bytes());
+        buf[12..16].copy_from_slice(&2u32.to_le_bytes());
+        buf[16..20].copy_from_slice(&2u32.to_le_bytes());
+        buf[76..80].copy_from_slice(&32u32.to_le_bytes());
+        buf[80..84].copy_from_slice(&DDPF_FOURCC.to_le_bytes());
+        buf[84..88].copy_from_slice(&FOURCC_DX10.to_le_bytes());
+        buf[128..132].copy_from_slice(&61u32.to_le_bytes()); // DXGI_FORMAT_R8_UNORM
+        buf[132..136].copy_from_slice(&3u32.to_le_bytes()); // TEXTURE2D
+        buf[140..144].copy_from_slice(&1u32.to_le_bytes()); // array size
+        buf[148..152].copy_from_slice(&[10, 20, 30, 40]);
+
+        let image = parse_dds(&buf).expect("valid DX10 R8 texture should parse");
+        assert_eq!(image.format, DXGI_FORMAT_R8_UNORM);
+        assert_eq!(image.mips[0].row_pitch, 2);
+        assert_eq!(image.mips[0].slice_pitch, 4);
+        assert_eq!(image.mips[0].data, &[10, 20, 30, 40]);
     }
 
     #[test]
