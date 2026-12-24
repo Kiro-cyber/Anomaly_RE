@@ -464,6 +464,9 @@ impl WallmarksManager {
         }
 
         let va = unsafe { res.GetGPUVirtualAddress() };
+        if va == 0 {
+            return Err(failure());
+        }
         self.pending_uploads.push(res);
         Ok(va)
     }
