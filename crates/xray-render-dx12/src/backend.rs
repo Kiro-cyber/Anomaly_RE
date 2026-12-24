@@ -105,9 +105,9 @@ fn encode_texture_upload_dds(upload: &xray_render_api::TextureUpload) -> Result<
     bytes.extend_from_slice(&upload.pixels);
     Ok(bytes)
 }
-fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u16>, [[f32; 4]; 4]), Dx12BackendError> {
+fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u32>, [[f32; 4]; 4]), Dx12BackendError> {
     let count = packet.vertices_xyz.len();
-    if count < 3 || count > (u16::MAX as usize + 1) {
+    if count < 3 || u32::try_from(count).is_err() {
         return Err(Dx12BackendError(format!("mesh '{}' has unsupported vertex count {count}", packet.name)));
     }
     if (!packet.normals.is_empty() && packet.normals.len() != count)
@@ -127,8 +127,11 @@ fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u16>,
     if indices.len() < 3 || indices.len() % 3 != 0 {
         return Err(Dx12BackendError(format!("mesh '{}' index count must be a non-zero multiple of three", packet.name)));
     }
-    if let Some(index) = indices.iter().copied().find(|index| *index as usize >= count || *index > u16::MAX as u32) {
-        return Err(Dx12BackendError(format!("mesh '{}' index {index} is outside the supported vertex range", packet.name)));
+    if let Some(index) = indices.iter().copied().find(|index| *index as usize >= count) {
+        return Err(Dx12BackendError(format!("mesh '{}' index {index} is outside the vertex range", packet.name)));
+    }
+    if u32::try_from(indices.len()).is_err() {
+        return Err(Dx12BackendError(format!("mesh '{}' has too many indices for DX12", packet.name)));
     }
     let gpu_vertices = packet.vertices_xyz.iter().enumerate().map(|(i, position)| XRayVertex {
         position: *position,
@@ -136,7 +139,7 @@ fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u16>,
         uv: packet.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
         tangent: [1.0, 0.0, 0.0],
     }).collect();
-    let gpu_indices = indices.drain(..).map(|index| index as u16).collect();
+    let gpu_indices = indices;
     let mut world = packet.world;
     // MeshPacket's derived Default is a zero matrix; treat that sentinel as identity.
     if world.iter().flatten().all(|value| *value == 0.0) {
@@ -230,7 +233,7 @@ impl RendererBackend for Dx12Backend {
             let key = mesh_cache_key(packet);
             let handle = if let Some(handle) = self.mesh_cache.get(&key).copied() { handle }
             else {
-                let handle = self.renderer.create_mesh(&vertices, &indices)?;
+                let handle = self.renderer.create_mesh_u32(&vertices, &indices)?;
                 self.mesh_cache.insert(key, handle);
                 handle
             };
@@ -474,6 +477,23 @@ mod tests {
         assert_eq!(vertices[0].normal, [0.0,1.0,0.0]);
         assert_eq!(world[0][0], 1.0); assert_eq!(world[3][3], 1.0);
     }
+    #[test]
+    fn supports_large_meshes_with_32_bit_indices() {
+        let mut vertices = vec![[0.0; 3]; u16::MAX as usize + 2];
+        vertices[0] = [0.0, 0.0, 0.0];
+        vertices[1] = [1.0, 0.0, 0.0];
+        vertices[vertices.len() - 1] = [0.0, 1.0, 0.0];
+        let last = (vertices.len() - 1) as u32;
+        let packet = MeshPacket {
+            vertices_xyz: vertices,
+            indices: vec![0, 1, last],
+            ..Default::default()
+        };
+        let (gpu_vertices, gpu_indices, _) = packet_to_gpu_mesh(&packet).unwrap();
+        assert_eq!(gpu_vertices.len(), u16::MAX as usize + 2);
+        assert_eq!(gpu_indices, vec![0, 1, last]);
+    }
+
     #[test]
     fn rejects_invalid_mesh_indices_and_materials() {
         let invalid = MeshPacket { vertices_xyz: vec![[0.0;3];3], indices: vec![0,1,3], ..Default::default() };
