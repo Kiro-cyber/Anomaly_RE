@@ -216,10 +216,22 @@ impl LevelVertexBuffer {
         }
 
         let stride = self.declarator.stride;
+        let required_bytes = (self.vertex_count as usize)
+            .checked_mul(stride)
+            .ok_or(FormatError::InvalidValue("vertex buffer byte size overflow"))?;
+        if required_bytes > self.raw_bytes.len() {
+            return Err(FormatError::UnexpectedEof);
+        }
         let mut out = Vec::with_capacity(count as usize);
 
         for v_idx in (base as usize)..end {
-            let v_bytes = &self.raw_bytes[v_idx * stride..(v_idx + 1) * stride];
+            let start = v_idx
+                .checked_mul(stride)
+                .ok_or(FormatError::InvalidValue("vertex buffer offset overflow"))?;
+            let finish = start
+                .checked_add(stride)
+                .ok_or(FormatError::InvalidValue("vertex buffer range overflow"))?;
+            let v_bytes = self.raw_bytes.get(start..finish).ok_or(FormatError::UnexpectedEof)?;
             let mut vertex = StaticVertex {
                 position: [0.0; 3],
                 normal: [0.0, 1.0, 0.0],
@@ -2189,6 +2201,31 @@ mod bounded_count_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_static_vertices_rejects_truncated_public_buffer_data() {
+        let buffer = LevelVertexBuffer {
+            declarator: VertexDeclarator {
+                elements: vec![VertexElement9 {
+                    stream: 0,
+                    offset: 0,
+                    decl_type: d3d_decl_type::FLOAT3,
+                    method: 0,
+                    usage: d3d_decl_usage::POSITION,
+                    usage_index: 0,
+                }],
+                stride: 12,
+            },
+            vertex_count: 1,
+            raw_bytes: vec![0; 11],
+        };
+        assert!(matches!(
+            buffer.decode_static_vertices(0, 1),
+            Err(FormatError::UnexpectedEof)
+        ));
+    }
+
     use super::*;
     use crate::chunk::ChunkWriter;
     use crate::ogf::ogf_chunks::*;
