@@ -1148,8 +1148,11 @@ impl ParticleEffectInstance {
     /// Execute one explicit `dt_sec` substep (ignoring `update_step_ms` accumulation).
     pub fn step_fixed_dt(&mut self, dt_sec: f32) -> ParticleStepEvents {
         let mut events = ParticleStepEvents::default();
-        if !self.playing || !dt_sec.is_finite() || dt_sec <= 0.0 {
+        if !self.playing {
             self.recompute_idle_bounds();
+            return events;
+        }
+        if !dt_sec.is_finite() || dt_sec <= 0.0 {
             return events;
         }
         self.step_single(dt_sec, &mut events);
@@ -1226,8 +1229,11 @@ impl ParticleEffectInstance {
         C: FnMut(&ParticleCollisionHit) -> bool,
     {
         let mut report = ParticleCollisionReport::default();
-        if !self.playing || !dt_sec.is_finite() || dt_sec <= 0.0 {
+        if !self.playing {
             self.recompute_idle_bounds();
+            return report;
+        }
+        if !dt_sec.is_finite() || dt_sec <= 0.0 {
             return report;
         }
         self.step_single_with_collision(
