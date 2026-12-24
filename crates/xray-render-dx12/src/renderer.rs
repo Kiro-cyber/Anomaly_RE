@@ -234,12 +234,19 @@ impl Dx12Renderer {
         if self.swapchain.is_none() || self.in_frame || self.asset_staging_bytes.is_some() {
             return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
         }
-        self.swapchain.as_ref().unwrap().wait_for_frame();
+        self.swapchain
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?
+            .wait_for_frame();
 
         let cmd = self.acquire_command_list()?;
 
         // Transition backbuffer from PRESENT to RENDER_TARGET
-        let backbuffer = self.swapchain.as_ref().unwrap().current_backbuffer_resource();
+        let backbuffer = self
+            .swapchain
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?
+            .current_backbuffer_resource();
         let barrier = D3D12_RESOURCE_BARRIER {
             Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
             Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
@@ -259,7 +266,9 @@ impl Dx12Renderer {
 
         self.current_cmd_list = Some(cmd);
         self.in_frame = true;
-        Ok(self.current_cmd_list.as_ref().unwrap())
+        self.current_cmd_list
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))
     }
 
     /// Clear the current backbuffer with an RGBA color and clear depth to 1.0
@@ -307,7 +316,11 @@ impl Dx12Renderer {
         };
 
         // Transition backbuffer from RENDER_TARGET to PRESENT
-        let backbuffer = self.swapchain.as_ref().unwrap().current_backbuffer_resource();
+        let backbuffer = self
+            .swapchain
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?
+            .current_backbuffer_resource();
         let barrier = D3D12_RESOURCE_BARRIER {
             Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
             Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
@@ -327,7 +340,10 @@ impl Dx12Renderer {
         self.frame_index = next_frame_index;
         self.in_frame = false;
         // Submission is tracked before Present: failure must not release live buffers.
-        self.swapchain.as_ref().unwrap().present(vsync)
+        self.swapchain
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?
+            .present(vsync)
     }
 
     fn submit_command_list(&mut self, cmd: ID3D12GraphicsCommandList) -> WinResult<()> {
