@@ -680,6 +680,7 @@ impl Dx12Renderer {
         &mut self,
         handle: crate::geometry_abi::MeshHandle,
         transform_index: u32,
+        base_color: [f32; 4],
     ) -> WinResult<()> {
         let cmd = self.current_cmd_list.as_ref().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let sc = self.swapchain.as_ref().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
@@ -823,6 +824,7 @@ impl Dx12Renderer {
             normal_index: normal_index.map(|i| i.0).unwrap_or(u32::MAX),
             material_index: material_index.map(|i| i.0).unwrap_or(u32::MAX),
             transform_index,
+            base_color,
             ..Default::default()
         };
         self.geometry.draw(
