@@ -2670,6 +2670,11 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
 
     let mut cur = ByteCursor::new(&bones_bytes);
     let count = cur.read_u32()? as usize;
+    if count > usize::from(u16::MAX) + 1 {
+        return Err(FormatError::InvalidValue(
+            "OGF skeleton bone count exceeds the u16 index space",
+        ));
+    }
     let mut bones = Vec::with_capacity(count);
     for id in 0..count {
         let name = cur.read_zstring()?.to_ascii_lowercase();
