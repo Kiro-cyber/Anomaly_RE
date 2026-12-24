@@ -22,6 +22,7 @@ pub enum ScriptError {
     Io(String),
     Runtime(String),
     Missing(String),
+    InvalidName(String),
 }
 
 impl std::fmt::Display for ScriptError {
@@ -31,6 +32,7 @@ impl std::fmt::Display for ScriptError {
             Self::Io(s) => write!(f, "script io: {s}"),
             Self::Runtime(s) => write!(f, "script runtime: {s}"),
             Self::Missing(s) => write!(f, "script missing: {s}"),
+            Self::InvalidName(s) => write!(f, "invalid Lua global name: {s}"),
         }
     }
 }
@@ -216,7 +218,7 @@ impl ScriptHost {
         T: mlua::IntoLua,
     {
         if name.trim().is_empty() {
-            return Err(ScriptError::Missing("Lua global name must not be empty".into()));
+            return Err(ScriptError::InvalidName("name must not be empty".into()));
         }
         let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
         lua.globals()
@@ -358,7 +360,7 @@ mod tests {
     #[test]
     fn registering_empty_global_name_is_rejected() {
         let mut host = ScriptHost::new(ScriptHostConfig::default());
-        assert!(host.register_global("  ", 1_i64).is_err());
+        assert!(matches!(host.register_global("  ", 1_i64), Err(ScriptError::InvalidName(_))));
     }
 
     #[cfg(feature = "lua")]
