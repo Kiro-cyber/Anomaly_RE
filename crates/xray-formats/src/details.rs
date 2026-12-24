@@ -101,6 +101,16 @@ impl DetailMesh {
         let number_vertices = cur.read_u32()? as usize;
         let number_indices = cur.read_u32()? as usize;
 
+        if number_vertices > usize::from(u16::MAX) + 1 {
+            return Err(FormatError::InvalidValue(
+                "detail mesh vertex count exceeds the u16 index space",
+            ));
+        }
+        if !min_scale.is_finite() || !max_scale.is_finite() || min_scale > max_scale {
+            return Err(FormatError::InvalidValue(
+                "detail mesh scale range is invalid",
+            ));
+        }
         if !number_indices.is_multiple_of(3) {
             return Err(FormatError::InvalidValue(
                 "detail mesh index count must be divisible by 3",
@@ -114,17 +124,30 @@ impl DetailMesh {
             .checked_mul(2)
             .ok_or(FormatError::UnexpectedEof)?;
 
+        let total_record_bytes = vert_bytes
+            .checked_add(idx_bytes)
+            .ok_or(FormatError::UnexpectedEof)?;
+        if total_record_bytes > cur.remaining() {
+            return Err(FormatError::UnexpectedEof);
+        }
         let raw_verts = cur.read_bytes(vert_bytes)?;
         let raw_indices = cur.read_bytes(idx_bytes)?;
 
         let mut vertices = Vec::with_capacity(number_vertices);
         for rec in raw_verts.as_chunks::<20>().0 {
             let mut vc = ByteCursor::new(rec);
-            vertices.push(DetailVertex {
-                position: vc.read_f32_3()?,
-                u: vc.read_f32()?,
-                v: vc.read_f32()?,
-            });
+            let position = vc.read_f32_3()?;
+            let u = vc.read_f32()?;
+            let v = vc.read_f32()?;
+            if position.iter().any(|value| !value.is_finite())
+                || !u.is_finite()
+                || !v.is_finite()
+            {
+                return Err(FormatError::InvalidValue(
+                    "detail mesh vertex contains non-finite data",
+                ));
+            }
+            vertices.push(DetailVertex { position, u, v });
         }
 
         let mut indices = Vec::with_capacity(number_indices);
@@ -469,6 +492,13 @@ impl LevelDetails {
         };
 
         let objs_bytes = reader.require_chunk(1)?;
+        if header.object_count as usize > DETAIL_MAX_OBJECTS
+            || header.object_count as usize > objs_bytes.len() / 8
+        {
+            return Err(FormatError::InvalidValue(
+                "level.details object count exceeds available chunks or format limit",
+            ));
+        }
         let obj_reader = ChunkReader::new(&objs_bytes);
         let mut objects = Vec::with_capacity(header.object_count as usize);
         for m_id in 0..header.object_count {
@@ -481,24 +511,19 @@ impl LevelDetails {
             .ok_or(FormatError::UnexpectedEof)?;
 
         let slots_bytes = reader.require_chunk(2)?;
+        let slot_stride = if version == DETAIL_VERSION_4 { 20 } else { 16 };
+        let need = slot_count
+            .checked_mul(slot_stride)
+            .ok_or(FormatError::UnexpectedEof)?;
+        if need > slots_bytes.len() {
+            return Err(FormatError::UnexpectedEof);
+        }
         let mut slots = Vec::with_capacity(slot_count);
         if version == DETAIL_VERSION_4 {
-            let need = slot_count
-                .checked_mul(20)
-                .ok_or(FormatError::UnexpectedEof)?;
-            if slots_bytes.len() < need {
-                return Err(FormatError::UnexpectedEof);
-            }
             for rec in slots_bytes[..need].as_chunks::<20>().0 {
                 slots.push(DetailSlot::from_v4_bytes(rec));
             }
         } else {
-            let need = slot_count
-                .checked_mul(16)
-                .ok_or(FormatError::UnexpectedEof)?;
-            if slots_bytes.len() < need {
-                return Err(FormatError::UnexpectedEof);
-            }
             for rec in slots_bytes[..need].as_chunks::<16>().0 {
                 slots.push(DetailSlot::from_v3_bytes(rec));
             }
@@ -3150,5 +3175,51 @@ swing_fast_speed = 3.5
         assert!((fade_item.step_alpha(0.8) - 1.0).abs() < 1e-6);
         fade_item.alpha_target = 0.0;
         assert!((fade_item.step_alpha(0.25) - 0.75).abs() < 1e-6);
+    }
+}
+
+
+#[cfg(test)]
+mod parser_allocation_safety_tests {
+    use super::*;
+    use crate::chunk::ChunkWriter;
+
+    #[test]
+    fn rejects_detail_mesh_counts_before_allocating_vertex_arrays() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"shader\\0texture\\0");
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        bytes.extend_from_slice(&2.0f32.to_le_bytes());
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        assert!(DetailMesh::parse_dm(&bytes).is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_level_detail_object_count_before_reserving() {
+        let mut header = Vec::new();
+        for value in [DETAIL_VERSION_3, (DETAIL_MAX_OBJECTS as u32) + 1, 0, 0, 0, 0] {
+            header.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut writer = ChunkWriter::new();
+        writer.write_chunk(0, &header);
+        writer.write_chunk(1, &[]);
+        assert!(LevelDetails::parse(&writer.into_bytes()).is_err());
+    }
+
+    #[test]
+    fn rejects_non_finite_detail_mesh_vertices() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"shader\\0texture\\0");
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        bytes.extend_from_slice(&2.0f32.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        for value in [f32::NAN, 0.0, 0.0, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(DetailMesh::parse_dm(&bytes).is_err());
     }
 }
