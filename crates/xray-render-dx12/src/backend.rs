@@ -90,7 +90,7 @@ fn encode_texture_upload_dds(upload: &xray_render_api::TextureUpload) -> Result<
         xray_render_api::TextureFormat::Bc3 | xray_render_api::TextureFormat::Bc5 | xray_render_api::TextureFormat::Bc7 =>
             upload.width.div_ceil(4).saturating_mul(upload.height.div_ceil(4)).saturating_mul(16),
     };
-    put(&mut bytes, 20, if compressed { top_size } else { top_size });
+    put(&mut bytes, 20, top_size);
     put(&mut bytes, 28, upload.mip_levels);
     put(&mut bytes, 76, 32);
     put(&mut bytes, 80, crate::texture::DDPF_FOURCC);
@@ -365,6 +365,18 @@ mod tests {
         assert!(validate_frame(&textured_ui).is_ok());
         let dds = encode_texture_upload_dds(&textured_ui.texture_uploads[0]).unwrap();
         assert_eq!(crate::texture::parse_dds(&dds).unwrap().width, 1);
+        assert_eq!(u32::from_le_bytes(dds[8..12].try_into().unwrap()) & 0x8, 0x8);
+        assert_eq!(u32::from_le_bytes(dds[20..24].try_into().unwrap()), 4);
+
+        let bc1 = xray_render_api::TextureUpload {
+            width: 5, height: 7, mip_levels: 1,
+            format: xray_render_api::TextureFormat::Bc1,
+            pixels: vec![0; 32], ..Default::default()
+        };
+        let compressed_dds = encode_texture_upload_dds(&bc1).unwrap();
+        let flags = u32::from_le_bytes(compressed_dds[8..12].try_into().unwrap());
+        assert_eq!(flags & 0x80000, 0x80000);
+        assert_eq!(u32::from_le_bytes(compressed_dds[20..24].try_into().unwrap()), 32);
     }
 
     #[test]
