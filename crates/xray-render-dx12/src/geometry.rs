@@ -79,6 +79,12 @@ fn valid_mesh_upload_data(
 
 #[cfg(test)]
 mod upload_validation_tests {
+    #[test]
+    fn draw_constants_include_neutral_material_color() {
+        assert_eq!(std::mem::size_of::<PushDrawConstants>(), 48);
+        assert_eq!(PushDrawConstants::default().base_color, [1.0; 4]);
+    }
+
     use super::*;
     use crate::geometry_abi::{INDEX_FORMAT_U16, INDEX_FORMAT_U32};
 
