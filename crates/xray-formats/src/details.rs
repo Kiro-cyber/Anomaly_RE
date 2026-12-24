@@ -3187,7 +3187,7 @@ mod parser_allocation_safety_tests {
     #[test]
     fn rejects_detail_mesh_counts_before_allocating_vertex_arrays() {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"shader\\0texture\\0");
+        bytes.extend_from_slice(b"shader\0texture\0");
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&1.0f32.to_le_bytes());
         bytes.extend_from_slice(&2.0f32.to_le_bytes());
@@ -3211,7 +3211,7 @@ mod parser_allocation_safety_tests {
     #[test]
     fn rejects_non_finite_detail_mesh_vertices() {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"shader\\0texture\\0");
+        bytes.extend_from_slice(b"shader\0texture\0");
         bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&1.0f32.to_le_bytes());
         bytes.extend_from_slice(&2.0f32.to_le_bytes());
