@@ -1436,7 +1436,10 @@ impl InventoryManager {
 
     fn apply_item_metadata(&self, item: &mut InventoryItem) {
         if let Some(settings) = &self.item_settings {
-            item.weight_kg = settings.read_f32(&item.section, "inv_weight", item.weight_kg);
+            let configured_weight = settings.read_f32(&item.section, "inv_weight", item.weight_kg);
+            if configured_weight.is_finite() && configured_weight >= 0.0 {
+                item.weight_kg = configured_weight;
+            }
         }
         if item.source_scoc.is_none() && let Some(max_uses) = self.configured_max_uses(&item.section) {
             item.remaining_uses = Some(max_uses);
@@ -3795,6 +3798,22 @@ mod tests {
         assert_eq!(inv.item(uid).unwrap().ammo_elapsed, Some(7));
         let peer = inv.export_to_scoc().extract_peer_state();
         assert_eq!(peer.inventory[0].ammo_elapsed, Some(7));
+    }
+
+    #[test]
+    fn non_finite_or_negative_item_weight_uses_safe_default() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "items.ltx".to_owned(),
+            depth: 0,
+            text: "[medkit_army]\\ninv_weight = NaN\\n".to_owned(),
+        }])));
+        let uid = inventory.add_item("medkit_army");
+
+        assert!((inventory.item(uid).unwrap().weight_kg - 0.3).abs() < 0.001);
+        assert!(inventory.total_weight_kg().is_finite());
     }
 
     #[test]
