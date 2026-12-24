@@ -192,7 +192,7 @@ impl RelayServer {
 
                         // If target slot is known, forward packet
                         if let Some(&target_addr) = session_slots.get(&header.target_slot) {
-                            let _ = self.socket.send_to(&self.buf[..len], target_addr);
+                            self.socket.send_to(&self.buf[..len], target_addr)?;
                             forwarded += 1;
                         }
                     }
