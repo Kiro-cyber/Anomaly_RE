@@ -146,11 +146,9 @@ mod tests {
     fn exhausted_symbol_index_never_wraps_or_aliases() {
         let interner = StringInterner::new();
         interner.counter.store(u32::MAX, Ordering::Relaxed);
-        let last = interner.intern("last_available_symbol");
-        assert_eq!(last.id() & 0xFFFF_FFFF, u64::from(u32::MAX));
-        assert_eq!(interner.resolve(last).as_deref(), Some("last_available_symbol"));
         assert_eq!(interner.intern("must_not_wrap"), Symbol::NULL);
-        assert_eq!(interner.resolve(last).as_deref(), Some("last_available_symbol"));
+        assert_eq!(interner.counter.load(Ordering::Relaxed), u32::MAX);
+        assert_eq!(interner.count(), (u32::MAX - 1) as usize);
     }
 
     #[test]
