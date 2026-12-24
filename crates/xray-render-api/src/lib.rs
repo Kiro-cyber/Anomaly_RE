@@ -83,6 +83,32 @@ pub struct MeshPacket {
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
     pub world: Mat4,
+    pub material: Option<MaterialDesc>,
+}
+
+/// Renderer-neutral skinning data. Matrices are supplied in mesh-local bone order.
+#[derive(Clone, Debug, Default)]
+pub struct SkinnedMeshPacket {
+    pub mesh: MeshPacket,
+    pub bone_matrices: Vec<Mat4>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParticleBlendMode {
+    #[default]
+    Alpha,
+    Additive,
+}
+
+/// A world-space particle instance; texture lookup remains VFS/backend neutral.
+#[derive(Clone, Debug, Default)]
+pub struct ParticlePacket {
+    pub position: Vec3,
+    pub size: [f32; 2],
+    pub rotation_radians: f32,
+    pub color: ColorRgba,
+    pub texture_vpath: Option<String>,
+    pub blend: ParticleBlendMode,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -109,6 +135,8 @@ pub struct FrameSubmit {
     pub lights: Vec<FrameLight>,
     pub static_meshes: Vec<MeshPacket>,
     pub dynamic_meshes: Vec<MeshPacket>,
+    pub skinned_meshes: Vec<SkinnedMeshPacket>,
+    pub particles: Vec<ParticlePacket>,
     pub ui: Vec<UiDrawPacket>,
     pub clear_color: ColorRgba,
     pub vsync: bool,
@@ -120,4 +148,39 @@ pub trait RendererBackend {
     fn begin_frame(&mut self) -> Result<(), Self::Error>;
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error>;
     fn present(&mut self) -> Result<(), Self::Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_contract_carries_skinning_particles_and_materials() {
+        let material = MaterialDesc {
+            name: "stalker/default".into(),
+            diffuse_vpath: Some("textures/actors/stalker.dds".into()),
+            ..Default::default()
+        };
+        let frame = FrameSubmit {
+            static_meshes: vec![MeshPacket {
+                material: Some(material.clone()),
+                ..Default::default()
+            }],
+            skinned_meshes: vec![SkinnedMeshPacket {
+                mesh: MeshPacket::default(),
+                bone_matrices: vec![CameraFrame::identity().view],
+            }],
+            particles: vec![ParticlePacket {
+                position: [1.0, 2.0, 3.0],
+                size: [0.5, 0.5],
+                texture_vpath: Some("textures/particles/smoke.dds".into()),
+                blend: ParticleBlendMode::Additive,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(frame.static_meshes[0].material.as_ref().unwrap().name, material.name);
+        assert_eq!(frame.skinned_meshes[0].bone_matrices.len(), 1);
+        assert_eq!(frame.particles[0].blend, ParticleBlendMode::Additive);
+    }
 }
