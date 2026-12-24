@@ -23,14 +23,20 @@ struct FixtureManifest {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== X-Ray Anomaly Benchmark: xray-core Production LTX Parser ===");
 
-    let base_dir = PathBuf::from(r"c:\falcon\Projects\Windows\xray-anomaly").canonicalize()?;
+    let base_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("benchmark package has no workspace parent")?
+        .canonicalize()?;
     let manifest_path = base_dir.join("docs").join("benchmarks").join("fixtures_manifest.json");
-
-    let mut manifest_file = File::open(&manifest_path)?;
-    let mut manifest_content = String::new();
-    manifest_file.read_to_string(&mut manifest_content)?;
-
+    let manifest_content = fs::read_to_string(&manifest_path)?;
     let manifest: FixtureManifest = serde_json::from_str(&manifest_content)?;
+    if manifest.total_fixtures != manifest.fixtures.len() {
+        return Err(format!(
+            "fixture manifest count mismatch: declares {}, contains {}",
+            manifest.total_fixtures,
+            manifest.fixtures.len()
+        ).into());
+    }
 
     let mut ltx_fixtures: Vec<(String, String)> = Vec::new();
     let mut total_ltx_bytes: usize = 0;
@@ -58,8 +64,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Loaded {} LTX fixtures (total {} bytes text)", ltx_fixtures.len(), total_ltx_bytes);
 
-    // Differential Validation Pass: Parse every fixture and verify non-empty structure
-    println!("\n--- Verifying Fixture Parsing Integrity Across All 37 LTX Files ---");
+    // Parse every fixture whose size and SHA-256 match the manifest.
+    println!("\n--- Parsing {} verified LTX fixtures ---", ltx_fixtures.len());
     let mut fixture_sections_count = 0;
     let mut fixture_entries_count = 0;
     for (_path, text) in &ltx_fixtures {
@@ -80,7 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 5 repeated measurement runs (1,000 passes across all verified LTX fixtures)
     let iterations = 1000;
-    println!("\nExecuting 5 parser benchmark runs ({} iterations each across 37 LTX files)...", iterations);
+    println!("\nExecuting 5 parser benchmark runs ({} iterations each across {} LTX files)...", iterations, ltx_fixtures.len());
 
     let mut throughputs: Vec<f64> = Vec::new();
 
