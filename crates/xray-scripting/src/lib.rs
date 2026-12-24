@@ -1,7 +1,4 @@
 //! LuaJIT 5.1 scripting host (Gate 4).
-//!
-//! Current stage: host + VFS discovery + binding registry.
-//! Real LuaJIT/mlua embed is feature-gated (`lua`) for Windows CI with system Lua.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
@@ -35,6 +32,20 @@ impl std::fmt::Display for ScriptError {
 }
 
 impl std::error::Error for ScriptError {}
+
+/// Canonical Anomaly script load order (subset used at boot).
+pub fn anomaly_bootstrap_order() -> &'static [&'static str] {
+    &[
+        "_g.script",
+        "xr_effects.script",
+        "xr_conditions.script",
+        "xr_logic.script",
+        "bind_stalker.script",
+        "bind_actor.script",
+        "bind_monster.script",
+        "bind_weapon.script",
+    ]
+}
 
 #[derive(Debug, Default)]
 pub struct BindingRegistry {
@@ -92,13 +103,13 @@ impl ScriptHost {
         };
         for root in roots {
             let root_s = root.to_string_lossy().replace('\\', "/");
-            for name in [
-                "bind_stalker.script", "_g.script", "xr_effects.script",
-                "xr_logic.script", "xr_conditions.script",
-            ] {
+            for name in anomaly_bootstrap_order() {
                 let path = format!("{root_s}/{name}");
                 if let Ok(data) = vfs.read(&path) {
-                    out.push(DiscoveredScript { vfs_path: path, bytes: data.len() });
+                    out.push(DiscoveredScript {
+                        vfs_path: path,
+                        bytes: data.len(),
+                    });
                 }
             }
         }
@@ -106,7 +117,9 @@ impl ScriptHost {
     }
 
     pub fn load_vfs(&mut self, vfs: &VirtualFileSystem, path: &str) -> Result<(), ScriptError> {
-        let data = vfs.read(path).map_err(|e| ScriptError::Io(format!("{path}: {e}")))?;
+        let data = vfs
+            .read(path)
+            .map_err(|e| ScriptError::Io(format!("{path}: {e}")))?;
         let text = String::from_utf8_lossy(&data).into_owned();
         self.log.push(format!("load {path} ({} bytes)", text.len()));
         self.loaded.insert(path.to_string(), text);
@@ -139,7 +152,8 @@ impl ScriptHost {
         }
         #[cfg(not(feature = "lua"))]
         {
-            self.log.push(format!("do_file staged (no lua runtime): {path}"));
+            self.log
+                .push(format!("do_file staged (no lua runtime): {path}"));
             Ok(())
         }
     }
@@ -173,6 +187,11 @@ mod tests {
         let b = BindingRegistry::with_anomaly_defaults();
         assert!(b.contains("xr_effects"));
         assert!(b.contains("level"));
+    }
+
+    #[test]
+    fn bootstrap_order_nonempty() {
+        assert!(!anomaly_bootstrap_order().is_empty());
     }
 
     #[test]
