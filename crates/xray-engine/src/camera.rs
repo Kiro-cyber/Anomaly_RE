@@ -214,8 +214,11 @@ impl FirstPersonCamera {
         let mut camera = self.clone();
         if let Some(world) = matrix_invert_43(&self.view_matrix()) {
             let basis = matrix_mul_43(&world, local);
-            camera.position = [basis[3][0], basis[3][1], basis[3][2]];
-            camera.render_basis = Some(basis);
+            // Animation/config data must never poison the live camera matrices.
+            if basis.iter().flatten().all(|value| value.is_finite()) {
+                camera.position = [basis[3][0], basis[3][1], basis[3][2]];
+                camera.render_basis = Some(basis);
+            }
         }
         camera
     }
@@ -300,6 +303,21 @@ mod finite_input_tests {
         let initial = camera.position;
         camera.move_relative([0.0, 1.0], f32::MAX, 2.0);
         assert_eq!(camera.position, initial);
+    }
+
+    #[test]
+    fn camera_rejects_non_finite_render_animation_basis() {
+        let camera = FirstPersonCamera::default();
+        let initial_position = camera.position;
+        let invalid = [[f32::NAN; 4]; 4];
+
+        let animated = camera.with_render_offset(&invalid);
+
+        assert_eq!(animated.position, initial_position);
+        assert!(animated.forward().into_iter().all(f32::is_finite));
+        assert!(animated.right().into_iter().all(f32::is_finite));
+        assert!(animated.up().into_iter().all(f32::is_finite));
+        assert!(animated.view_matrix().iter().flatten().all(|value| value.is_finite()));
     }
 
     #[test]
