@@ -939,7 +939,10 @@ impl OmfMotions {
 
     fn parse_chunks(mp_bytes: &[u8], ms_bytes: &[u8]) -> Result<Self, FormatError> {
         let (sm_params_version, partitions, defs) = parse_sm_params(mp_bytes)?;
-        let expected_bones: usize = partitions.iter().map(|p| p.bones.len()).sum();
+        let expected_bones = partitions.iter().try_fold(0usize, |total, partition| {
+            total.checked_add(partition.bones.len())
+                .ok_or(FormatError::InvalidValue("OMF partition bone count overflows"))
+        })?;
         let clips = parse_motions_chunk(ms_bytes, expected_bones)?;
 
         Ok(Self {
@@ -1258,6 +1261,11 @@ fn parse_motions_chunk(ms_bytes: &[u8], bone_count: usize) -> Result<Vec<MotionC
             return Err(FormatError::InvalidValue("OMF motion frame count must be > 0"));
         }
 
+        if bone_count > cur.remaining() / 21 {
+            return Err(FormatError::InvalidValue(
+                "OMF bone track count exceeds available motion data",
+            ));
+        }
         let mut tracks = Vec::with_capacity(bone_count);
         for _ in 0..bone_count {
             let flags = cur.read_u8()?;
@@ -1794,5 +1802,26 @@ mod tests {
             clips: Vec::new(),
         };
         assert_eq!(partial_omf.skeleton_to_track_map(&skel), vec![Some(5), None]);
+    }
+}
+
+
+#[cfg(test)]
+mod parser_allocation_safety_tests {
+    use super::*;
+    use crate::chunk::ChunkWriter;
+
+    #[test]
+    fn rejects_motion_bone_track_count_before_allocating() {
+        let mut count = ChunkWriter::new();
+        count.write_chunk(0, &1u32.to_le_bytes());
+        let mut motion = Vec::new();
+        motion.extend_from_slice(b"test\\0");
+        motion.extend_from_slice(&1u32.to_le_bytes());
+        let mut motions = ChunkWriter::new();
+        motions.write_chunk(0, &1u32.to_le_bytes());
+        motions.write_chunk(1, &motion);
+        assert!(parse_motions_chunk(&motions.into_bytes(), usize::MAX).is_err());
+        assert!(parse_motions_chunk(&count.into_bytes(), usize::MAX).is_err());
     }
 }
