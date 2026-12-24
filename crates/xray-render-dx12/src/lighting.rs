@@ -88,6 +88,19 @@ pub struct DynamicLight {
 }
 
 impl DynamicLight {
+    fn is_valid(&self) -> bool {
+        self.position.iter().all(|v| v.is_finite())
+            && self.direction.iter().all(|v| v.is_finite())
+            && self.color.iter().all(|v| v.is_finite())
+            && self.range.is_finite()
+            && self.range > 0.0
+            && self.spot_cone_angles.iter().all(|v| v.is_finite())
+            && self.spot_cone_angles[0] >= 0.0
+            && self.spot_cone_angles[1] >= self.spot_cone_angles[0]
+            && self.spot_cone_angles[1] <= std::f32::consts::PI
+            && self.attenuation.iter().all(|v| v.is_finite() && *v >= 0.0)
+    }
+
     /// Create a new point light
     pub fn new_point(position: [f32; 3], range: f32, color: [f32; 4]) -> Self {
         Self {
@@ -179,7 +192,11 @@ impl DynamicLight {
 
     /// Test if this light intersects with a given axis-aligned bounding box (min_xyz, max_xyz)
     pub fn intersects_aabb(&self, aabb_min: [f32; 3], aabb_max: [f32; 3]) -> bool {
-        if !self.enabled || self.range <= 0.0 {
+        if !self.enabled
+            || !self.is_valid()
+            || !aabb_min.iter().chain(aabb_max.iter()).all(|v| v.is_finite())
+            || (0..3).any(|i| aabb_min[i] > aabb_max[i])
+        {
             return false;
         }
         let mut d_squared = 0.0f32;
@@ -244,10 +261,13 @@ impl LightManager {
 
     /// Build all active GPU lights evaluated at `time_seconds`
     pub fn build_gpu_lights(&self, time_seconds: f32) -> Vec<GpuLight> {
+        if !time_seconds.is_finite() {
+            return Vec::new();
+        }
         self.lights
             .iter()
-            .filter(|l| l.enabled && l.range > 0.0)
-            .map(|l| l.evaluate_at(time_seconds))
+            .filter(|light| light.enabled && light.is_valid())
+            .map(|light| light.evaluate_at(time_seconds))
             .collect()
     }
 
@@ -259,16 +279,22 @@ impl LightManager {
         max_lights: usize,
         time_seconds: f32,
     ) -> Vec<GpuLight> {
+        if !time_seconds.is_finite()
+            || !aabb_min.iter().chain(aabb_max.iter()).all(|v| v.is_finite())
+            || (0..3).any(|i| aabb_min[i] > aabb_max[i])
+        {
+            return Vec::new();
+        }
         let center = [
-            (aabb_min[0] + aabb_max[0]) * 0.5,
-            (aabb_min[1] + aabb_max[1]) * 0.5,
-            (aabb_min[2] + aabb_max[2]) * 0.5,
+            ((aabb_min[0] as f64 + aabb_max[0] as f64) * 0.5) as f32,
+            ((aabb_min[1] as f64 + aabb_max[1] as f64) * 0.5) as f32,
+            ((aabb_min[2] as f64 + aabb_max[2] as f64) * 0.5) as f32,
         ];
 
         let mut candidate_lights: Vec<(f32, GpuLight)> = self
             .lights
             .iter()
-            .filter(|l| l.intersects_aabb(aabb_min, aabb_max))
+            .filter(|light| light.enabled && light.is_valid() && light.intersects_aabb(aabb_min, aabb_max))
             .map(|l| {
                 let dx = l.position[0] - center[0];
                 let dy = l.position[1] - center[1];
@@ -359,6 +385,29 @@ mod tests {
         assert!((gpu1.color[0] - 1.0).abs() < 0.01);
         assert!(gpu1.color[1] < 0.01);
         assert!(gpu1.color[2] < 0.01);
+    }
+
+    #[test]
+    fn manager_rejects_non_finite_lights_and_invalid_queries() {
+        let mut manager = LightManager::new();
+        let mut invalid_position = DynamicLight::new_point([0.0; 3], 10.0, [1.0; 4]);
+        invalid_position.position[0] = f32::NAN;
+        manager.add_light(invalid_position);
+
+        let mut invalid_cone = DynamicLight::new_spot(
+            [0.0; 3], [0.0, -1.0, 0.0], 10.0, 0.8, 0.4, [1.0; 4],
+        );
+        invalid_cone.spot_cone_angles = [0.8, 0.4];
+        manager.add_light(invalid_cone);
+        manager.add_light(DynamicLight::new_point([0.0; 3], 10.0, [1.0; 4]));
+
+        assert_eq!(manager.build_gpu_lights(0.0).len(), 1);
+        assert!(manager.build_gpu_lights(f32::INFINITY).is_empty());
+        assert!(manager.select_visible_lights([1.0; 3], [-1.0; 3], 8, 0.0).is_empty());
+        assert!(manager.select_visible_lights([-1.0; 3], [1.0; 3], 8, f32::NAN).is_empty());
+        assert!(!manager.lights[2].intersects_aabb(
+            [f32::NAN; 3], [1.0; 3]
+        ));
     }
 
     #[test]
