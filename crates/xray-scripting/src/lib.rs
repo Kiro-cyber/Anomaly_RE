@@ -33,6 +33,28 @@ impl std::fmt::Display for ScriptError {
 
 impl std::error::Error for ScriptError {}
 
+/// Decode script text without corrupting legacy Cyrillic Anomaly installations.
+/// UTF-8 (optionally with BOM) is preferred; invalid UTF-8 falls back to Windows-1251.
+fn decode_script_source(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+
+    const CP1251_80_BF: [char; 64] = [
+        'Ђ', 'Ѓ', '‚', 'ѓ', '„', '…', '†', '‡', '€', '‰', 'Љ', '‹', 'Њ', 'Ќ', 'Ћ', 'Џ',
+        'ђ', '‘', '’', '“', '”', '•', '–', '—', '\u{FFFD}', '™', 'љ', '›', 'њ', 'ќ', 'ћ', 'џ',
+        '\u{00A0}', 'Ў', 'ў', 'Ј', '¤', 'Ґ', '¦', '§', 'Ё', '©', 'Є', '«', '¬', '\u{00AD}', '®', 'Ї',
+        '°', '±', 'І', 'і', 'ґ', 'µ', '¶', '·', 'ё', '№', 'є', '»', 'ј', 'Ѕ', 'ѕ', 'ї',
+    ];
+
+    bytes.iter().map(|&byte| match byte {
+        0x00..=0x7F => char::from(byte),
+        0x80..=0xBF => CP1251_80_BF[(byte - 0x80) as usize],
+        0xC0..=0xFF => char::from_u32(0x0410 + u32::from(byte - 0xC0)).unwrap_or('\u{FFFD}'),
+    }).collect()
+}
+
 /// Canonical Anomaly script load order (subset used at boot).
 pub fn anomaly_bootstrap_order() -> &'static [&'static str] {
     &[
@@ -120,14 +142,15 @@ impl ScriptHost {
         let data = vfs
             .read(path)
             .map_err(|e| ScriptError::Io(format!("{path}: {e}")))?;
-        let text = String::from_utf8_lossy(&data).into_owned();
+        let text = decode_script_source(&data);
         self.log.push(format!("load {path} ({} bytes)", text.len()));
         self.loaded.insert(path.to_string(), text);
         Ok(())
     }
 
     pub fn load_file(&mut self, path: &Path) -> Result<(), ScriptError> {
-        let text = std::fs::read_to_string(path).map_err(|e| ScriptError::Io(e.to_string()))?;
+        let data = std::fs::read(path).map_err(|e| ScriptError::Io(e.to_string()))?;
+        let text = decode_script_source(&data);
         let key = path.to_string_lossy().into_owned();
         self.log.push(format!("load_file {key} ({} bytes)", text.len()));
         self.loaded.insert(key, text);
@@ -181,6 +204,20 @@ impl ScriptHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_source_decoder_preserves_utf8_and_bom() {
+        assert_eq!(decode_script_source("Привет".as_bytes()), "Привет");
+        assert_eq!(decode_script_source(b"\xEF\xBB\xBFreturn true"), "return true");
+    }
+
+    #[test]
+    fn script_source_decoder_supports_windows_1251() {
+        assert_eq!(
+            decode_script_source(&[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]),
+            "Привет"
+        );
+    }
 
     #[test]
     fn default_bindings_include_xr_effects() {
