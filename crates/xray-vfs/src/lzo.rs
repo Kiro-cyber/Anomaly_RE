@@ -343,12 +343,11 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
     let mut lit_start = 0usize;
 
     while ip + 3 < in_len {
-        let v = u32::from_le_bytes([
-            input[ip],
-            input[ip + 1],
-            input[ip + 2],
-            input.get(ip + 3).copied().unwrap_or(0),
-        ]);
+        // Hash the three-byte minimum match, not four bytes: the fourth byte
+        // may differ even when a useful LZO match begins at this position.
+        let v = u32::from(input[ip])
+            | (u32::from(input[ip + 1]) << 8)
+            | (u32::from(input[ip + 2]) << 16);
         let dindex = ((v.wrapping_mul(0x1824429d)) >> (32 - D_BITS)) as usize & (D_SIZE - 1);
         let m_pos = dict[dindex] as usize;
         dict[dindex] = ip as u32;
@@ -399,11 +398,11 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
             } else if m_off <= 16384 {
                 let off = m_off - 1;
                 let mut len = m_len - 2;
-                if len <= 33 {
+                if len <= 31 {
                     out.push((32 | len) as u8);
                 } else {
                     out.push(32);
-                    len -= 33;
+                    len -= 31;
                     while len > 255 {
                         out.push(0);
                         len -= 255;
@@ -413,13 +412,17 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
                 out.push((off << 2) as u8);
                 out.push((off >> 6) as u8);
             } else {
-                let off = m_off - 0x4000;
-                let mut len = m_len - 2;
-                if len <= 9 {
-                    out.push((16 | 8 | len) as u8);
+                let (off, high_distance_bit) = if m_off >= 0x8000 {
+                    (m_off - 0x8000, 8)
                 } else {
-                    out.push(16 | 8);
-                    len -= 9;
+                    (m_off - 0x4000, 0)
+                };
+                let mut len = m_len - 2;
+                if len <= 7 {
+                    out.push((16 | high_distance_bit | len) as u8);
+                } else {
+                    out.push((16 | high_distance_bit) as u8);
+                    len -= 7;
                     while len > 255 {
                         out.push(0);
                         len -= 255;
@@ -507,6 +510,23 @@ mod tests {
         let mut decompressed = vec![0u8; original.len()];
         let n = decompress_lzo1x(&compressed, &mut decompressed).expect("round-trip");
         assert_eq!(&decompressed[..n], original.as_slice());
+    }
+
+    #[test]
+    fn three_byte_matches_are_found_when_fourth_byte_differs() {
+        let original: Vec<u8> = (0..256u16)
+            .flat_map(|i| [b'A', b'B', b'C', (i % 251) as u8])
+            .collect();
+        let compressed = compress_lzo1x(&original);
+        assert!(
+            compressed.len() < original.len(),
+            "three-byte repeated prefixes should be compressed"
+        );
+
+        let mut decompressed = vec![0u8; original.len()];
+        let n = decompress_lzo1x(&compressed, &mut decompressed).expect("round-trip three-byte matches");
+        assert_eq!(n, original.len());
+        assert_eq!(decompressed, original);
     }
 
     #[test]

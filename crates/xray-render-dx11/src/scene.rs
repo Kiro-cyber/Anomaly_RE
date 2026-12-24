@@ -32,7 +32,6 @@ impl SceneFrame {
 
 impl Dx11Renderer {
     pub fn draw_scene(&mut self, scene: &mut SceneFrame) -> Result<(), Dx11Error> {
-        let mesh_count = (scene.static_meshes.len() + scene.dynamic_meshes.len()) as u32;
         let frame = FrameSubmit {
             camera: scene.camera,
             lights: scene.lights.clone(),
@@ -46,11 +45,11 @@ impl Dx11Renderer {
         self.submit(&frame)?;
         let mut uploaded = 0u32;
         for packet in scene.static_meshes.iter().chain(scene.dynamic_meshes.iter()) {
-            if UploadedMesh::upload(&self.device, packet).is_ok() {
-                uploaded += 1;
-            }
+            let _mesh = UploadedMesh::upload(&self.device, packet)?;
+            uploaded += 1;
         }
-        scene.last_mesh_count = mesh_count.max(uploaded);
+        // Counts meshes whose upload succeeded; this is not a draw-call count.
+        scene.last_mesh_count = uploaded;
         self.present()?;
         Ok(())
     }

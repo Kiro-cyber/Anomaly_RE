@@ -121,7 +121,10 @@ pub struct EngineRuntime {
     pub world: Option<LoadedWorld>,
     pub alife: Option<AlifeManager>,
     pub vfs: Option<Arc<VirtualFileSystem>>,
-    pub item_grid_index: Option<Arc<ItemGridIndex>>,
+    /// Scripts discovered from the mounted game data. The current host stages source;
+    /// execution remains gated on the LuaJIT runtime implementation.
+    pub script_host: Option<xray_scripting::ScriptHost>,
+    pub item_grid_index: Option<Arc<ItemGridIndex>>;
     pub elapsed_sec: f32,
     pub running: bool,
     pause_menu: PauseMenu,
@@ -205,6 +208,7 @@ impl EngineRuntime {
             world: None,
             alife: None,
             vfs: None,
+            script_host: None,
             item_grid_index: None,
             elapsed_sec: 0.0,
             running: true,
@@ -270,6 +274,9 @@ impl EngineRuntime {
         self.audio.attach_vfs(Arc::clone(&vfs));
         self.pda.invalidate_map_cache();
         self.level_transition.invalidate_vfs_cache();
+        // Bootstrap scripts only after the new VFS is attached, so mod/archive
+        // priority resolution is already in effect when script sources are read.
+        self.script_host = Some(crate::script_bootstrap::bootstrap_scripts(&vfs));
         self.vfs = Some(vfs);
     }
 

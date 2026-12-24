@@ -63,59 +63,66 @@ mod win {
             let mut feature_level = D3D_FEATURE_LEVEL_11_0;
 
             let drivers = [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP];
+            // D3D11 runtimes predating the 11.1 interfaces reject a feature-level
+            // list containing 11_1 with E_INVALIDARG instead of selecting 11_0.
+            // Retry without 11_1, and retry without the debug layer when requested
+            // debug components are unavailable.
+            let mut attempts = vec![
+                (flags, feature_levels.as_slice()),
+                (flags, &feature_levels[1..]),
+            ];
+            if enable_debug {
+                attempts.push((
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    feature_levels.as_slice(),
+                ));
+                attempts.push((
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    &feature_levels[1..],
+                ));
+            }
+
             let mut last_err = None;
+            let mut created = None;
             for driver in drivers {
-                let hr = unsafe {
-                    D3D11CreateDevice(
-                        None,
-                        driver,
-                        None,
-                        flags,
-                        Some(&feature_levels),
-                        D3D11_SDK_VERSION,
-                        Some(&mut device),
-                        Some(&mut feature_level),
-                        Some(&mut context),
-                    )
-                };
-                match hr {
-                    Ok(()) if device.is_some() && context.is_some() => break,
-                    Ok(()) => {
-                        last_err = Some("D3D11CreateDevice returned null device".into());
-                    }
-                    Err(e) => {
-                        if enable_debug {
-                            let hr2 = unsafe {
-                                D3D11CreateDevice(
-                                    None,
-                                    driver,
-                                    None,
-                                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                                    Some(&feature_levels),
-                                    D3D11_SDK_VERSION,
-                                    Some(&mut device),
-                                    Some(&mut feature_level),
-                                    Some(&mut context),
-                                )
-                            };
-                            if hr2.is_ok() && device.is_some() && context.is_some() {
+                for (attempt_flags, levels) in &attempts {
+                    device = None;
+                    context = None;
+                    let hr = unsafe {
+                        D3D11CreateDevice(
+                            None,
+                            driver,
+                            None,
+                            *attempt_flags,
+                            Some(levels),
+                            D3D11_SDK_VERSION,
+                            Some(&mut device),
+                            Some(&mut feature_level),
+                            Some(&mut context),
+                        )
+                    };
+                    match hr {
+                        Ok(()) => match (device.take(), context.take()) {
+                            (Some(device), Some(context)) => {
+                                created = Some((device, context, feature_level));
                                 break;
                             }
-                        }
-                        last_err = Some(e.to_string());
-                        device = None;
-                        context = None;
+                            _ => last_err = Some(
+                                "D3D11CreateDevice returned a null device or context".into(),
+                            ),
+                        },
+                        Err(error) => last_err = Some(error.to_string()),
                     }
+                }
+                if created.is_some() {
+                    break;
                 }
             }
 
-            let device = device.ok_or_else(|| {
+            let (device, context, feature_level) = created.ok_or_else(|| {
                 Dx11Error::DeviceCreation(
                     last_err.unwrap_or_else(|| "no suitable D3D11 device".into()),
                 )
-            })?;
-            let context = context.ok_or_else(|| {
-                Dx11Error::DeviceCreation("immediate context is null".into())
             })?;
 
             let factory: IDXGIFactory1 = unsafe {

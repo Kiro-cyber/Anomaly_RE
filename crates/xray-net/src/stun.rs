@@ -77,8 +77,8 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
         return Err("STUN transaction ID mismatch");
     }
 
-    if data.len() < 20 + msg_len {
-        return Err("STUN response truncated");
+    if data.len() != 20 + msg_len {
+        return Err("STUN response length does not match message header");
     }
 
     let mut offset = 20;
@@ -97,17 +97,21 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
 
         let attr_data = &data[offset..offset + attr_len];
 
-        if attr_type == ATTR_XOR_MAPPED_ADDRESS && attr_len >= 8 {
+        if attr_type == ATTR_XOR_MAPPED_ADDRESS && (attr_len == 8 || attr_len == 20) {
+            if attr_data[0] != 0 {
+                offset += padded_len;
+                continue;
+            }
             let family = attr_data[1];
             let xor_port = u16::from_be_bytes([attr_data[2], attr_data[3]]);
             let port = xor_port ^ ((STUN_MAGIC_COOKIE >> 16) as u16);
 
-            if family == 1 && attr_len >= 8 {
+            if family == 1 && attr_len == 8 {
                 // IPv4
                 let xor_ip = u32::from_be_bytes([attr_data[4], attr_data[5], attr_data[6], attr_data[7]]);
                 let ip = Ipv4Addr::from(xor_ip ^ STUN_MAGIC_COOKIE);
                 return Ok(SocketAddr::new(IpAddr::V4(ip), port));
-            } else if family == 2 && attr_len >= 20 {
+            } else if family == 2 && attr_len == 20 {
                 // IPv6
                 let mut ip_bytes = [0u8; 16];
                 let cookie_bytes = STUN_MAGIC_COOKIE.to_be_bytes();
@@ -120,12 +124,21 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
                 let ip = Ipv6Addr::from(ip_bytes);
                 return Ok(SocketAddr::new(IpAddr::V6(ip), port));
             }
-        } else if attr_type == ATTR_MAPPED_ADDRESS && attr_len >= 8 {
+        } else if attr_type == ATTR_MAPPED_ADDRESS && (attr_len == 8 || attr_len == 20) {
+            if attr_data[0] != 0 {
+                offset += padded_len;
+                continue;
+            }
             let family = attr_data[1];
             let port = u16::from_be_bytes([attr_data[2], attr_data[3]]);
-            if family == 1 && attr_len >= 8 {
+            if family == 1 && attr_len == 8 {
                 let ip = Ipv4Addr::new(attr_data[4], attr_data[5], attr_data[6], attr_data[7]);
                 return Ok(SocketAddr::new(IpAddr::V4(ip), port));
+            } else if family == 2 && attr_len == 20 {
+                let mut ip_bytes = [0u8; 16];
+                ip_bytes.copy_from_slice(&attr_data[4..20]);
+                let ip = Ipv6Addr::from(ip_bytes);
+                return Ok(SocketAddr::new(IpAddr::V6(ip), port));
             }
         }
 
@@ -245,10 +258,45 @@ mod tests {
         truncated.extend_from_slice(&tx_id);
         truncated.extend_from_slice(&0x8022u16.to_be_bytes());
         truncated.extend_from_slice(&5u16.to_be_bytes());
-        truncated.extend_from_slice(&[0x7f; 5]);
+        // Four payload bytes are present, but the attribute declares five;
+        // the required padding therefore extends beyond the declared message.
+        truncated.extend_from_slice(&[0x7f; 4]);
         assert_eq!(
             parse_binding_response(&truncated, &tx_id),
             Err("STUN attribute or padding is truncated")
+        );
+    }
+
+    #[test]
+    fn ignores_mapped_address_with_nonzero_reserved_byte() {
+        let tx_id = [9u8; 12];
+        let mut response = Vec::new();
+        response.extend_from_slice(&BINDING_RESPONSE.to_be_bytes());
+        response.extend_from_slice(&12u16.to_be_bytes());
+        response.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+        response.extend_from_slice(&tx_id);
+        response.extend_from_slice(&ATTR_MAPPED_ADDRESS.to_be_bytes());
+        response.extend_from_slice(&8u16.to_be_bytes());
+        response.extend_from_slice(&[1, 1]);
+        response.extend_from_slice(&54321u16.to_be_bytes());
+        response.extend_from_slice(&[203, 0, 113, 7]);
+
+        assert_eq!(
+            parse_binding_response(&response, &tx_id),
+            Err("no mapped address attribute found in STUN response")
+        );
+    }
+
+    #[test]
+    fn rejects_stun_datagrams_with_trailing_bytes() {
+        let tx_id = [7u8; 12];
+        let mut response = build_binding_request(&tx_id).to_vec();
+        response[0..2].copy_from_slice(&BINDING_RESPONSE.to_be_bytes());
+        response.extend_from_slice(&[0]);
+
+        assert_eq!(
+            parse_binding_response(&response, &tx_id),
+            Err("STUN response length does not match message header")
         );
     }
 
@@ -283,6 +331,27 @@ mod tests {
 
         let addr = parse_binding_response(&resp, &tx_id).expect("failed to parse STUN response");
         assert_eq!(addr, "203.0.113.195:54321".parse::<SocketAddr>().unwrap());
+    }
+
+    #[test]
+    fn parses_mapped_ipv6_address_attribute() {
+        let tx_id = [0x42; 12];
+        let expected: Ipv6Addr = "2001:db8::1234".parse().unwrap();
+        let mut response = Vec::new();
+        response.extend_from_slice(&BINDING_RESPONSE.to_be_bytes());
+        response.extend_from_slice(&24u16.to_be_bytes());
+        response.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+        response.extend_from_slice(&tx_id);
+        response.extend_from_slice(&ATTR_MAPPED_ADDRESS.to_be_bytes());
+        response.extend_from_slice(&20u16.to_be_bytes());
+        response.extend_from_slice(&[0, 2]);
+        response.extend_from_slice(&54321u16.to_be_bytes());
+        response.extend_from_slice(&expected.octets());
+
+        assert_eq!(
+            parse_binding_response(&response, &tx_id).unwrap(),
+            SocketAddr::new(IpAddr::V6(expected), 54321)
+        );
     }
 
     #[test]

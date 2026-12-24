@@ -74,7 +74,7 @@ pub struct CompatRow {
     pub notes: String,
 }
 
-/// The 22-mod list from `docs/RUST_EDITION_MIGRATION.md` — compatibility target.
+/// The initial 22-mod regression baseline from `docs/RUST_EDITION_MIGRATION.md`; not the full compatibility ceiling.
 pub fn anomaly_default_mod_matrix() -> Vec<CompatRow> {
     const NAMES: &[&str] = &[
         "Anomaly Radio Revamp",
@@ -127,33 +127,49 @@ impl ModManager {
     pub fn scan_mods_dir(&mut self, game_root: impl AsRef<Path>) -> Result<usize, VfsError> {
         let mods_dir = game_root.as_ref().join("mods");
         if !mods_dir.is_dir() {
+            self.mods.clear();
             return Ok(0);
         }
-        let mut count = 0;
-        let mut entries: Vec<PathBuf> = fs::read_dir(&mods_dir)
-            .map_err(|e| VfsError::Io(e.to_string()))?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
+
+        // Build a fresh snapshot and publish it only after the directory scan
+        // succeeds. Silently dropping individual read_dir errors can otherwise
+        // produce an incomplete mod load order and hide filesystem failures.
+        let enabled_by_path: std::collections::HashMap<PathBuf, bool> = self
+            .mods
+            .iter()
+            .map(|entry| (entry.path.clone(), entry.enabled))
             .collect();
-        entries.sort();
-        for path in entries {
-            let id = path
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "unknown".into());
-            let gamedata_root = resolve_gamedata_root(&path);
-            let category = classify_mod(&gamedata_root);
-            self.mods.push(ModEntry {
-                id,
-                path,
-                gamedata_root,
-                enabled: true,
-                category,
-            });
-            count += 1;
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&mods_dir).map_err(|e| VfsError::Io(e.to_string()))? {
+            let entry = entry.map_err(|e| VfsError::Io(e.to_string()))?;
+            if entry.file_type().map_err(|e| VfsError::Io(e.to_string()))?.is_dir() {
+                entries.push(entry.path());
+            }
         }
-        Ok(count)
+        entries.sort();
+
+        let discovered: Vec<ModEntry> = entries
+            .into_iter()
+            .map(|path| {
+                let id = path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "unknown".into());
+                let gamedata_root = resolve_gamedata_root(&path);
+                let category = classify_mod(&gamedata_root);
+                let enabled = enabled_by_path.get(&path).copied().unwrap_or(true);
+                ModEntry {
+                    id,
+                    path,
+                    gamedata_root,
+                    enabled,
+                    category,
+                }
+            })
+            .collect();
+
+        self.mods = discovered;
+        Ok(self.mods.len())
     }
 
     pub fn enable_matching(&mut self, needles: &[&str]) {
@@ -218,7 +234,10 @@ impl ModManager {
 
 fn resolve_gamedata_root(mod_path: &Path) -> PathBuf {
     let nested = mod_path.join("gamedata");
-    if nested.is_dir() {
+    if nested
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_dir())
+    {
         nested
     } else {
         mod_path.to_path_buf()
@@ -291,6 +310,25 @@ mod tests {
         assert_eq!(anomaly_default_mod_matrix().len(), 22);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn scan_ignores_symlinked_mod_directories() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_mod_tree();
+        let outside = root.with_extension("outside");
+        let external_mod = outside.join("gamedata").join("scripts");
+        fs::create_dir_all(&external_mod).unwrap();
+        symlink(&outside, root.join("mods").join("external-link")).unwrap();
+
+        let mut manager = ModManager::new();
+        assert_eq!(manager.scan_mods_dir(&root).unwrap(), 1);
+        assert!(manager.mods.iter().all(|entry| entry.id == "MCM_test"));
+
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
     #[test]
     fn scan_and_mount_mod_overrides() {
         let root = temp_mod_tree();
@@ -301,9 +339,15 @@ mod tests {
         )
         .unwrap();
 
-        let (vfs, mgr) = mount_game_with_mods(&root, true).unwrap();
+        let (vfs, mut mgr) = mount_game_with_mods(&root, true).unwrap();
         assert_eq!(mgr.mods.len(), 1);
         assert!(mgr.mods[0].enabled);
+        // Re-scanning refreshes the snapshot without duplicating mods or
+        // resetting an explicit enable/disable choice.
+        mgr.mods[0].enabled = false;
+        assert_eq!(mgr.scan_mods_dir(&root).unwrap(), 1);
+        assert_eq!(mgr.mods.len(), 1);
+        assert!(!mgr.mods[0].enabled);
         assert_eq!(mgr.mods[0].category, ModCategory::Configs);
         assert!(vfs.exists("configs\\mcm.ltx"));
         let _ = fs::remove_dir_all(&root);

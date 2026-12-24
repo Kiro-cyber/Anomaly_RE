@@ -117,18 +117,31 @@ mod win {
             let width = width.max(1);
             let height = height.max(1);
             if width == self.width && height == self.height {
+                if self.rtv.is_none() {
+                    self.rtv = Some(create_rtv(&real.device, &self.swapchain)?);
+                }
                 return Ok(());
             }
+
             unsafe { real.context.OMSetRenderTargets(None, None); }
             self.rtv = None;
-            unsafe {
+            let resize_result = unsafe {
                 self.swapchain
                     .ResizeBuffers(0, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0)
-                    .map_err(|e| Dx11Error::Swapchain(format!("ResizeBuffers: {e}")))?;
+            };
+            if let Err(error) = resize_result {
+                // A failed ResizeBuffers leaves the old buffers valid. Restore their
+                // RTV so the renderer can continue using its previous dimensions.
+                self.rtv = create_rtv(&real.device, &self.swapchain).ok();
+                return Err(Dx11Error::Swapchain(format!("ResizeBuffers: {error}")));
             }
-            self.rtv = Some(create_rtv(&real.device, &self.swapchain)?);
+
+            // Commit the new dimensions before RTV creation. If RTV creation fails,
+            // a retry at the same size will recreate the missing view without calling
+            // ResizeBuffers again.
             self.width = width;
             self.height = height;
+            self.rtv = Some(create_rtv(&real.device, &self.swapchain)?);
             Ok(())
         }
 
@@ -208,14 +221,17 @@ impl Dx11Swapchain {
     }
 
     pub fn resize(&mut self, device: &Dx11Device, width: u32, height: u32) -> Result<(), Dx11Error> {
-        self.width = width.max(1);
-        self.height = height.max(1);
+        let width = width.max(1);
+        let height = height.max(1);
         #[cfg(windows)]
         if let Some(sc) = self.real.as_mut() {
-            sc.resize(device, self.width, self.height)?;
+            sc.resize(device, width, height)?;
         }
         #[cfg(not(windows))]
         let _ = device;
+        // Commit dimensions only after the real swap chain accepted the resize.
+        self.width = width;
+        self.height = height;
         Ok(())
     }
 

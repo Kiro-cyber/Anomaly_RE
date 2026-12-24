@@ -1,5 +1,5 @@
 //! Renderer-neutral contracts (Gate 2).
-//! Backends: temporary `xray-render-dx12` (`Dx12Backend`), target `xray-render-dx11`.
+//! Backends: primary `xray-render-dx12` and additional `xray-render-dx11`.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 

@@ -29,9 +29,6 @@ mod win {
     pub fn upload_mesh(device: &Dx11Device, packet: &MeshPacket) -> Result<GpuMesh, Dx11Error> {
         let real = device.real()?;
         let n = packet.vertices_xyz.len();
-        if n == 0 {
-            return Err(Dx11Error::Other("empty mesh".into()));
-        }
         let mut verts = Vec::with_capacity(n);
         for i in 0..n {
             let pos = packet.vertices_xyz[i];
@@ -69,7 +66,9 @@ mod win {
         bind: windows::Win32::Graphics::Direct3D11::D3D11_BIND_FLAG,
     ) -> Result<ID3D11Buffer, Dx11Error> {
         let desc = D3D11_BUFFER_DESC {
-            ByteWidth: data.len() as u32,
+            ByteWidth: u32::try_from(data.len()).map_err(|_| {
+                Dx11Error::Other("buffer exceeds the D3D11 32-bit byte-width limit".into())
+            })?,
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: bind,
             CPUAccessFlags: Default::default(),
@@ -101,6 +100,7 @@ pub struct UploadedMesh {
 
 impl UploadedMesh {
     pub fn upload(device: &Dx11Device, packet: &MeshPacket) -> Result<Self, Dx11Error> {
+        validate_packet(packet)?;
         #[cfg(all(windows, feature = "d3d11"))]
         {
             if !device.is_headless() {
@@ -126,10 +126,45 @@ impl UploadedMesh {
     }
 }
 
+fn validate_packet(packet: &MeshPacket) -> Result<(), Dx11Error> {
+    let vertex_count = u32::try_from(packet.vertices_xyz.len())
+        .map_err(|_| Dx11Error::Other("mesh has too many vertices for D3D11".into()))?;
+    if vertex_count == 0 {
+        return Err(Dx11Error::Other("empty mesh".into()));
+    }
+    u32::try_from(packet.indices.len())
+        .map_err(|_| Dx11Error::Other("mesh has too many indices for D3D11".into()))?;
+    if let Some(index) = packet.indices.iter().copied().find(|&i| i >= vertex_count) {
+        return Err(Dx11Error::Other(format!(
+            "mesh index {index} is outside vertex range 0..{vertex_count}"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Dx11Device;
+
+    #[test]
+    fn rejects_empty_mesh() {
+        let dev = Dx11Device::headless();
+        let packet = MeshPacket::default();
+        assert!(UploadedMesh::upload(&dev, &packet).is_err());
+    }
+
+    #[test]
+    fn rejects_out_of_range_indices() {
+        let dev = Dx11Device::headless();
+        let packet = MeshPacket {
+            vertices_xyz: vec![[0.0, 0.0, 0.0]],
+            indices: vec![1],
+            ..Default::default()
+        };
+        let error = UploadedMesh::upload(&dev, &packet).unwrap_err();
+        assert!(error.to_string().contains("outside vertex range"));
+    }
 
     #[test]
     fn headless_upload_counts() {
