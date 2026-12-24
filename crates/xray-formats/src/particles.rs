@@ -1982,6 +1982,15 @@ fn tri_mknormal(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3]) -> [f32; 3] {
     vec3_normalize_safe(vec3_cross(e0, e1))
 }
 
+fn valid_static_wallmark_input(contact_point: [f32; 3], cfg: &StaticWallmarkConfig) -> bool {
+    cfg.size.is_finite() && cfg.size > 1e-4
+        && cfg.ttl.is_finite()
+        && cfg.rotation_deg.is_finite()
+        && cfg.time_now.is_finite()
+        && contact_point.iter().all(|value| value.is_finite())
+        && cfg.camera_pos.is_none_or(|position| position.iter().all(|value| value.is_finite()))
+}
+
 fn project_packed_wallmark(
     verts: &[[f32; 3]],
     tris: &[[u32; 3]],
@@ -1989,7 +1998,11 @@ fn project_packed_wallmark(
     contact_point: [f32; 3],
     cfg: &StaticWallmarkConfig,
 ) -> Option<StaticWallmarkRecord> {
-    if cfg.size <= 1e-4 || seed_tri_idx >= tris.len() {
+    if !valid_static_wallmark_input(contact_point, cfg)
+        || seed_tri_idx >= tris.len()
+        || verts.iter().flatten().any(|value| !value.is_finite())
+        || tris.iter().flatten().any(|&index| index as usize >= verts.len())
+    {
         return None;
     }
     if !cfg.ignore_range_opt
@@ -2145,7 +2158,9 @@ pub fn project_static_wallmark_on_cform(
     if cfg.respect_suppress_wm && seed_tri.suppress_wm {
         return None;
     }
-    if cfg.size <= 1e-4 {
+    if !valid_static_wallmark_input(contact_point, cfg)
+        || seed_tri.verts.iter().any(|&index| model.vertices.get(index as usize).is_none())
+    {
         return None;
     }
     if !cfg.ignore_range_opt
@@ -3524,6 +3539,22 @@ blood_drop_size = 0.1
         assert_eq!(cfg.wallmarks.textures, vec!["wm\\wm_blood_1", "wm\\wm_blood_2"]);
         assert_eq!(cfg.blood_drops.textures, vec!["wm\\wm_blood_drop_1"]);
         assert!((cfg.nominal_hit - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn static_wallmark_projection_rejects_non_finite_inputs_and_invalid_mesh_indices() {
+        let cfg = StaticWallmarkConfig { size: 0.5, ..Default::default() };
+        let non_finite = [([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])];
+        assert!(project_static_wallmark_from_tris(&non_finite, 0, [0.0; 3], &cfg).is_none());
+        assert!(project_static_wallmark_from_tris(
+            &[([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
+            0, [f32::INFINITY, 0.0, 0.0], &cfg,
+        ).is_none());
+        let bad_size = StaticWallmarkConfig { size: f32::NAN, ..cfg };
+        assert!(project_static_wallmark_from_tris(
+            &[([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
+            0, [0.0; 3], &bad_size,
+        ).is_none());
     }
 
     #[test]
