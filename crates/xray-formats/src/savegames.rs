@@ -428,10 +428,11 @@ impl SaveObjectRecord {
 
     pub fn parse_list(data: &[u8]) -> Result<Vec<Self>, FormatError> {
         let mut cur = ByteCursor::new(data);
-        let count = cur.read_u32()? as usize;
-        if count > 1_000_000 {
-            return Err(FormatError::InvalidValue("object count exceeds sanity bound"));
-        }
+        let count = read_registry_count(
+            &mut cur,
+            4,
+            "object count exceeds available data or sanity bound",
+        )?;
         let mut out = Vec::with_capacity(count);
         for _ in 0..count {
             let spawn_len = cur.read_u16()? as usize;
@@ -1055,6 +1056,13 @@ impl SavegameFile {
 #[cfg(test)]
 mod registry_count_safety_tests {
     use super::*;
+
+    #[test]
+    fn save_object_list_count_is_bounded_before_allocation() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&100_000u32.to_le_bytes());
+        assert!(SaveObjectRecord::parse_list(&bytes).is_err());
+    }
 
     #[test]
     fn registry_counts_are_bounded_by_sanity_limit_and_remaining_bytes() {
