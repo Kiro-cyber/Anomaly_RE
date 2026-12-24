@@ -1273,6 +1273,7 @@ mod spawn_overlay_numeric_validation_tests {
         assert_eq!(graph.header.levels[0].offset, [0.0; 3]);
         assert_eq!(graph.vertices[0].global_point, [1.0, 2.0, 3.0]);
 
+        graph.header.levels[0].offset = [-f32::MAX, 0.0, 0.0];
         let report = config.apply_to_game_graph(
             &mut graph,
             &[("test_level", [f32::MAX, 10.0, 20.0])],
