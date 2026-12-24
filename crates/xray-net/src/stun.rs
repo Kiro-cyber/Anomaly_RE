@@ -240,12 +240,12 @@ mod tests {
 
         let mut truncated = Vec::new();
         truncated.extend_from_slice(&BINDING_RESPONSE.to_be_bytes());
-        truncated.extend_from_slice(&9u16.to_be_bytes());
+        truncated.extend_from_slice(&8u16.to_be_bytes());
         truncated.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
         truncated.extend_from_slice(&tx_id);
         truncated.extend_from_slice(&0x8022u16.to_be_bytes());
-        truncated.extend_from_slice(&1u16.to_be_bytes());
-        truncated.push(0x7f);
+        truncated.extend_from_slice(&5u16.to_be_bytes());
+        truncated.extend_from_slice(&[0x7f; 5]);
         assert_eq!(
             parse_binding_response(&truncated, &tx_id),
             Err("STUN attribute or padding is truncated")
