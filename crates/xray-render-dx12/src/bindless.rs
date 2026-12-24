@@ -140,14 +140,15 @@ impl BindlessIndexAllocator {
         let mut retired_count = 0;
 
         let mut ready = Vec::new();
-        while let Some(front) = deferred.front() {
-            if front.fence_value <= completed_fence {
-                let item = deferred.pop_front().unwrap();
-                ready.push(item.index);
-                retired_count += 1;
-            } else {
-                break; // Queue is ordered by monotonic fence submission
-            }
+        while deferred
+            .front()
+            .is_some_and(|front| front.fence_value <= completed_fence)
+        {
+            let Some(item) = deferred.pop_front() else {
+                break;
+            };
+            ready.push(item.index);
+            retired_count += 1;
         }
 
         if !ready.is_empty() {
