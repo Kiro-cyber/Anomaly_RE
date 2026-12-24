@@ -861,7 +861,10 @@ impl BoneMotionTrack {
 
     /// Evaluate smooth interpolated keyframe at `time_sec` matching `AnimationKeyCalculate::Dequantize`.
     pub fn sample_at_time(&self, time_sec: f32) -> BoneKeyframe {
-        let time_frames = time_sec.max(0.0) * SAMPLE_FPS;
+        if !time_sec.is_finite() {
+            return self.sample_at_frame(0);
+        }
+        let time_frames = (time_sec.max(0.0) * SAMPLE_FPS).min(u32::MAX as f32);
         let frame = time_frames.floor() as u32;
         let delta = (time_frames - (frame as f32)).clamp(0.0, 1.0);
 
