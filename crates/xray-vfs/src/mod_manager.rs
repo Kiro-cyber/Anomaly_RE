@@ -74,7 +74,7 @@ pub struct CompatRow {
     pub notes: String,
 }
 
-/// The 22-mod list from `docs/RUST_EDITION_MIGRATION.md` — compatibility target.
+/// The initial 22-mod regression baseline from `docs/RUST_EDITION_MIGRATION.md`; not the full compatibility ceiling.
 pub fn anomaly_default_mod_matrix() -> Vec<CompatRow> {
     const NAMES: &[&str] = &[
         "Anomaly Radio Revamp",
