@@ -2051,68 +2051,80 @@ impl LevelData {
 fn decode_vec3_attr(decl_type: u8, attr: &[u8]) -> Result<[f32; 3], FormatError> {
     use d3d_decl_type::*;
     let mut c = ByteCursor::new(attr);
-    match decl_type {
-        FLOAT3 | FLOAT4 => c.read_f32_3(),
-        FLOAT16_4 => Ok([
+    let value = match decl_type {
+        FLOAT3 | FLOAT4 => c.read_f32_3()?,
+        FLOAT16_4 => [
             f16_to_f32(c.read_u16()?),
             f16_to_f32(c.read_u16()?),
             f16_to_f32(c.read_u16()?),
-        ]),
-        SHORT4 => Ok([
+        ],
+        SHORT4 => [
             f32::from(c.read_i16()?),
             f32::from(c.read_i16()?),
             f32::from(c.read_i16()?),
-        ]),
-        _ => Err(FormatError::InvalidValue("unsupported POSITION D3DDECLTYPE")),
+        ],
+        _ => return Err(FormatError::InvalidValue("unsupported POSITION D3DDECLTYPE")),
+    };
+    if value.iter().any(|component| !component.is_finite()) {
+        return Err(FormatError::InvalidValue("level vertex position contains a non-finite value"));
     }
+    Ok(value)
 }
 
 fn decode_normal_attr(decl_type: u8, attr: &[u8]) -> Result<[f32; 3], FormatError> {
     use d3d_decl_type::*;
     let mut c = ByteCursor::new(attr);
-    match decl_type {
-        FLOAT3 | FLOAT4 => c.read_f32_3(),
+    let value = match decl_type {
+        FLOAT3 | FLOAT4 => c.read_f32_3()?,
         // D3DCOLOR memory layout on little-endian is [B, G, R, A] -> (.zyx - 0.5) * 2.0
         D3DCOLOR => {
             let bz = f32::from(attr[0]) / 255.0 * 2.0 - 1.0;
             let gy = f32::from(attr[1]) / 255.0 * 2.0 - 1.0;
             let rx = f32::from(attr[2]) / 255.0 * 2.0 - 1.0;
-            Ok([rx, gy, bz])
+            [rx, gy, bz]
         }
-        UBYTE4N => Ok([
+        UBYTE4N => [
             f32::from(attr[0]) / 255.0 * 2.0 - 1.0,
             f32::from(attr[1]) / 255.0 * 2.0 - 1.0,
             f32::from(attr[2]) / 255.0 * 2.0 - 1.0,
-        ]),
-        SHORT4N => Ok([
+        ],
+        SHORT4N => [
             f32::from(c.read_i16()?) / 32767.0,
             f32::from(c.read_i16()?) / 32767.0,
             f32::from(c.read_i16()?) / 32767.0,
-        ]),
-        _ => Ok([0.0, 1.0, 0.0]),
+        ],
+        _ => [0.0, 1.0, 0.0],
+    };
+    if value.iter().any(|component| !component.is_finite()) {
+        return Err(FormatError::InvalidValue("level vertex normal contains a non-finite value"));
     }
+    Ok(value)
 }
 
 fn decode_uv_attr(decl_type: u8, attr: &[u8], short_scale: f32) -> Result<[f32; 2], FormatError> {
     use d3d_decl_type::*;
     let mut c = ByteCursor::new(attr);
-    match decl_type {
-        FLOAT2 | FLOAT3 | FLOAT4 => c.read_f32_2(),
-        FLOAT16_2 | FLOAT16_4 => Ok([f16_to_f32(c.read_u16()?), f16_to_f32(c.read_u16()?)]),
-        SHORT2 | SHORT4 => Ok([
+    let value = match decl_type {
+        FLOAT2 | FLOAT3 | FLOAT4 => c.read_f32_2()?,
+        FLOAT16_2 | FLOAT16_4 => [f16_to_f32(c.read_u16()?), f16_to_f32(c.read_u16()?)],
+        SHORT2 | SHORT4 => [
             f32::from(c.read_i16()?) * short_scale,
             f32::from(c.read_i16()?) * short_scale,
-        ]),
-        SHORT2N | SHORT4N => Ok([
+        ],
+        SHORT2N | SHORT4N => [
             f32::from(c.read_i16()?) / 32767.0,
             f32::from(c.read_i16()?) / 32767.0,
-        ]),
-        USHORT2N | USHORT4N => Ok([
+        ],
+        USHORT2N | USHORT4N => [
             f32::from(c.read_u16()?) / 65535.0,
             f32::from(c.read_u16()?) / 65535.0,
-        ]),
-        _ => Ok([0.0, 0.0]),
+        ],
+        _ => [0.0, 0.0],
+    };
+    if value.iter().any(|component| !component.is_finite()) {
+        return Err(FormatError::InvalidValue("level vertex UV contains a non-finite value"));
     }
+    Ok(value)
 }
 
 /// IEEE-754 half-precision float (`binary16`) to `f32`.
@@ -2810,5 +2822,27 @@ mod level_light_numeric_validation_tests {
         let config = TorchLightConfig::from_ltx(&color, "torch_definition", false).unwrap();
         assert_eq!(config.color[0], TorchLightConfig::default().color[0]);
         assert!(config.color.iter().all(|value| value.is_finite()));
+    }
+}
+
+
+#[cfg(test)]
+mod level_vertex_numeric_validation_tests {
+    use super::*;
+    use d3d_decl_type::{FLOAT16_2, FLOAT3};
+
+    #[test]
+    fn rejects_non_finite_level_vertex_positions_normals_and_uvs() {
+        let mut position = Vec::new();
+        for value in [f32::NAN, 0.0, 0.0] {
+            position.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(decode_vec3_attr(FLOAT3, &position).is_err());
+        assert!(decode_normal_attr(FLOAT3, &position).is_err());
+
+        let mut uv = Vec::new();
+        uv.extend_from_slice(&0x7c00u16.to_le_bytes());
+        uv.extend_from_slice(&0u16.to_le_bytes());
+        assert!(decode_uv_attr(FLOAT16_2, &uv, 1.0).is_err());
     }
 }
