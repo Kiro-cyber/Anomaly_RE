@@ -1,1 +1,17 @@
-SEE_ARTIFACTS_FOR_FULL_PATCH
+--- a/crates/xray-engine/src/hud_weapon.rs
++++ b/crates/xray-engine/src/hud_weapon.rs
+@@ -171,6 +171,14 @@
+     "anm_idle_moving_empty", "anm_idle_moving_crouch_empty", "anm_idle_sprint_empty",
+ ];
+ 
++/// One-shot HUD action aliases (Monolith player_hud motion map).
++const ACTION_ALIAS_SHOT: &str = "anm_shots";
++const ACTION_ALIAS_SHOT_EMPTY: &str = "anm_shots_empty";
++const ACTION_ALIAS_RELOAD: &str = "anm_reload";
++const ACTION_ALIAS_RELOAD_EMPTY: &str = "anm_reload_empty";
++const ACTION_ALIAS_HIDE: &str = "anm_hide";
++const ACTION_ALIAS_HIDE_EMPTY: &str = "anm_hide_empty";
++
+ #[derive(Clone)]
+ struct HudMovementMotion {
+     library: Arc<OmfMotions>,
