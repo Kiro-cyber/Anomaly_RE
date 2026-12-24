@@ -727,6 +727,40 @@ mod session_timing_tests {
     }
 
     #[test]
+    fn repeated_connect_request_preserves_existing_reliability_state() {
+        use std::net::UdpSocket;
+
+        let mut host = HostSession::new(0, false).expect("bind host");
+        let bound = host.local_addr().expect("host address");
+        let target = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), bound.port());
+        let client = UdpSocket::bind("127.0.0.1:0").expect("bind client");
+
+        let send_request = |sequence: u32| {
+            let mut packet = Vec::new();
+            PacketHeader::new(PacketType::ConnectRequest, 0, sequence, 0, 0).write_to(&mut packet);
+            ConnectRequest {
+                protocol_version: crate::protocol::PROTOCOL_VERSION,
+                lan_id: 7,
+                nickname: "retrying-client".into(),
+            }.write_to(&mut packet);
+            client.send_to(&packet, target).expect("send connect request");
+        };
+
+        send_request(1);
+        host.update().expect("accept initial request");
+        let peer = host.peer.as_mut().expect("peer accepted");
+        peer.reliability.queue_reliable(77, vec![1, 2, 3]);
+        assert_eq!(peer.reliability.pending_reliable_count(), 1);
+
+        send_request(2);
+        host.update().expect("process retransmitted request");
+        let peer = host.peer.as_ref().expect("peer remains connected");
+        assert_eq!(peer.nickname, "retrying-client");
+        assert_eq!(peer.reliability.pending_reliable_count(), 1);
+        assert_eq!(peer.reliability.generate_ack().0, 2);
+    }
+
+    #[test]
     fn host_drops_peer_after_heartbeat_timeout() {
         let now = Instant::now();
         let mut host = HostSession::new(0, false).unwrap();
