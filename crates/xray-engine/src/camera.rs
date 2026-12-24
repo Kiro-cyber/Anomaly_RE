@@ -159,18 +159,24 @@ impl FirstPersonCamera {
 
     /// Rotate camera using mouse delta
     pub fn rotate(&mut self, delta_x: f32, delta_y: f32, sensitivity: f32) {
-        if !delta_x.is_finite() || !delta_y.is_finite() || !sensitivity.is_finite() {
+        if !delta_x.is_finite()
+            || !delta_y.is_finite()
+            || !sensitivity.is_finite()
+            || !self.yaw.is_finite()
+            || !self.pitch.is_finite()
+        {
             return;
         }
-        self.yaw += delta_x * sensitivity;
-        self.pitch -= delta_y * sensitivity; // Invert Y for standard FPS look
+        let next_yaw = self.yaw + delta_x * sensitivity;
+        let next_pitch = self.pitch - delta_y * sensitivity;
+        if !next_yaw.is_finite() || !next_pitch.is_finite() {
+            return;
+        }
 
-        // Normalize yaw to [0, 2pi)
+        // Normalize yaw to [0, 2pi) and clamp pitch to avoid gimbal lock.
         const TWO_PI: f32 = std::f32::consts::PI * 2.0;
-        self.yaw = self.yaw.rem_euclid(TWO_PI);
-
-        // Clamp pitch to avoid gimbal lock flip
-        self.pitch = self.pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.yaw = next_yaw.rem_euclid(TWO_PI);
+        self.pitch = next_pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
     /// Forward unit vector
@@ -285,6 +291,14 @@ impl FirstPersonCamera {
 #[cfg(test)]
 mod finite_input_tests {
     use super::*;
+
+    #[test]
+    fn camera_rejects_finite_rotation_inputs_that_overflow_angles() {
+        let mut camera = FirstPersonCamera::default();
+        camera.rotate(f32::MAX, 0.0, f32::MAX);
+        assert_eq!(camera.yaw, 0.0);
+        assert_eq!(camera.pitch, 0.0);
+    }
 
     #[test]
     fn camera_rejects_finite_inputs_that_overflow_position() {
