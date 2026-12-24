@@ -2613,6 +2613,14 @@ fn read_obb(cur: &mut ByteCursor<'_>) -> Result<OgfObb, FormatError> {
     let r2 = cur.read_f32_3()?;
     let translate = cur.read_f32_3()?;
     let halfsize = cur.read_f32_3()?;
+    if r0.into_iter().chain(r1).chain(r2).chain(translate).chain(halfsize)
+        .any(|value| !value.is_finite())
+        || halfsize.into_iter().any(|value| value < 0.0)
+    {
+        return Err(FormatError::InvalidValue(
+            "OGF bone OBB contains invalid transform or extent values",
+        ));
+    }
     Ok(OgfObb {
         rotate: [r0, r1, r2],
         translate,
@@ -2630,6 +2638,17 @@ fn read_bone_shape(cur: &mut ByteCursor<'_>) -> Result<BoneShape, FormatError> {
     let cylinder_direction = cur.read_f32_3()?;
     let cylinder_height = cur.read_f32()?;
     let cylinder_radius = cur.read_f32()?;
+    if sphere_center.into_iter().chain(cylinder_center).chain(cylinder_direction)
+        .chain([sphere_radius, cylinder_height, cylinder_radius])
+        .any(|value| !value.is_finite())
+        || sphere_radius < 0.0
+        || cylinder_height < 0.0
+        || cylinder_radius < 0.0
+    {
+        return Err(FormatError::InvalidValue(
+            "OGF bone collision shape contains invalid dimensions",
+        ));
+    }
     Ok(BoneShape {
         shape_type,
         flags,
@@ -4430,6 +4449,32 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod ogf_bone_geometry_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_obb_and_invalid_bone_shape_dimensions() {
+        let mut obb_bytes = Vec::new();
+        for index in 0..15 {
+            let value = if index == 0 { f32::NAN } else { 0.0 };
+            obb_bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(read_obb(&mut ByteCursor::new(&obb_bytes)).is_err());
+
+        let mut shape_bytes = Vec::new();
+        shape_bytes.extend_from_slice(&0u16.to_le_bytes());
+        shape_bytes.extend_from_slice(&0u16.to_le_bytes());
+        for _ in 0..15 {
+            shape_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        for value in [0.0f32, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0] {
+            shape_bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(read_bone_shape(&mut ByteCursor::new(&shape_bytes)).is_err());
+    }
+}
 
 #[cfg(test)]
 mod ogf_tree_numeric_validation_tests {
