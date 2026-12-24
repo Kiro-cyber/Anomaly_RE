@@ -553,10 +553,11 @@ impl GeometryState {
         }
         let vertex_count = vertex_size / stride as usize;
         if ranges.iter().any(|range| {
-                range.vertices.is_empty() || range.vertices.end > vertex_count
-                    || range.indices.is_empty() || range.indices.end > indices.len()
-            })
-        {
+            range.vertices.is_empty()
+                || range.vertices.end > vertex_count
+                || range.indices.is_empty()
+                || range.indices.end > indices.len()
+        }) {
             return Err(failure());
         }
         if ranges.is_empty() {
@@ -1320,8 +1321,11 @@ mod validation_tests {
     fn rejects_zero_stride_and_oversized_uploads() {
         assert!(!valid_upload_sizes(128, 64, 0));
         assert!(valid_upload_sizes(128, 64, 32));
-        assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));
-        assert!(!valid_upload_sizes(128, u32::MAX as usize + 1, 32));
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));
+            assert!(!valid_upload_sizes(128, u32::MAX as usize + 1, 32));
+        }
     }
 }
 
