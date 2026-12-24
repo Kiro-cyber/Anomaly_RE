@@ -105,29 +105,64 @@ impl RenderGraph {
             return Ok(CompiledSchedule::default());
         }
 
-        // 1. Build adjacency list for topological sort
+        // 1. Build RAW, WAR and WAW dependencies in declaration order.
+        // A read depends on the most recent writer; a write depends on the
+        // previous writer and all readers since that write.
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); pass_count];
         let mut in_degree: Vec<usize> = vec![0; pass_count];
+        let mut last_writer: Vec<Option<usize>> = vec![None; self.resources.len()];
+        let mut readers_since_write: Vec<Vec<usize>> =
+            vec![Vec::new(); self.resources.len()];
 
-        // Map each resource to passes that produce (write) it
-        let mut producers: HashMap<ResourceHandle, Vec<usize>> = HashMap::new();
-        for (pass_idx, pass) in self.passes.iter().enumerate() {
-            for (res, _) in &pass.writes {
-                producers.entry(*res).or_default().push(pass_idx);
+        let add_dependency = |from: usize,
+                              to: usize,
+                              adj: &mut Vec<Vec<usize>>,
+                              in_degree: &mut Vec<usize>| {
+            if from != to && !adj[from].contains(&to) {
+                adj[from].push(to);
+                in_degree[to] += 1;
             }
-        }
+        };
 
-        // For each pass reading a resource, it must depend on passes producing that resource
-        for (reader_idx, pass) in self.passes.iter().enumerate() {
-            for (res, _) in &pass.reads {
-                if let Some(writers) = producers.get(res) {
-                    for &writer_idx in writers {
-                        if writer_idx != reader_idx && !adj[writer_idx].contains(&reader_idx) {
-                            adj[writer_idx].push(reader_idx);
-                            in_degree[reader_idx] += 1;
-                        }
-                    }
+        for (pass_idx, pass) in self.passes.iter().enumerate() {
+            for &(resource, _) in &pass.reads {
+                let resource_idx = resource.0 as usize;
+                let Some(desc) = self.resources.get(resource_idx) else {
+                    return Err(format!(
+                        "Pass '{}' reads unknown resource {}",
+                        pass.name, resource.0
+                    ));
+                };
+                if let Some(writer) = last_writer[resource_idx] {
+                    add_dependency(writer, pass_idx, &mut adj, &mut in_degree);
+                } else if desc.is_transient {
+                    return Err(format!(
+                        "Pass '{}' reads transient resource '{}' before its first write",
+                        pass.name, desc.name
+                    ));
                 }
+                let readers = &mut readers_since_write[resource_idx];
+                if !readers.contains(&pass_idx) {
+                    readers.push(pass_idx);
+                }
+            }
+
+            for &(resource, _) in &pass.writes {
+                let resource_idx = resource.0 as usize;
+                if self.resources.get(resource_idx).is_none() {
+                    return Err(format!(
+                        "Pass '{}' writes unknown resource {}",
+                        pass.name, resource.0
+                    ));
+                }
+                if let Some(writer) = last_writer[resource_idx] {
+                    add_dependency(writer, pass_idx, &mut adj, &mut in_degree);
+                }
+                for &reader in &readers_since_write[resource_idx] {
+                    add_dependency(reader, pass_idx, &mut adj, &mut in_degree);
+                }
+                readers_since_write[resource_idx].clear();
+                last_writer[resource_idx] = Some(pass_idx);
             }
         }
 
@@ -274,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_graph_cycle_detection_rejection() {
+    fn test_render_graph_rejects_transient_read_before_first_write() {
         let mut rg = RenderGraph::new();
         let res_a = rg.create_resource("ResA", ResourceState::Common, true);
         let res_b = rg.create_resource("ResB", ResourceState::Common, true);
@@ -293,7 +328,39 @@ mod tests {
 
         let result = rg.compile();
         assert!(result.is_err(), "Expected cyclic graph to be rejected");
-        assert!(result.unwrap_err().contains("Cyclic dependency"));
+        assert!(result.unwrap_err().contains("before its first write"));
+    }
+
+    #[test]
+    fn writes_wait_for_prior_readers_and_writers() {
+        let mut rg = RenderGraph::new();
+        let resource = rg.create_resource("History", ResourceState::Common, false);
+
+        let first_write = rg.add_pass("WriteA")
+            .write(resource, ResourceState::UnorderedAccess)
+            .finish();
+        let read = rg.add_pass("ReadA")
+            .read(resource, ResourceState::NonPixelShaderResource)
+            .finish();
+        let second_write = rg.add_pass("WriteB")
+            .write(resource, ResourceState::UnorderedAccess)
+            .finish();
+
+        let schedule = rg.compile().unwrap();
+        let positions: HashMap<_, _> = schedule.pass_order.iter().enumerate()
+            .map(|(index, handle)| (*handle, index))
+            .collect();
+        assert!(positions[&first_write] < positions[&read]);
+        assert!(positions[&read] < positions[&second_write]);
+    }
+
+    #[test]
+    fn rejects_unknown_resource_handles() {
+        let mut rg = RenderGraph::new();
+        rg.add_pass("InvalidRead")
+            .read(ResourceHandle(u32::MAX), ResourceState::PixelShaderResource)
+            .finish();
+        assert!(rg.compile().unwrap_err().contains("unknown resource"));
     }
 
     #[test]
