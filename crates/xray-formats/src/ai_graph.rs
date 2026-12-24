@@ -346,21 +346,41 @@ impl LevelGraph {
 
     /// Quantize a world `(x, z)` into an `xz` grid key.
     pub fn quantize_xz(&self, pos: [f32; 3]) -> Option<u32> {
-        if pos[0] < self.header.box_aabb.min[0] - self.header.cell_size * 0.5
-            || pos[0] > self.header.box_aabb.max[0] + self.header.cell_size * 0.5
-            || pos[2] < self.header.box_aabb.min[2] - self.header.cell_size * 0.5
-            || pos[2] > self.header.box_aabb.max[2] + self.header.cell_size * 0.5
+        if !pos[0].is_finite() || !pos[2].is_finite() {
+            return None;
+        }
+
+        // Use f64 intermediates: valid u32 grid dimensions do not necessarily fit i32,
+        // and float-to-int casts would otherwise silently saturate invalid coordinates.
+        let cell_size = f64::from(self.header.cell_size);
+        let min_x = f64::from(self.header.box_aabb.min[0]);
+        let min_z = f64::from(self.header.box_aabb.min[2]);
+        let half_cell = cell_size * 0.5;
+        let x = f64::from(pos[0]);
+        let z = f64::from(pos[2]);
+        if x < min_x - half_cell
+            || x > f64::from(self.header.box_aabb.max[0]) + half_cell
+            || z < min_z - half_cell
+            || z > f64::from(self.header.box_aabb.max[2]) + half_cell
         {
             return None;
         }
-        let gx = ((pos[0] - self.header.box_aabb.min[0]) / self.header.cell_size + 0.5).floor()
-            as i32;
-        let gz = ((pos[2] - self.header.box_aabb.min[2]) / self.header.cell_size + 0.5).floor()
-            as i32;
-        if gx < 0 || gz < 0 || gz >= self.header.row_length as i32 {
+
+        let gx = ((x - min_x) / cell_size + 0.5).floor();
+        let gz = ((z - min_z) / cell_size + 0.5).floor();
+        if !gx.is_finite()
+            || !gz.is_finite()
+            || gx < 0.0
+            || gz < 0.0
+            || gx >= f64::from(self.header.column_length)
+            || gz >= f64::from(self.header.row_length)
+        {
             return None;
         }
-        Some((gx as u32) * self.header.row_length + (gz as u32))
+
+        (gx as u32)
+            .checked_mul(self.header.row_length)?
+            .checked_add(gz as u32)
     }
 
     /// Locate an AI vertex covering `(pos.x, pos.z)` (picking closest `y` among multi-floor matches).
@@ -2662,6 +2682,30 @@ mod tests {
         assert_eq!(lg.find_vertex_by_position(pos1), Some(1));
         assert_eq!(lg.find_path_astar(0, 2), Some(vec![0, 1, 2]));
         assert!((lg.vertex_plane_y(1, 3.0, 1.0).unwrap() - pos1[1]).abs() < 0.05);
+    }
+
+    #[test]
+    fn quantize_xz_rejects_non_finite_positions_and_supports_wide_grid_dimensions() {
+        let graph = LevelGraph {
+            header: AiGraphHeader {
+                version: XRAI_CURRENT_VERSION,
+                vertex_count: 0,
+                cell_size: 1.0,
+                factor_y: 1.0,
+                box_aabb: OgfBBox {
+                    min: [0.0, 0.0, 0.0],
+                    max: [1.0, 1.0, 1.0],
+                },
+                guid: [0, 0],
+                row_length: i32::MAX as u32 + 1,
+                column_length: 2,
+            },
+            vertices: Vec::new(),
+        };
+
+        assert_eq!(graph.quantize_xz([0.0, 0.0, 0.0]), Some(0));
+        assert_eq!(graph.quantize_xz([f32::NAN, 0.0, 0.0]), None);
+        assert_eq!(graph.quantize_xz([0.0, 0.0, f32::INFINITY]), None);
     }
 
     #[test]
