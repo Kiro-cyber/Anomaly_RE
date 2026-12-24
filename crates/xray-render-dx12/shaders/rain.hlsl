@@ -71,10 +71,25 @@ RainVSOutput vs_rain(uint vertex_id : SV_VertexID, uint instance_id : SV_Instanc
     float3 pos_trail = drop.position - drop.direction * len;
 
     float3 center = (pos_head + pos_trail) * 0.5;
-    float3 cam_dir = normalize(center - cam_pos.xyz);
+    float3 to_center = center - cam_pos.xyz;
+    float center_len_sq = dot(to_center, to_center);
+    float3 cam_dir = center_len_sq > 1.0e-8
+        ? to_center * rsqrt(center_len_sq)
+        : float3(0.0, 0.0, 1.0);
 
-    // Cross product between camera view ray and streak direction creates camera-facing billboard side vector
-    float3 side = normalize(cross(cam_dir, drop.direction)) * (wid * 0.5);
+    // A view ray parallel to the streak direction has no cross-product side vector.
+    // Fall back to the camera's right axis instead of normalizing a zero vector.
+    float3 side_raw = cross(cam_dir, drop.direction);
+    float side_len_sq = dot(side_raw, side_raw);
+    float3 camera_right = float3(view[0][0], view[1][0], view[2][0]);
+    float right_len_sq = dot(camera_right, camera_right);
+    camera_right = right_len_sq > 1.0e-8
+        ? camera_right * rsqrt(right_len_sq)
+        : float3(1.0, 0.0, 0.0);
+    float3 side_dir = side_len_sq > 1.0e-8
+        ? side_raw * rsqrt(side_len_sq)
+        : camera_right;
+    float3 side = side_dir * (max(wid, 0.0) * 0.5);
 
     float3 quad_positions[6] = {
         pos_trail - side,
