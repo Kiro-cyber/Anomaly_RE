@@ -113,6 +113,29 @@ pub struct DiscoveredScript {
     pub bytes: usize,
 }
 
+/// Snapshot of engine-owned state exposed to Lua as the namespaced `xr_engine` API.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RuntimeSnapshot {
+    pub level_name: Option<String>,
+    pub world_loaded: bool,
+    pub alife_entity_count: usize,
+    pub online_entity_count: usize,
+    pub actor_position: [f32; 3],
+    pub actor_health: f32,
+    pub actor_stamina: f32,
+    pub actor_radiation: f32,
+    pub actor_bleeding: f32,
+    pub camera_yaw: f32,
+    pub camera_pitch: f32,
+    pub active_weapon: String,
+    pub ammo_in_clip: u32,
+    pub reserve_ammo: u32,
+    pub inventory_item_count: usize,
+    pub inventory_open: bool,
+    pub pda_open: bool,
+    pub elapsed_seconds: f32,
+}
+
 pub struct ScriptHost {
     pub config: ScriptHostConfig,
     pub bindings: BindingRegistry,
@@ -132,6 +155,11 @@ impl std::fmt::Debug for ScriptHost {
             .finish()
     }
 }
+#[cfg(feature = "lua")]
+fn lua_snapshot_error(error: mlua::Error) -> ScriptError {
+    ScriptError::Runtime(format!("build xr_engine snapshot: {error}"))
+}
+
 impl ScriptHost {
     pub fn new(config: ScriptHostConfig) -> Self {
         Self {
@@ -235,24 +263,51 @@ impl ScriptHost {
     #[cfg(feature = "lua")]
     pub fn register_runtime_snapshot(
         &mut self,
-        level_name: Option<String>,
-        world_loaded: bool,
-        alife_entity_count: usize,
-        online_entity_count: usize,
+        snapshot: RuntimeSnapshot,
     ) -> Result<(), ScriptError> {
         let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
         let table = lua.create_table()
             .map_err(|error| ScriptError::Runtime(format!("create xr_engine table: {error}")))?;
         table.set("api_version", 1_u32)
             .map_err(|error| ScriptError::Runtime(format!("set xr_engine.api_version: {error}")))?;
-        table.set("world_loaded", world_loaded)
+        table.set("world_loaded", snapshot.world_loaded)
             .map_err(|error| ScriptError::Runtime(format!("set xr_engine.world_loaded: {error}")))?;
-        table.set("level_name", level_name)
+        table.set("level_name", snapshot.level_name)
             .map_err(|error| ScriptError::Runtime(format!("set xr_engine.level_name: {error}")))?;
-        table.set("alife_entity_count", alife_entity_count)
+        table.set("alife_entity_count", snapshot.alife_entity_count)
             .map_err(|error| ScriptError::Runtime(format!("set xr_engine.alife_entity_count: {error}")))?;
-        table.set("online_entity_count", online_entity_count)
+        table.set("online_entity_count", snapshot.online_entity_count)
             .map_err(|error| ScriptError::Runtime(format!("set xr_engine.online_entity_count: {error}")))?;
+
+        let actor = lua.create_table()
+            .map_err(|error| ScriptError::Runtime(format!("create xr_engine.actor: {error}")))?;
+        actor.set("x", snapshot.actor_position[0]).map_err(lua_snapshot_error)?;
+        actor.set("y", snapshot.actor_position[1]).map_err(lua_snapshot_error)?;
+        actor.set("z", snapshot.actor_position[2]).map_err(lua_snapshot_error)?;
+        actor.set("health", snapshot.actor_health).map_err(lua_snapshot_error)?;
+        actor.set("stamina", snapshot.actor_stamina).map_err(lua_snapshot_error)?;
+        actor.set("radiation", snapshot.actor_radiation).map_err(lua_snapshot_error)?;
+        actor.set("bleeding", snapshot.actor_bleeding).map_err(lua_snapshot_error)?;
+        table.set("actor", actor).map_err(lua_snapshot_error)?;
+
+        let camera = lua.create_table().map_err(lua_snapshot_error)?;
+        camera.set("yaw", snapshot.camera_yaw).map_err(lua_snapshot_error)?;
+        camera.set("pitch", snapshot.camera_pitch).map_err(lua_snapshot_error)?;
+        table.set("camera", camera).map_err(lua_snapshot_error)?;
+
+        let weapon = lua.create_table().map_err(lua_snapshot_error)?;
+        weapon.set("section", snapshot.active_weapon).map_err(lua_snapshot_error)?;
+        weapon.set("ammo_in_clip", snapshot.ammo_in_clip).map_err(lua_snapshot_error)?;
+        weapon.set("reserve_ammo", snapshot.reserve_ammo).map_err(lua_snapshot_error)?;
+        table.set("weapon", weapon).map_err(lua_snapshot_error)?;
+
+        let ui = lua.create_table().map_err(lua_snapshot_error)?;
+        ui.set("inventory_open", snapshot.inventory_open).map_err(lua_snapshot_error)?;
+        ui.set("pda_open", snapshot.pda_open).map_err(lua_snapshot_error)?;
+        ui.set("inventory_item_count", snapshot.inventory_item_count).map_err(lua_snapshot_error)?;
+        table.set("ui", ui).map_err(lua_snapshot_error)?;
+        table.set("elapsed_seconds", snapshot.elapsed_seconds).map_err(lua_snapshot_error)?;
+
         lua.globals().set("xr_engine", table)
             .map_err(|error| ScriptError::Runtime(format!("register xr_engine: {error}")))?;
         if !self.bindings.contains("xr_engine") {
@@ -436,10 +491,29 @@ mod tests {
     #[test]
     fn runtime_snapshot_exposes_live_engine_state_without_faking_legacy_objects() {
         let mut host = ScriptHost::new(ScriptHostConfig::default());
-        host.register_runtime_snapshot(Some("l01_escape".into()), true, 128, 24).unwrap();
+        host.register_runtime_snapshot(RuntimeSnapshot {
+            level_name: Some("l01_escape".into()),
+            world_loaded: true,
+            alife_entity_count: 128,
+            online_entity_count: 24,
+            actor_position: [1.0, 2.0, 3.0],
+            actor_health: 0.75,
+            actor_stamina: 0.5,
+            actor_radiation: 0.1,
+            actor_bleeding: 0.0,
+            camera_yaw: 1.25,
+            camera_pitch: -0.2,
+            active_weapon: "wpn_ak74".into(),
+            ammo_in_clip: 17,
+            reserve_ammo: 90,
+            inventory_item_count: 12,
+            inventory_open: false,
+            pda_open: true,
+            elapsed_seconds: 42.0,
+        }).unwrap();
         host.loaded.insert(
             "scripts/runtime_probe.script".into(),
-            "snapshot = { xr_engine.api_version, xr_engine.world_loaded, xr_engine.level_name, xr_engine.alife_entity_count, xr_engine.online_entity_count, level == nil, alife == nil }".into(),
+            "snapshot = { xr_engine.api_version, xr_engine.world_loaded, xr_engine.level_name, xr_engine.alife_entity_count, xr_engine.online_entity_count, level == nil, alife == nil, xr_engine.actor.x, xr_engine.actor.health, xr_engine.camera.yaw, xr_engine.weapon.section, xr_engine.weapon.ammo_in_clip, xr_engine.ui.pda_open, xr_engine.elapsed_seconds }".into(),
         );
         host.do_file("scripts/runtime_probe.script").unwrap();
         let lua = host.runtime.as_ref().unwrap();
@@ -451,6 +525,13 @@ mod tests {
         assert_eq!(snapshot.get::<usize>(5).unwrap(), 24);
         assert!(snapshot.get::<bool>(6).unwrap());
         assert!(snapshot.get::<bool>(7).unwrap());
+        assert_eq!(snapshot.get::<f32>(8).unwrap(), 1.0);
+        assert_eq!(snapshot.get::<f32>(9).unwrap(), 0.75);
+        assert_eq!(snapshot.get::<f32>(10).unwrap(), 1.25);
+        assert_eq!(snapshot.get::<String>(11).unwrap(), "wpn_ak74");
+        assert_eq!(snapshot.get::<u32>(12).unwrap(), 17);
+        assert!(snapshot.get::<bool>(13).unwrap());
+        assert_eq!(snapshot.get::<f32>(14).unwrap(), 42.0);
         assert!(host.bindings.contains("xr_engine"));
     }
 
