@@ -45,7 +45,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(Error::other("packed archive index differs from the source").into());
         }
         drop(packed);
-        fs::rename(temporary, destination)?;
+        // Publish without replacing a destination created by another process
+        // after the initial existence check (rename would overwrite on Unix).
+        fs::hard_link(temporary, destination)?;
+        fs::remove_file(temporary)?;
         let size = fs::metadata(destination)?.len();
         println!(
             "{}: {} -> {} bytes",
