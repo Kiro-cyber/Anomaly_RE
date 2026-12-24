@@ -38,6 +38,18 @@ fn finish_render_frame(
 }
 
 
+fn finite_actor_spawn_state(position: [f32; 3], angles: [f32; 2], fallback_position: [f32; 3], fallback_angles: [f32; 2]) -> ([f32; 3], [f32; 2]) {
+    let position = if position.iter().all(|value| value.is_finite()) { position }
+        else if fallback_position.iter().all(|value| value.is_finite()) { fallback_position }
+        else { [0.0; 3] };
+    let angles = std::array::from_fn(|index| {
+        if angles[index].is_finite() { angles[index] }
+        else if fallback_angles[index].is_finite() { fallback_angles[index] }
+        else { 0.0 }
+    });
+    (position, angles)
+}
+
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub window: WindowConfig,
@@ -754,6 +766,13 @@ impl EngineRuntime {
                 alife.actor_stats.health,
             )
         };
+        let (mut pos, mut angles) = finite_actor_spawn_state(
+            pos, angles, alife.actor_stats.position,
+            [alife.actor_stats.angles[0], alife.actor_stats.angles[1]],
+        );
+        let hp = if hp.is_finite() { hp.clamp(0.0, 1.0) }
+            else if alife.actor_stats.health.is_finite() { alife.actor_stats.health.clamp(0.0, 1.0) }
+            else { 1.0 };
 
         if let Some(world) = &self.world {
             let current_level = canonical_level_name(&world.level_dir);
@@ -808,9 +827,11 @@ impl EngineRuntime {
             }
         }
 
-        self.inventory.actor_stats.health = hp.clamp(0.0, 1.0);
-        self.hud.health = self.inventory.actor_stats.health.clamp(0.0, 1.0);
-        self.hud.stamina = self.inventory.actor_stats.stamina.clamp(0.0, 1.0);
+        self.inventory.actor_stats.health = hp;
+        self.hud.health = hp;
+        self.hud.stamina = if self.inventory.actor_stats.stamina.is_finite() {
+            self.inventory.actor_stats.stamina.clamp(0.0, 1.0)
+        } else { 1.0 };
         if let Some(world) = &mut self.world {
             world.weather.apply_scop_weather(&alife.weather_snapshot);
             world.weather.time_factor = alife.time_factor;
@@ -1669,6 +1690,31 @@ impl EngineRuntime {
     }
 }
 
+
+#[cfg(test)]
+mod actor_spawn_sanitization_tests {
+    use super::finite_actor_spawn_state;
+
+    #[test]
+    fn invalid_save_transform_falls_back_to_finite_actor_stats() {
+        let (position, angles) = finite_actor_spawn_state(
+            [f32::NAN, 4.0, f32::INFINITY], [f32::NEG_INFINITY, 1.25],
+            [10.0, 20.0, 30.0], [0.5, 0.75],
+        );
+        assert_eq!(position, [10.0, 20.0, 30.0]);
+        assert_eq!(angles, [0.5, 1.25]);
+    }
+
+    #[test]
+    fn invalid_save_and_fallback_transforms_use_safe_origin() {
+        let (position, angles) = finite_actor_spawn_state(
+            [f32::NAN; 3], [f32::INFINITY; 2],
+            [f32::NEG_INFINITY; 3], [f32::NAN; 2],
+        );
+        assert_eq!(position, [0.0; 3]);
+        assert_eq!(angles, [0.0; 2]);
+    }
+}
 
 #[cfg(test)]
 mod render_frame_recovery_tests {
