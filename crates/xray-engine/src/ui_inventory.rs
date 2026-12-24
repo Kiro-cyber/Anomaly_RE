@@ -3836,7 +3836,7 @@ mod tests {
         inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
             virtual_path: "items.ltx".to_owned(),
             depth: 0,
-            text: "[medkit_army]\\nmax_uses = 3\\n".to_owned(),
+            text: "[medkit_army]\nmax_uses = 3\n".to_owned(),
         }])));
         let uid = inventory.add_item("medkit_army");
         {
@@ -3944,7 +3944,7 @@ mod tests {
         inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
             virtual_path: "items.ltx".to_owned(),
             depth: 0,
-            text: "[ammo_9x39_pab9]\\ninv_weight = 0.6\\nbox_size = 30\\n".to_owned(),
+            text: "[ammo_9x39_pab9]\ninv_weight = 0.6\nbox_size = 30\n".to_owned(),
         }])));
         inventory.hydrate_from_alife(&alife, None);
 
