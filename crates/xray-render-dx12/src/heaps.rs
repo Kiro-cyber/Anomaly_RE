@@ -189,6 +189,10 @@ impl TransientHeapPlanner {
     }
 }
 
+fn valid_placed_offset(offset: u64, capacity: u64, alignment: u64) -> bool {
+    alignment != 0 && offset < capacity && offset % alignment == 0
+}
+
 /// Hardware Direct3D 12 Transient Heap Manager
 pub struct TransientHeapManager {
     device: ID3D12Device,
@@ -241,6 +245,18 @@ impl TransientHeapManager {
         desc: &D3D12_RESOURCE_DESC,
         initial_state: D3D12_RESOURCE_STATES,
     ) -> WinResult<ID3D12Resource> {
+        // D3D12 placed resources must start at the resource's placement alignment.
+        // Alignment == 0 in a resource description means the standard 64 KiB alignment.
+        let alignment = if desc.Alignment == 0 {
+            DEFAULT_ALIGNMENT
+        } else {
+            desc.Alignment
+        };
+        if !valid_placed_offset(offset, self.heap_capacity, alignment) {
+            return Err(windows::core::Error::from_hresult(
+                windows::core::HRESULT(0x80070057u32 as i32),
+            ));
+        }
         let mut resource: Option<ID3D12Resource> = None;
         unsafe {
             self.device.CreatePlacedResource(
@@ -264,6 +280,15 @@ impl TransientHeapManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placed_resource_offsets_must_be_aligned_and_inside_heap() {
+        assert!(valid_placed_offset(0, 1024 * 1024, DEFAULT_ALIGNMENT));
+        assert!(valid_placed_offset(DEFAULT_ALIGNMENT, 1024 * 1024, DEFAULT_ALIGNMENT));
+        assert!(!valid_placed_offset(1, 1024 * 1024, DEFAULT_ALIGNMENT));
+        assert!(!valid_placed_offset(DEFAULT_ALIGNMENT, DEFAULT_ALIGNMENT, DEFAULT_ALIGNMENT));
+        assert!(!valid_placed_offset(0, 1024 * 1024, 0));
+    }
 
     #[test]
     fn planner_ignores_invalid_requests_and_rejects_arithmetic_overflow() {
