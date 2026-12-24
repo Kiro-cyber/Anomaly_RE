@@ -117,8 +117,8 @@ impl HostSession {
                         };
                         let challenge_hdr = PacketHeader::new(
                             PacketType::ConnectChallenge,
-                            0,
                             flags::ACK_VALID,
+                            0,
                             header.sequence,
                             0,
                         );
@@ -183,7 +183,9 @@ impl HostSession {
                             peer.last_seen = Instant::now();
                             peer.reliability.on_packet_received(header.sequence);
                             if header.flags & flags::ACK_VALID != 0 {
+                                if header.flags & flags::ACK_VALID != 0 {
                                 peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            }
                             }
 
                             // Reply with pong heartbeat
@@ -211,7 +213,9 @@ impl HostSession {
                         if peer.endpoint == addr {
                             peer.last_seen = Instant::now();
                             peer.reliability.on_packet_received(header.sequence);
-                            peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            if header.flags & flags::ACK_VALID != 0 {
+                                peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            }
 
                             if let Ok(delta) = EntityDelta::read_from(payload) {
                                 deltas.push(delta);
@@ -224,7 +228,9 @@ impl HostSession {
                         if peer.endpoint == addr {
                             peer.last_seen = Instant::now();
                             peer.reliability.on_packet_received(header.sequence);
-                            peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            if header.flags & flags::ACK_VALID != 0 {
+                                peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            }
 
                             if let Ok(notice) = LevelChangeNotice::read_from(payload) {
                                 self.incoming_level_notices.push(notice);
