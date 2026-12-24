@@ -113,10 +113,11 @@ fn parse_include_directive(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
     let after_hash = trimmed.strip_prefix('#')?;
     let after_kw = after_hash.trim_start();
-    if after_kw.len() < 7 || !after_kw[..7].eq_ignore_ascii_case("include") {
+    let keyword = after_kw.get(..7)?;
+    if !keyword.eq_ignore_ascii_case("include") {
         return None;
     }
-    let after_kw = &after_kw[7..];
+    let after_kw = after_kw.get(7..)?;
     if !after_kw.is_empty() && !after_kw.as_bytes()[0].is_ascii_whitespace() {
         return None;
     }
@@ -1365,6 +1366,15 @@ impl UiWindowDef {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn include_directive_parser_is_safe_for_multibyte_prefixes() {
+        assert_eq!(parse_include_directive("#éééé"), None);
+        assert_eq!(
+            parse_include_directive("#include \"common\props.xml\""),
+            Some("common\\props.xml"),
+        );
+    }
+
     use super::*;
 
     struct MemXmlProvider(BTreeMap<String, Vec<u8>>);
