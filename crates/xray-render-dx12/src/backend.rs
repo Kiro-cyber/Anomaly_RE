@@ -121,7 +121,7 @@ fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u32>,
     {
         return Err(Dx12BackendError(format!("mesh '{}' contains non-finite vertex or transform data", packet.name)));
     }
-    let mut indices = if packet.indices.is_empty() {
+    let indices = if packet.indices.is_empty() {
         (0..count).map(|i| i as u32).collect::<Vec<_>>()
     } else { packet.indices.clone() };
     if indices.len() < 3 || indices.len() % 3 != 0 {
@@ -482,8 +482,9 @@ mod tests {
         let mut vertices = vec![[0.0; 3]; u16::MAX as usize + 2];
         vertices[0] = [0.0, 0.0, 0.0];
         vertices[1] = [1.0, 0.0, 0.0];
-        vertices[vertices.len() - 1] = [0.0, 1.0, 0.0];
-        let last = (vertices.len() - 1) as u32;
+        let last_vertex = vertices.len() - 1;
+        vertices[last_vertex] = [0.0, 1.0, 0.0];
+        let last = last_vertex as u32;
         let packet = MeshPacket {
             vertices_xyz: vertices,
             indices: vec![0, 1, last],
