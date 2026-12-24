@@ -4802,11 +4802,15 @@ mod physics_bone_bounds_validation_tests {
     fn rejects_non_finite_or_inverted_physics_bone_bounds() {
         let mut bones = ServerPhBonesData::default();
         bones.min[0] = f32::NAN;
-        assert!(ServerPhBonesData::parse(&bones.to_bytes()).is_err());
+        let mut bytes = Vec::new();
+        bones.write_to(&mut bytes);
+        assert!(ServerPhBonesData::parse_from_cursor(&mut ByteCursor::new(&bytes)).is_err());
 
         bones.min = [0.0; 3];
         bones.max[1] = -1.0;
-        assert!(ServerPhBonesData::parse(&bones.to_bytes()).is_err());
+        bytes.clear();
+        bones.write_to(&mut bytes);
+        assert!(ServerPhBonesData::parse_from_cursor(&mut ByteCursor::new(&bytes)).is_err());
     }
 }
 
