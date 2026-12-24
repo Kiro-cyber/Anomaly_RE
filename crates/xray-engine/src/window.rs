@@ -657,19 +657,19 @@ unsafe extern "system" fn wnd_proc(
             WM_SIZE => {
                 let width = (lparam.0 & 0xFFFF) as u32;
                 let height = ((lparam.0 >> 16) & 0xFFFF) as u32;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::Resized { width, height });
                 return LRESULT(0);
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let vk = wparam.0 & 0xFF;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::KeyDown { vk });
                 return LRESULT(0);
             }
             WM_KEYUP | WM_SYSKEYUP => {
                 let vk = wparam.0 & 0xFF;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::KeyUp { vk });
                 return LRESULT(0);
             }
@@ -683,7 +683,7 @@ unsafe extern "system" fn wnd_proc(
                 if read == size_of::<RAWINPUT>() as u32 && packet.header.dwType == RIM_TYPEMOUSE.0 {
                     let mouse = unsafe { packet.data.mouse };
                     if mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0 == 0 && (mouse.lLastX != 0 || mouse.lLastY != 0) {
-                        state.events.lock().unwrap().push(WindowEvent::MouseDelta {
+                        lock_recover(&state.events).push(WindowEvent::MouseDelta {
                             dx: mouse.lLastX as f32, dy: mouse.lLastY as f32,
                         });
                     }
@@ -696,47 +696,47 @@ unsafe extern "system" fn wnd_proc(
                 }
                 let x = (lparam.0 as i16) as f32;
                 let y = ((lparam.0 >> 16) as i16) as f32;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseMove { x, y });
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseDown {
                     button: MouseButton::Left,
                 });
                 return LRESULT(0);
             }
             WM_LBUTTONUP => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseUp {
                     button: MouseButton::Left,
                 });
                 return LRESULT(0);
             }
             WM_RBUTTONDOWN => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseDown {
                     button: MouseButton::Right,
                 });
                 return LRESULT(0);
             }
             WM_RBUTTONUP => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseUp {
                     button: MouseButton::Right,
                 });
                 return LRESULT(0);
             }
             WM_MBUTTONDOWN => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseDown {
                     button: MouseButton::Middle,
                 });
                 return LRESULT(0);
             }
             WM_MBUTTONUP => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseUp {
                     button: MouseButton::Middle,
                 });
@@ -744,18 +744,18 @@ unsafe extern "system" fn wnd_proc(
             }
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseWheel { delta });
                 return LRESULT(0);
             }
             WM_SETFOCUS => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::FocusChanged(true));
                 return LRESULT(0);
             }
             WM_KILLFOCUS => {
                 state.release_clip();
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::FocusChanged(false));
                 return LRESULT(0);
             }
