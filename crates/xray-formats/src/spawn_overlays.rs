@@ -177,7 +177,8 @@ fn parse_vec3_str(text: &str) -> Option<[f32; 3]> {
     if it.next().is_some() {
         return None;
     }
-    Some([x, y, z])
+    let values = [x, y, z];
+    values.iter().all(|value| value.is_finite()).then_some(values)
 }
 
 fn parse_object_flags_str(text: &str) -> Option<u32> {
@@ -294,7 +295,11 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
             .filter(|s| !s.is_empty())
             && let Ok(tol) = v.parse::<f32>()
         {
-            cfg.link_tolerance = tol;
+            if tol.is_finite() && tol >= 0.0 {
+                cfg.link_tolerance = tol;
+            } else {
+                cfg.diagnostics.push("[settings] link_tolerance must be finite and non-negative".to_string());
+            }
         }
     }
 
@@ -1175,5 +1180,25 @@ object_flags = 0x201
         assert!(archive.find_spawn_by_name("shared_box").is_some());
         assert_eq!(archive.patrol_paths.len(), 1);
         assert_eq!(archive.patrol_paths[0].name, "esc_patrol");
+    }
+}
+
+
+#[cfg(test)]
+mod spawn_overlay_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_spawn_vectors_and_link_tolerances() {
+        assert!(parse_vec3_str("NaN, 0, 0").is_none());
+        assert!(parse_vec3_str("0, inf, 0").is_none());
+        assert!(parse_vec3_str("0, 0, 0, 1").is_none());
+
+        let cfg = SpawnOverlaysConfig::from_ltx_str(
+            "[settings]\\nlink_tolerance = NaN\\n[spawn_patch@test]\\nposition = 0, inf, 0\\n",
+        );
+        assert_eq!(cfg.link_tolerance, DEFAULT_LINK_TOLERANCE);
+        assert!(cfg.diagnostics.iter().any(|message| message.contains("link_tolerance")));
+        assert!(cfg.spawn_patches.is_empty());
     }
 }
