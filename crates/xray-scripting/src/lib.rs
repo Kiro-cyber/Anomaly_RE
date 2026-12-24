@@ -276,10 +276,9 @@ impl ScriptHost {
     pub fn bootstrap_anomaly(&mut self, vfs: &VirtualFileSystem) -> Result<usize, ScriptError> {
         let found = self.discover_vfs(vfs)?;
         let mut n = 0;
-        for s in found {
-            if self.load_vfs(vfs, &s.vfs_path).is_ok() {
-                n += 1;
-            }
+        for script in found {
+            self.load_vfs(vfs, &script.vfs_path)?;
+            n += 1;
         }
         Ok(n)
     }
