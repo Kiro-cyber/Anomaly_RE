@@ -4204,9 +4204,9 @@ sun_ignore_color = false
 flares = true
 flare_shader = effects\flare
 flare_textures = fx\fx_flare1, fx\fx_flare2
-flare_radius = 0.1, 0.2
-flare_opacity = 0.5, 0.25
-flare_position = 0.4, 0.8
+flare_radius = NaN, 0.2
+flare_opacity = inf, 0.25
+flare_position = 0.4, -inf
 gradient = true
 gradient_shader = effects\flare
 gradient_texture = fx\fx_gradient
@@ -4221,6 +4221,9 @@ blend_down_time = 4.0
         let sun = &lib.lens_flares["sun_clear"];
         assert!(sun.has_source && sun.has_flares && sun.has_gradient);
         assert_eq!(sun.flares.len(), 2);
+        assert_eq!(sun.flares[0].radius, 0.0);
+        assert_eq!(sun.flares[0].opacity, 0.0);
+        assert_eq!(sun.flares[1].position, 0.0);
         assert!((sun.flares[1].opacity - 0.25).abs() < 1e-6);
 
         let env_doc = parse_ltx_str(
