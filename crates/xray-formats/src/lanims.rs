@@ -99,6 +99,11 @@ impl LightAnimItem {
         let name = cur.read_zstring()?;
         let fps = cur.read_f32()?;
         let frame_count = cur.read_u32()?;
+        if !fps.is_finite() || fps < 0.0 {
+            return Err(FormatError::InvalidValue(
+                "light animation FPS must be finite and non-negative",
+            ));
+        }
 
         let keys_bytes = reader.require_chunk(lanim_item_chunks::KEYS)?;
         let mut kc = ByteCursor::new(&keys_bytes);
@@ -413,6 +418,23 @@ impl LightAnimLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_non_finite_light_animation_fps() {
+        let mut writer = ChunkWriter::new();
+        let mut common = Vec::new();
+        common.extend_from_slice(b"bad\\0");
+        common.extend_from_slice(&f32::NAN.to_le_bytes());
+        common.extend_from_slice(&1u32.to_le_bytes());
+        writer.write_chunk(lanim_item_chunks::COMMON, &common);
+        writer.write_chunk(lanim_item_chunks::KEYS, &0u32.to_le_bytes());
+        assert!(matches!(
+            LightAnimItem::parse(&writer.into_bytes()),
+            Err(FormatError::InvalidValue(
+                "light animation FPS must be finite and non-negative"
+            ))
+        ));
+    }
 
     #[test]
     fn test_lanims_binary_roundtrip_and_keyframe_interpolation() {
