@@ -243,11 +243,13 @@ mod tests {
     }
 
     #[test]
-    fn load_and_dofile_staged() {
+    fn load_and_dofile_reports_missing_runtime() {
         let mut host = ScriptHost::new(ScriptHostConfig::default());
         host.loaded
             .insert("test.script".into(), "function update() end".into());
-        host.do_file("test.script").unwrap();
-        assert!(host.log.iter().any(|l| l.contains("do_file")));
+        assert!(matches!(
+            host.do_file("test.script"),
+            Err(ScriptError::NotImplemented(_))
+        ));
     }
 }
