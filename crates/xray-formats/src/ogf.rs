@@ -4469,7 +4469,7 @@ mod ogf_bone_geometry_validation_tests {
         for _ in 0..15 {
             shape_bytes.extend_from_slice(&0.0f32.to_le_bytes());
         }
-        for value in [0.0f32, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0] {
+        for value in [0.0f32, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
             shape_bytes.extend_from_slice(&value.to_le_bytes());
         }
         assert!(read_bone_shape(&mut ByteCursor::new(&shape_bytes)).is_err());
