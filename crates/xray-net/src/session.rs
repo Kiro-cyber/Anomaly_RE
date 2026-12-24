@@ -15,6 +15,14 @@ use crate::transport::{TransportConfig, UdpTransport};
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
 pub const TIMEOUT_THRESHOLD: Duration = Duration::from_secs(5);
 
+fn heartbeat_due(last_sent: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(last_sent) >= HEARTBEAT_INTERVAL
+}
+
+fn session_timed_out(last_seen: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(last_seen) > TIMEOUT_THRESHOLD
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionRole {
     Host,
@@ -213,7 +221,46 @@ impl HostSession {
             }
         }
 
+        if self
+            .peer
+            .as_ref()
+            .is_some_and(|peer| session_timed_out(peer.last_seen, Instant::now()))
+        {
+            self.peer = None;
+        }
+
+        self.update_timeout(Instant::now());
         Ok(deltas)
+    }
+
+    fn update_timeout(&mut self, now: Instant) {
+        if self.state == ClientState::Connected && session_timed_out(self.last_heard, now) {
+            self.state = ClientState::DisconnectedTimeout;
+            self.assigned_slot = None;
+            self.session_id = None;
+            self.incoming_level_notices.clear();
+        }
+    }
+
+    fn send_heartbeat(&mut self) -> std::io::Result<()> {
+        let (ack, ack_bits) = self.reliability.generate_ack();
+        let header = PacketHeader::new(
+            PacketType::Heartbeat,
+            0,
+            self.reliability.next_sequence(),
+            ack,
+            ack_bits,
+        );
+        let mut msg = Vec::new();
+        header.write_to(&mut msg);
+        Heartbeat {
+            client_time_ms: 0,
+            server_time_ms: 0,
+        }
+        .write_to(&mut msg);
+        self.transport.send_to(&msg, self.host_addr)?;
+        self.last_sent_heartbeat = Instant::now();
+        Ok(())
     }
 
     /// Drain queued incoming [`LevelChangeNotice`] packets from the connected peer.
@@ -273,6 +320,7 @@ pub struct ClientSession {
     session_id: Option<u64>,
     reliability: ReliabilityTracker,
     last_sent_request: Instant,
+    last_sent_heartbeat: Instant,
     last_heard: Instant,
     incoming_level_notices: Vec<LevelChangeNotice>,
 }
@@ -295,6 +343,7 @@ impl ClientSession {
             session_id: None,
             reliability: ReliabilityTracker::new(),
             last_sent_request: Instant::now() - Duration::from_secs(1),
+            last_sent_heartbeat: Instant::now() - HEARTBEAT_INTERVAL,
             last_heard: Instant::now(),
             incoming_level_notices: Vec::new(),
         };
@@ -338,9 +387,17 @@ impl ClientSession {
     pub fn update(&mut self) -> std::io::Result<Vec<EntityDelta>> {
         let mut deltas = Vec::new();
 
-        // Resend connection request if still pending
-        if self.state == ClientState::SendingRequest && self.last_sent_request.elapsed() > Duration::from_millis(250) {
+        // Resend connection request while pending, otherwise maintain the connected session.
+        if self.state == ClientState::SendingRequest
+            && self.last_sent_request.elapsed() > Duration::from_millis(250)
+        {
             self.send_connect_request()?;
+        }
+        self.update_timeout(Instant::now());
+        if self.state == ClientState::Connected
+            && heartbeat_due(self.last_sent_heartbeat, Instant::now())
+        {
+            self.send_heartbeat()?;
         }
 
         while let Some((header, payload, addr)) = self.transport.poll_packet()? {
@@ -444,6 +501,23 @@ impl ClientSession {
         delta.write_to(&mut msg);
         self.transport.send_to(&msg, self.host_addr)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod session_timing_tests {
+    use super::*;
+
+    #[test]
+    fn heartbeat_and_timeout_thresholds_are_enforced() {
+        let now = Instant::now();
+        assert!(heartbeat_due(now - HEARTBEAT_INTERVAL, now));
+        assert!(!heartbeat_due(now - HEARTBEAT_INTERVAL / 2, now));
+        assert!(session_timed_out(
+            now - TIMEOUT_THRESHOLD - Duration::from_millis(1),
+            now
+        ));
+        assert!(!session_timed_out(now - TIMEOUT_THRESHOLD, now));
     }
 }
 
