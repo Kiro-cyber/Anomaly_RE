@@ -184,8 +184,10 @@ impl HostSession {
                     };
                     if let Some(peer) = &mut self.peer {
                         if peer.endpoint == addr {
+                            if !peer.reliability.record_received_packet(header.sequence) {
+                                continue;
+                            }
                             peer.last_seen = Instant::now();
-                            peer.reliability.on_packet_received(header.sequence);
                             if header.flags & flags::ACK_VALID != 0 {
                                 peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
                             }
@@ -213,8 +215,10 @@ impl HostSession {
                 PacketType::EntityDelta => {
                     if let Some(peer) = &mut self.peer {
                         if peer.endpoint == addr {
+                            if !peer.reliability.record_received_packet(header.sequence) {
+                                continue;
+                            }
                             peer.last_seen = Instant::now();
-                            peer.reliability.on_packet_received(header.sequence);
                             if header.flags & flags::ACK_VALID != 0 {
                                 peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
                             }
@@ -228,8 +232,10 @@ impl HostSession {
                 PacketType::LevelChangeNotice => {
                     if let Some(peer) = &mut self.peer {
                         if peer.endpoint == addr {
+                            if !peer.reliability.record_received_packet(header.sequence) {
+                                continue;
+                            }
                             peer.last_seen = Instant::now();
-                            peer.reliability.on_packet_received(header.sequence);
                             if header.flags & flags::ACK_VALID != 0 {
                                 peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
                             }
@@ -405,9 +411,18 @@ impl ClientSession {
             }
 
             self.last_heard = Instant::now();
-            self.reliability.on_packet_received(header.sequence);
+            // Challenge packets are deliberately repeatable so a lost handshake
+            // response can be recovered. Gameplay/control packets are processed once.
+            if header.packet_type != PacketType::ConnectChallenge
+                && !self.reliability.record_received_packet(header.sequence)
+            {
+                continue;
+            }
             if header.flags & flags::ACK_VALID != 0 {
                 self.reliability.process_incoming_ack(header.ack, header.ack_bits);
+            }
+            if header.packet_type == PacketType::ConnectChallenge {
+                self.reliability.on_packet_received(header.sequence);
             }
 
             match header.packet_type {
@@ -434,7 +449,7 @@ impl ClientSession {
                 }
                 PacketType::ConnectResponse => {
                     if let Ok(resp) = ConnectResponse::read_from(payload) {
-                        if resp.accepted {
+                        if resp.accepted && resp.session_id != 0 && resp.tick_rate != 0 {
                             self.state = ClientState::Connected;
                             self.assigned_slot = Some(resp.assigned_slot);
                             self.session_id = Some(resp.session_id);
