@@ -108,7 +108,12 @@ pub struct RelayClient {
 
 impl RelayClient {
     pub fn connect(relay_addr: SocketAddr, session_id: u64, local_slot: u8) -> io::Result<Self> {
-        let socket = UdpSocket::bind("0.0.0.0:0")?;
+        let bind_addr = if relay_addr.is_ipv6() {
+            "[::]:0"
+        } else {
+            "0.0.0.0:0"
+        };
+        let socket = UdpSocket::bind(bind_addr)?;
         socket.set_nonblocking(true)?;
 
         Ok(Self {
@@ -244,6 +249,13 @@ impl RelayServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_client_uses_an_ipv6_socket_for_an_ipv6_relay() {
+        let relay_addr: SocketAddr = "[::1]:9".parse().unwrap();
+        let client = RelayClient::connect(relay_addr, 7, 0).expect("bind IPv6 relay client");
+        assert!(client.local_addr().unwrap().is_ipv6());
+    }
 
     #[test]
     fn relay_session_slots_cannot_be_taken_over_by_another_endpoint() {
