@@ -4027,6 +4027,79 @@ mod tests {
     }
 
     #[test]
+    fn partial_reload_updates_alife_ammo_box_save_payload() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut saved = inventory_scop_entity(78, 1.0, 0);
+        saved.spawn.parent_id = 0;
+        saved.spawn.section = "ammo_545x39_fmj".to_string();
+        let item_state = match &saved.payload {
+            ScopAlifePayload::InventoryItem(state) => state.clone(),
+            _ => unreachable!(),
+        };
+        saved.spawn.state_payload = AlifeItemAmmoState {
+            item: item_state,
+            ammo_left: 30,
+            trailing: Vec::new(),
+        }.to_bytes();
+
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "weapons.ltx".to_owned(),
+            depth: 0,
+            text: "[wpn_ak74]\\nammo_class = ammo_545x39_fmj\\n[ammo_545x39_fmj]\\nclass = AMMO\\nbox_size = 30\\ninv_weight = 0.6\\n".to_owned(),
+        }])));
+        inventory.hydrate_from_alife(&alife, None);
+        let weapon_uid = inventory.add_item("wpn_ak74");
+
+        let mut hud = HudWeaponController::default();
+        assert!(inventory.equip_item(
+            weapon_uid,
+            EquipmentSlot::PrimaryWeapon,
+            Some(&mut hud),
+            None,
+        ));
+        assert_eq!(hud.slots[2].reserve_ammo, 30);
+
+        hud.slots[2].reserve_ammo = 10;
+        hud.state = WeaponState::Idle;
+        inventory.sync_weapon_ammo_from_hud(&hud, Some(&mut alife));
+
+        let exported = alife.export_to_scop(None);
+        let ammo_entity = exported.entities.iter().find(|entity| entity.id() == 78).unwrap();
+        let ammo_state = AlifeItemAmmoState::parse(
+            ammo_entity.spawn.version,
+            &ammo_entity.spawn.state_payload,
+        ).unwrap();
+        assert_eq!(ammo_state.ammo_left, 10);
+        assert!(alife.entity(78).unwrap().dirty_net_sync);
+    }
+
+    #[test]
     fn hud_magazine_ammo_is_written_back_to_inventory() {
         let mut inv = InventoryManager::new();
         let uid = inv.add_item("wpn_ak74");
