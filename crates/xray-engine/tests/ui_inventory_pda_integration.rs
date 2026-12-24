@@ -7,7 +7,6 @@
 //! - `P` PDA toggle with VFS `WorldMapsConfig` + `.dds` minimap, `AlifeManager::remote_peers` blips,
 //!   and `ScopStoryQuest` selection
 //! - `E` (`Action::Use`) ray-cone NPC/Trader dialogue interaction and item pickup
-//! - Live DirectX 12 `RenderBridge` UI Canvas quad & font glyph emission across HUD, Inventory, and PDA.
 
 use std::fs;
 use std::path::PathBuf;
