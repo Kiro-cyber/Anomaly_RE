@@ -2546,6 +2546,11 @@ impl AlifeCreatureAbstractState {
         if version < 115 {
             health /= 100.0;
         }
+        if !health.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "ALife creature health is not finite",
+            ));
+        }
         if version < 32 {
             base.visual = ServerVisualState::parse_from_cursor(version, cur)?;
         }
@@ -3290,6 +3295,11 @@ impl AlifeObjectBreakableState {
         let mut cur = ByteCursor::new(state_bytes);
         let base = AlifeDynamicVisualState::parse_from_cursor(version, &mut cur)?;
         let health = cur.read_f32()?;
+        if !health.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "ALife breakable object health is not finite",
+            ));
+        }
         let trailing = state_bytes[cur.position()..].to_vec();
         Ok(Self {
             base,
@@ -4562,5 +4572,53 @@ mod inventory_item_state_validation_tests {
         };
 
         assert!(AlifeInventoryItemState::parse(128, &state.to_bytes()).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod alife_health_validation_tests {
+    use super::*;
+
+    fn empty_dynamic_visual() -> AlifeDynamicVisualState {
+        AlifeDynamicVisualState {
+            alife: AlifeObjectState {
+                game_vertex_id: 0,
+                distance: 0.0,
+                direct_control: true,
+                level_vertex_id: 0,
+                flags: 0,
+                custom_data: String::new(),
+                story_id: INVALID_STORY_ID,
+                spawn_story_id: INVALID_SPAWN_STORY_ID,
+                subclass_payload: Vec::new(),
+            },
+            visual: ServerVisualState::default(),
+            trailing: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_creature_and_breakable_health() {
+        let creature = AlifeCreatureAbstractState {
+            base: empty_dynamic_visual(),
+            team: 0,
+            squad: 0,
+            group: 0,
+            health: f32::NAN,
+            dynamic_out_restrictions: Vec::new(),
+            dynamic_in_restrictions: Vec::new(),
+            killer_id: INVALID_OBJECT_ID,
+            game_death_time: 0,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeCreatureAbstractState::parse(128, &creature.to_bytes()).is_err());
+
+        let breakable = AlifeObjectBreakableState {
+            base: empty_dynamic_visual(),
+            health: f32::INFINITY,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeObjectBreakableState::parse(128, &breakable.to_bytes()).is_err());
     }
 }
