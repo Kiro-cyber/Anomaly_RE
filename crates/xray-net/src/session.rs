@@ -221,6 +221,18 @@ impl HostSession {
             }
         }
 
+        let mut resend_failed = false;
+        if let Some(peer) = &mut self.peer {
+            for packet in peer.reliability.collect_resends() {
+                self.transport.send_to(&packet.payload, peer.endpoint)?;
+            }
+            resend_failed = peer.reliability.is_exhausted();
+        }
+        if resend_failed {
+            self.peer = None;
+            self.incoming_level_notices.clear();
+        }
+
         if self
             .peer
             .as_ref()
@@ -254,6 +266,7 @@ impl HostSession {
             header.write_to(&mut msg);
             notice.write_to(&mut msg);
             self.transport.send_to(&msg, peer.endpoint)?;
+            peer.reliability.queue_reliable(seq, msg);
         }
         Ok(())
     }
@@ -417,6 +430,16 @@ impl ClientSession {
             }
         }
 
+        for packet in self.reliability.collect_resends() {
+            self.transport.send_to(&packet.payload, self.host_addr)?;
+        }
+        if self.reliability.is_exhausted() {
+            self.state = ClientState::DisconnectedTimeout;
+            self.assigned_slot = None;
+            self.session_id = None;
+            self.incoming_level_notices.clear();
+        }
+
         self.update_timeout(Instant::now());
         if self.state == ClientState::Connected
             && heartbeat_due(self.last_sent_heartbeat, Instant::now())
@@ -479,6 +502,7 @@ impl ClientSession {
         header.write_to(&mut msg);
         notice.write_to(&mut msg);
         self.transport.send_to(&msg, self.host_addr)?;
+        self.reliability.queue_reliable(seq, msg);
         Ok(())
     }
 
