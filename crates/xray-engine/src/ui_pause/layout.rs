@@ -527,12 +527,23 @@ pub(crate) fn node_rect(node: &XmlNode, origin: [f32; 2]) -> Rect {
     ]
 }
 
-pub(crate) fn valid_rect(rect: Rect) -> bool {
-    rect.into_iter().all(f32::is_finite) && rect[2] > 0.0 && rect[3] > 0.0
+pub(crate) fn valid_rect([x, y, width, height]: Rect) -> bool {
+    x.is_finite()
+        && y.is_finite()
+        && width.is_finite()
+        && height.is_finite()
+        && width > 0.0
+        && height > 0.0
+        && (x + width).is_finite()
+        && (y + height).is_finite()
 }
 
-pub(super) fn contains([x, y, w, h]: Rect, (mx, my): (f32, f32)) -> bool {
-    (x..x + w).contains(&mx) && (y..y + h).contains(&my)
+pub(super) fn contains(rect: Rect, (mx, my): (f32, f32)) -> bool {
+    if !valid_rect(rect) || !mx.is_finite() || !my.is_finite() {
+        return false;
+    }
+    let [x, y, width, height] = rect;
+    (x..x + width).contains(&mx) && (y..y + height).contains(&my)
 }
 
 pub(crate) fn draw_text_in(
@@ -562,6 +573,17 @@ pub(crate) fn draw_text_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rect_validation_rejects_overflowing_edges_and_non_finite_pointer_positions() {
+        assert!(valid_rect([10.0, 20.0, 30.0, 40.0]));
+        assert!(!valid_rect([f32::MAX, 0.0, f32::MAX, 1.0]));
+        assert!(!valid_rect([0.0, f32::MAX, 1.0, f32::MAX]));
+        assert!(!valid_rect([0.0, 0.0, f32::INFINITY, 1.0]));
+        assert!(!contains([0.0, 0.0, 10.0, 10.0], (f32::NAN, 5.0)));
+        assert!(!contains([f32::MAX, 0.0, f32::MAX, 10.0], (f32::MAX, 5.0)));
+        assert!(contains([0.0, 0.0, 10.0, 10.0], (5.0, 5.0)));
+    }
 
     #[test]
     fn main_menu_uses_widget_insets_button_height_and_xml_order() {
