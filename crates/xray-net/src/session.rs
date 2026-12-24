@@ -613,7 +613,12 @@ mod session_timing_tests {
         use std::net::UdpSocket;
 
         let mut host = HostSession::new(0, false).expect("bind host");
-        let target = host.local_addr().expect("host address");
+        let bound_addr = host.local_addr().expect("host address");
+        // The host binds to the wildcard address; clients must target loopback.
+        let target = SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            bound_addr.port(),
+        );
         let first = UdpSocket::bind("127.0.0.1:0").expect("bind first peer");
         let second = UdpSocket::bind("127.0.0.1:0").expect("bind second peer");
 
