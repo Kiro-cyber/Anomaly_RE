@@ -8,8 +8,11 @@ import ctypes
 from ctypes import wintypes
 
 # Set up 64-bit psapi / kernel32 signatures
-kernel32 = ctypes.windll.kernel32
-psapi = ctypes.windll.psapi
+if sys.platform != "win32":
+    raise SystemExit("verify_phase3.py requires Windows (Win32 process/module APIs).")
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+psapi = ctypes.WinDLL("psapi", use_last_error=True)
 
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -181,9 +184,12 @@ def main():
     print("==========================================")
     print(f"| Case | Launch Args | Exit / Status | Rust DX12 Loaded | D3D12 / DXGI | Result |")
     print(f"|---|---|---|---|---|---|")
-    print(f"| Case 1: Pure Rust DX12 | `{' '.join(args_case1)}` | {res1.get('exit_code')} | {res1.get('rust_dx12_loaded')} | {res1.get('d3d12_loaded')} / {res1.get('dxgi_loaded')} | {'PASS' if res1.get('rust_dx12_loaded') and res1.get('d3d12_loaded') else 'FAIL'} |")
-    print(f"| Case 2: Legacy Fallback | `{' '.join(args_case2)}` | {res2.get('exit_code')} | {res2.get('rust_dx12_loaded')} | {res2.get('d3d12_loaded')} / {res2.get('dxgi_loaded')} | {'PASS' if not res2.get('rust_dx12_loaded') else 'FAIL'} |")
-    print(f"| Case 3: Missing DLL Test | `{' '.join(args_case3)}` | {res3.get('exit_code')} | {res3.get('rust_dx12_loaded')} | {res3.get('d3d12_loaded')} / {res3.get('dxgi_loaded')} | {'PASS' if not res3.get('rust_dx12_loaded') else 'FAIL'} |")
+    case1_ok = res1.get("stable") and res1.get("rust_dx12_loaded") and res1.get("d3d12_loaded") and res1.get("dxgi_loaded")
+    print(f"| Case 1: Pure Rust DX12 | `{' '.join(args_case1)}` | {res1.get('exit_code')} | {res1.get('rust_dx12_loaded')} | {res1.get('d3d12_loaded')} / {res1.get('dxgi_loaded')} | {'PASS' if case1_ok else 'FAIL'} |")
+    case2_ok = res2.get("stable") and not res2.get("rust_dx12_loaded")
+    print(f"| Case 2: Legacy Fallback | `{' '.join(args_case2)}` | {res2.get('exit_code')} | {res2.get('rust_dx12_loaded')} | {res2.get('d3d12_loaded')} / {res2.get('dxgi_loaded')} | {'PASS' if case2_ok else 'FAIL'} |")
+    case3_ok = res3.get("stable") and not res3.get("rust_dx12_loaded")
+    print(f"| Case 3: Missing DLL Test | `{' '.join(args_case3)}` | {res3.get('exit_code')} | {res3.get('rust_dx12_loaded')} | {res3.get('d3d12_loaded')} / {res3.get('dxgi_loaded')} | {'PASS' if case3_ok else 'FAIL'} |")
     print("==========================================")
 
 if __name__ == "__main__":
