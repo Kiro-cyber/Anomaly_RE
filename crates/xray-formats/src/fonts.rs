@@ -144,16 +144,26 @@ pub fn resolve_font_texture_name(base: &str, font_prefix: Option<&str>) -> Strin
 /// Convert a resolved font texture name into its `$game_textures$` `.ini` virtual path.
 pub fn font_atlas_ini_vpath(resolved_texture: &str) -> String {
     let mut stem = strip_texture_extension(resolved_texture).replace('/', "\\");
-    if stem.len() >= 4 && stem[stem.len() - 4..].eq_ignore_ascii_case(".ini") {
+    let has_ini_suffix = stem.len() >= 4
+        && stem
+            .get(stem.len() - 4..)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".ini"));
+    if has_ini_suffix {
         stem.truncate(stem.len() - 4);
     }
     let trimmed = stem.trim_start_matches('\\');
-    let clean = if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("gamedata\\") {
-        &trimmed[9..]
+    let clean = if trimmed
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("gamedata\\"))
+    {
+        trimmed.get(9..).unwrap_or(trimmed)
     } else {
         trimmed
     };
-    if clean.len() >= 9 && clean[..9].eq_ignore_ascii_case("textures\\") {
+    if clean
+        .get(..9)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("textures\\"))
+    {
         format!("{clean}.ini")
     } else {
         format!("textures\\{clean}.ini")
@@ -1907,5 +1917,27 @@ height = 20
         // Scaled 2x from virtual (100, 50) -> (200, 100)
         assert!((ui_quads[0].min_xy[0] - 200.0).abs() < 1e-5);
         assert!((ui_quads[0].min_xy[1] - 100.0).abs() < 1e-5);
+    }
+}
+
+
+#[cfg(test)]
+mod unicode_path_safety_tests {
+    use super::*;
+
+    #[test]
+    fn font_atlas_ini_path_handles_non_ascii_names_without_panicking() {
+        assert_eq!(
+            font_atlas_ini_vpath("textures\\ééééé"),
+            "textures\\ééééé.ini"
+        );
+        assert_eq!(
+            font_atlas_ini_vpath("ééééé界"),
+            "textures\\ééééé界.ini"
+        );
+        assert_eq!(
+            font_atlas_ini_vpath("gamedata\\textures\\ui\\écran.dds"),
+            "textures\\ui\\écran.ini"
+        );
     }
 }

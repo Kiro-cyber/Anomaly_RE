@@ -85,6 +85,9 @@ impl Default for SunRay {
 /// General 4x4 cofactor matrix inverse (handles perspective & orthographic matrices,
 /// matching `D3DXMatrixInverse`). Returns `None` if singular or non-finite.
 pub fn matrix_invert_44(m: &XRayMatrix) -> Option<XRayMatrix> {
+    if !m.iter().flatten().all(|value| value.is_finite()) {
+        return None;
+    }
     let m: [[f64; 4]; 4] = std::array::from_fn(|r| std::array::from_fn(|c| m[r][c] as f64));
     let s0 = m[0][0] * m[1][1] - m[1][0] * m[0][1];
     let s1 = m[0][0] * m[1][2] - m[1][0] * m[0][2];
@@ -106,7 +109,7 @@ pub fn matrix_invert_44(m: &XRayMatrix) -> Option<XRayMatrix> {
     }
     let inv_det = 1.0 / det;
 
-    Some([
+    let out = [
         [
             ((m[1][1] * c5 - m[1][2] * c4 + m[1][3] * c3) * inv_det) as f32,
             ((-m[0][1] * c5 + m[0][2] * c4 - m[0][3] * c3) * inv_det) as f32,
@@ -131,7 +134,8 @@ pub fn matrix_invert_44(m: &XRayMatrix) -> Option<XRayMatrix> {
             ((-m[3][0] * s3 + m[3][1] * s1 - m[3][2] * s0) * inv_det) as f32,
             ((m[2][0] * s3 - m[2][1] * s1 + m[2][2] * s0) * inv_det) as f32,
         ],
-    ])
+    ];
+    out.iter().flatten().all(|value| value.is_finite()).then_some(out)
 }
 
 /// Build an off-center left-handed orthographic projection matrix for `[0, 1]` D3D depth
@@ -288,6 +292,20 @@ impl FixedConvexVolume {
         let mut dest = Vec::new();
         let mut translation = [0.0f32; 3];
 
+        let rays_finite = self.view_frustum_rays.iter().all(|ray| {
+            ray.origin.iter().chain(ray.dir.iter()).all(|value| value.is_finite())
+        });
+        if !map_size.is_finite()
+            || map_size <= 0.0
+            || !rays_finite
+            || !self.view_ray.origin.iter().chain(self.view_ray.dir.iter())
+                .chain(self.light_ray.origin.iter()).chain(self.light_ray.dir.iter())
+                .all(|value| value.is_finite())
+            || !self.light_cuboid_points.iter().flatten().all(|value| value.is_finite())
+        {
+            return (dest, translation);
+        }
+
         if (1.0 - dot3(self.view_ray.dir, self.light_ray.dir).abs()).abs() < EPS_S {
             return (dest, translation);
         }
@@ -336,7 +354,13 @@ impl FixedConvexVolume {
                     let per_plane_view = cross3(plane_n, self.view_ray.dir);
                     let per_view_to_plane = cross3(per_plane_view, self.view_ray.dir);
                     let denom = dot3(ray.dir, per_view_to_plane);
+                    if !denom.is_finite() || denom.abs() <= EPS_S {
+                        continue;
+                    }
                     let tmp_mag = -plane_dot_ray / denom;
+                    if !tmp_mag.is_finite() {
+                        continue;
+                    }
                     if tmp_mag > max_mag {
                         max_mag = tmp_mag;
                     }
@@ -411,10 +435,10 @@ impl FixedConvexVolume {
         }
 
         // Advance frustum rays to cascade exit boundary for the subsequent cascade.
-        for (ray_idx, ray) in self.view_frustum_rays.iter_mut().enumerate() {
+        for ray in &mut self.view_frustum_rays {
             let mut min_dist = 2.0 * map_size;
 
-            for (plane_idx, (_, poly_plane)) in self.light_cuboid_polys.iter().enumerate() {
+            for (_, poly_plane) in &self.light_cuboid_polys {
                 let d_dot_n = dot3(poly_plane.n, ray.dir);
                 let plane_dist = poly_plane.classify(ray.origin);
                 let numer = -plane_dist;
@@ -427,27 +451,10 @@ impl FixedConvexVolume {
                     map_size
                 };
 
-                println!(
-                    "[csm-intersection] ray={} plane={} classify={:.6} numer={:.6} denom={:.6} dist={:.6} current_min={:.6}",
-                    ray_idx,
-                    plane_idx,
-                    plane_dist,
-                    numer,
-                    d_dot_n,
-                    dist,
-                    min_dist
-                );
-
                 if dist > EPS_L && dist < min_dist {
                     min_dist = dist;
                 }
             }
-
-            println!(
-                "[csm-advance-result] ray={} min_dist={:.6}",
-                ray_idx,
-                min_dist
-            );
 
             ray.origin[0] += ray.dir[0] * min_dist;
             ray.origin[1] += ray.dir[1] * min_dist;
@@ -535,14 +542,14 @@ impl DumbConvexVolume {
             let t2 = [p0[0] - p2[0], p0[1] - p2[1], p0[2] - p2[2]];
             let mut n = cross3(t1, t2);
             let mut len = dot3(n, n).sqrt();
-            if len <= f32::MIN_POSITIVE {
+            if !len.is_finite() || len <= f32::MIN_POSITIVE {
                 if self.polys[i].points.len() > 3 {
                     let p3 = self.points[self.polys[i].points[3]];
                     let t2_alt = [p0[0] - p3[0], p0[1] - p3[1], p0[2] - p3[2]];
                     n = cross3(t1, t2_alt);
                     len = dot3(n, n).sqrt();
                 }
-                if len <= f32::MIN_POSITIVE {
+                if !len.is_finite() || len <= f32::MIN_POSITIVE {
                     self.polys.remove(i);
                     continue;
                 }
@@ -552,6 +559,10 @@ impl DumbConvexVolume {
             n[1] *= inv;
             n[2] *= inv;
             let d = -dot3(n, p0);
+            if !n.iter().all(|value| value.is_finite()) || !d.is_finite() {
+                self.polys.remove(i);
+                continue;
+            }
             self.polys[i].plane_n = n;
             self.polys[i].plane_d = d;
             i += 1;
@@ -560,7 +571,11 @@ impl DumbConvexVolume {
 
     /// Extrude base convex hull against `light_direction` and return outward culling planes.
     pub fn compute_caster_model(&mut self, light_direction: [f32; 3]) -> Vec<Plane> {
-        if self.points.is_empty() {
+        if self.points.is_empty()
+            || !light_direction.iter().all(|value| value.is_finite())
+            || !dot3(light_direction, light_direction).is_finite()
+            || !self.points.iter().flatten().all(|value| value.is_finite())
+        {
             return Vec::new();
         }
         let mut cog = [0.0f32; 3];
@@ -780,7 +795,14 @@ pub fn compute_sun_cascades(
     smap_size: u32,
     sunshafts_active: bool,
 ) -> Vec<SunCascadeResult> {
-    if config.cascades.is_empty() {
+    if config.cascades.is_empty()
+        || !cam_pos.iter().chain(cam_dir.iter()).chain(sun_pos.iter()).chain(sun_dir.iter())
+            .all(|value| value.is_finite())
+        || config.cascades.iter().any(|cascade| {
+            !cascade.size.is_finite() || cascade.size <= 0.0 || !cascade.bias.is_finite()
+        })
+        || !view.iter().flatten().chain(proj.iter().flatten()).all(|value| value.is_finite())
+    {
         return Vec::new();
     }
     let full = matrix_mul_44(proj, view);
@@ -853,22 +875,8 @@ pub fn compute_sun_cascades(
             },
         );
 
-        println!(
-            "[csm-rays-before] cascade={} reset={} size={} rays={:?}",
-            idx,
-            reset,
-            cascade.size,
-            cuboid.view_frustum_rays
-        );
         let (cull_planes, light_xz_shift) =
             cuboid.compute_caster_model_fixed(cascade.size, reset);
-
-        println!(
-            "[csm-rays-after] cascade={} shift={:?} rays={:?}",
-            idx,
-            light_xz_shift,
-            cuboid.view_frustum_rays
-        );
 
         current_rays = cuboid.view_frustum_rays;
 
@@ -1102,7 +1110,20 @@ pub fn compute_rain_shadow_setup(
     } else {
         wetness_factor
     };
-    if !rain_factor.is_finite() || rain_factor < EPS_L {
+    if !rain_factor.is_finite()
+        || rain_factor < EPS_L
+        || !cam_pos.iter().chain(cam_dir.iter()).all(|value| value.is_finite())
+        || ![
+            fov_deg, aspect, viewport_near, cfg.near, cfg.far,
+        ].iter().all(|value| value.is_finite())
+        || !(0.0 < fov_deg && fov_deg < 180.0)
+        || aspect <= 0.0
+        || viewport_near <= 0.0
+        || cfg.near < 0.0
+        || cfg.far <= cfg.near
+        || !view.iter().flatten().chain(inv_view.iter().flatten())
+            .chain(full_transform.iter().flatten()).all(|value| value.is_finite())
+    {
         return None;
     }
 
@@ -1244,7 +1265,7 @@ pub fn compute_rain_shadow_setup(
     let wx_v = normalize3_or(matrix_transform_dir(view, [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
     let wz_v = normalize3_or(matrix_transform_dir(view, [0.0, 0.0, 1.0]), [0.0, 0.0, 1.0]);
 
-    Some(RainShadowResult {
+    let result = RainShadowResult {
         rain_factor,
         bounding_sphere_radius,
         cull_frustum,
@@ -1258,7 +1279,21 @@ pub fn compute_rain_shadow_setup(
         world_z: [wz_v[0], wz_v[1], wz_v[2], 0.0],
         rain_falloff: [cfg.near, cfg.far, 0.0, 0.0],
         clip_d_z,
-    })
+    };
+    let finite = result.rain_factor.is_finite()
+        && result.bounding_sphere_radius.is_finite()
+        && result.cull_cop.iter().all(|value| value.is_finite())
+        && result.cull_xform.iter().flatten().all(|value| value.is_finite())
+        && result.m_shadow.iter().flatten().all(|value| value.is_finite())
+        && result.m_sunmask.iter().flatten().all(|value| value.is_finite())
+        && result.l_dynamic_dir.iter().chain(result.world_x.iter())
+            .chain(result.world_z.iter()).chain(result.rain_falloff.iter())
+            .all(|value| value.is_finite())
+        && result.clip_d_z.is_finite()
+        && result.cull_frustum.planes.iter().all(|plane| {
+            plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
+        });
+    finite.then_some(result)
 }
 
 /// Shader element indices for `s_accum_mask` and `s_accum_direct` (`r2_types.h:158-172`).
@@ -1742,6 +1777,111 @@ pub fn project_world_to_csm_atlas(
 mod tests {
     use super::*;
     use crate::camera::{matrix_build_camera_dir, matrix_build_projection};
+
+    #[test]
+    fn dumb_convex_volume_discards_non_finite_and_degenerate_planes() {
+        let mut volume = DumbConvexVolume {
+            points: vec![
+                [0.0, 0.0, 0.0],
+                [f32::MAX, 0.0, 0.0],
+                [0.0, f32::MAX, 0.0],
+                [0.0, 0.0, f32::MAX],
+            ],
+            polys: vec![DumbPoly {
+                points: vec![0, 1, 2, 3],
+                plane_n: [0.0, 1.0, 0.0],
+                plane_d: 0.0,
+            }],
+        };
+        let planes = volume.compute_caster_model([0.0, -1.0, 0.0]);
+        assert!(planes.iter().all(|plane| {
+            plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
+        }));
+        assert!(volume.compute_caster_model([f32::NAN, 0.0, 0.0]).is_empty());
+    }
+
+    #[test]
+    fn rain_setup_rejects_overflow_from_finite_camera_coordinates() {
+        let result = compute_rain_shadow_setup(
+            1.0,
+            1.0,
+            [f32::MAX, f32::MAX, f32::MAX],
+            [0.0, 0.0, 1.0],
+            75.0,
+            1.0,
+            0.1,
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            &RainWetSurfConfig::default(),
+        );
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn sun_cascades_and_rain_setup_reject_invalid_configuration() {
+        let mut config = SunCascadeConfig::default();
+        config.cascades[0].size = f32::NAN;
+        assert!(compute_sun_cascades(
+            &config,
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            [0.0; 3],
+            [0.0, -1.0, 0.0],
+            2048,
+            false,
+        ).is_empty());
+
+        let rain = compute_rain_shadow_setup(
+            1.0,
+            1.0,
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            f32::NAN,
+            1.0,
+            0.1,
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            &RainWetSurfConfig::default(),
+        );
+        assert!(rain.is_none());
+    }
+
+    #[test]
+    fn fixed_caster_rejects_invalid_map_size_without_mutating_rays() {
+        let mut volume = FixedConvexVolume {
+            view_frustum_rays: vec![SunRay::default()],
+            view_ray: SunRay::default(),
+            light_ray: SunRay::default(),
+            light_cuboid_points: [[0.0; 3]; 8],
+            light_cuboid_polys: [(
+                [0, 1, 2, 3],
+                Plane { n: [0.0, 1.0, 0.0], d: 0.0 },
+            ); 4],
+        };
+        let original_rays = volume.view_frustum_rays.clone();
+        let (planes, translation) = volume.compute_caster_model_fixed(f32::NAN, true);
+        assert!(planes.is_empty());
+        assert_eq!(translation, [0.0; 3]);
+        assert_eq!(volume.view_frustum_rays, original_rays);
+    }
+
+    #[test]
+    fn matrix_invert_44_rejects_non_finite_input_and_overflowed_output() {
+        let mut non_finite = XRAY_IDENTITY_MATRIX;
+        non_finite[0][0] = f32::NAN;
+        assert!(matrix_invert_44(&non_finite).is_none());
+
+        let mut overflowing = XRAY_IDENTITY_MATRIX;
+        overflowing[0][0] = 1.0e-40;
+        overflowing[1][1] = 1.0e10;
+        overflowing[2][2] = 1.0e10;
+        overflowing[3][3] = 1.0e10;
+        assert!(matrix_invert_44(&overflowing).is_none());
+    }
 
     #[test]
     fn matrix_invert_44_roundtrips_perspective_and_ortho() {

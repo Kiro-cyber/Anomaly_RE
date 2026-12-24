@@ -115,6 +115,16 @@ pub struct ActiveVoice {
     pub effective_pitch: f32,
 }
 
+#[inline]
+fn finite_volume(value: f32) -> f32 {
+    if value.is_finite() { value.clamp(0.0, 2.0) } else { 0.0 }
+}
+
+#[inline]
+fn finite_sample(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
 /// Pure-Rust real-time stereo software spatial mixer.
 pub struct SpatialAudioMixer {
     pub sample_rate: u32,
@@ -158,7 +168,7 @@ impl SpatialAudioMixer {
     }
 
     pub fn set_category_volume(&mut self, cat: AudioCategory, volume: f32) {
-        self.category_volumes.insert(cat, volume.clamp(0.0, 2.0));
+        self.category_volumes.insert(cat, finite_volume(volume));
     }
 
     pub fn category_volume(&self, cat: AudioCategory) -> f32 {
@@ -177,11 +187,12 @@ impl SpatialAudioMixer {
         emitter: AudioEmitter3D,
         looping: bool,
     ) -> VoiceId {
+        if self.next_voice_id == 0 { return VoiceId(0); }
         let id = VoiceId(self.next_voice_id);
-        self.next_voice_id += 1;
+        self.next_voice_id = self.next_voice_id.checked_add(1).unwrap_or(0);
 
         let spatial = compute_spatial_gains(&self.listener, &emitter, self.occlusion_mesh.as_deref());
-        let cat_vol = self.category_volume(category) * self.master_volume.clamp(0.0, 2.0);
+        let cat_vol = finite_volume(self.category_volume(category)) * finite_volume(self.master_volume);
         let init_l = spatial.left_gain * cat_vol;
         let init_r = spatial.right_gain * cat_vol;
 
@@ -229,7 +240,7 @@ impl SpatialAudioMixer {
     /// Recompute target spatial gains for all active voices from the current [`AudioListener`].
     pub fn refresh_spatial_gains(&mut self) {
         let som = self.occlusion_mesh.as_deref();
-        let master = self.master_volume.clamp(0.0, 2.0);
+        let master = finite_volume(self.master_volume);
         let listener = &self.listener;
 
         for voice in self.voices.values_mut() {
@@ -238,6 +249,7 @@ impl SpatialAudioMixer {
                 .get(&voice.category)
                 .copied()
                 .unwrap_or(1.0);
+            let cat_vol = finite_volume(cat_vol);
             let gains = compute_spatial_gains(listener, &voice.emitter, som);
             voice.target_left_gain = gains.left_gain * cat_vol * master;
             voice.target_right_gain = gains.right_gain * cat_vol * master;
@@ -255,7 +267,7 @@ impl SpatialAudioMixer {
 
         self.refresh_spatial_gains();
 
-        let mix_sr = self.sample_rate as f64;
+        let mix_sr = self.sample_rate.max(8_000) as f64;
         let inv_frames = 1.0 / out_frames as f32;
         let mut finished = Vec::new();
 
@@ -269,7 +281,9 @@ impl SpatialAudioMixer {
                 continue;
             }
 
-            let step = (voice.clip.sample_rate as f64 / mix_sr) * voice.effective_pitch as f64;
+            let source_rate = voice.clip.sample_rate.max(1) as f64;
+            let pitch = if voice.effective_pitch.is_finite() && voice.effective_pitch > 0.0 { voice.effective_pitch as f64 } else { 1.0 };
+            let step = (source_rate / mix_sr) * pitch;
             let start_l = voice.current_left_gain;
             let start_r = voice.current_right_gain;
             let delta_l = (voice.target_left_gain - start_l) * inv_frames;
@@ -319,8 +333,8 @@ impl SpatialAudioMixer {
                 };
 
                 let base = frame_idx * 2;
-                out_stereo[base] += sl * gl;
-                out_stereo[base + 1] += sr * gr;
+                out_stereo[base] += finite_sample(sl) * finite_sample(gl);
+                out_stereo[base + 1] += finite_sample(sr) * finite_sample(gr);
 
                 voice.frame_cursor += step;
             }
@@ -391,5 +405,42 @@ mod tests {
         mixer.mix_frames(&mut buf2);
         assert_eq!(mixer.active_voice_count(), 0);
         assert!(mixer.get_voice(id).is_none());
+    }
+}
+
+
+#[cfg(test)]
+mod robustness_tests {
+    use super::*;
+
+    #[test]
+    fn non_finite_volume_and_pcm_never_poison_output() {
+        let mut mixer = SpatialAudioMixer::new(48_000);
+        mixer.set_category_volume(AudioCategory::Sfx, f32::NAN);
+        mixer.master_volume = f32::INFINITY;
+        let clip = Arc::new(SoundClip {
+            name: "invalid_samples".into(), sample_rate: 0, channels: 1,
+            samples: vec![f32::NAN, f32::INFINITY, 0.5],
+            xray_params: OggXRayParams::default(),
+        });
+        mixer.play(clip, AudioCategory::Sfx, AudioEmitter3D::default(), false);
+        let mut output = [0.0; 6];
+        mixer.mix_frames(&mut output);
+        assert!(output.iter().all(|sample| sample.is_finite()));
+        assert!(output.iter().all(|sample| *sample == 0.0));
+    }
+
+    #[test]
+    fn voice_id_exhaustion_does_not_wrap_or_reuse_ids() {
+        let mut mixer = SpatialAudioMixer::new(48_000);
+        mixer.next_voice_id = u64::MAX;
+        let clip = Arc::new(SoundClip {
+            name: "id_test".into(), sample_rate: 48_000, channels: 1,
+            samples: vec![0.0], xray_params: OggXRayParams::default(),
+        });
+        let last = mixer.play(clip.clone(), AudioCategory::Sfx, AudioEmitter3D::default(), false);
+        assert_eq!(last, VoiceId(u64::MAX));
+        assert_eq!(mixer.play(clip, AudioCategory::Sfx, AudioEmitter3D::default(), false), VoiceId(0));
+        assert_eq!(mixer.active_voice_count(), 1);
     }
 }

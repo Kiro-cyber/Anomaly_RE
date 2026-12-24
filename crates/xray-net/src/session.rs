@@ -15,6 +15,14 @@ use crate::transport::{TransportConfig, UdpTransport};
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
 pub const TIMEOUT_THRESHOLD: Duration = Duration::from_secs(5);
 
+fn heartbeat_due(last_sent: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(last_sent) >= HEARTBEAT_INTERVAL
+}
+
+fn session_timed_out(last_seen: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(last_seen) > TIMEOUT_THRESHOLD
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionRole {
     Host,
@@ -91,6 +99,9 @@ impl HostSession {
             match header.packet_type {
                 PacketType::ConnectRequest => {
                     if let Ok(req) = ConnectRequest::read_from(payload) {
+                        if req.protocol_version != crate::protocol::PROTOCOL_VERSION {
+                            continue;
+                        }
                         // Generate challenge response
                         let challenge = ConnectChallenge {
                             cookie: self.expected_cookie,
@@ -151,6 +162,9 @@ impl HostSession {
                     }
                 }
                 PacketType::Heartbeat => {
+                    let Ok(client_heartbeat) = Heartbeat::read_from(payload) else {
+                        continue;
+                    };
                     if let Some(peer) = &mut self.peer {
                         if peer.endpoint == addr {
                             peer.last_seen = Instant::now();
@@ -160,7 +174,7 @@ impl HostSession {
                             // Reply with pong heartbeat
                             let (ack, ack_bits) = peer.reliability.generate_ack();
                             let hb = Heartbeat {
-                                client_time_ms: u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]),
+                                client_time_ms: client_heartbeat.client_time_ms,
                                 server_time_ms: 0,
                             };
                             let hb_hdr = PacketHeader::new(
@@ -207,6 +221,27 @@ impl HostSession {
             }
         }
 
+        if self
+            .peer
+            .as_ref()
+            .is_some_and(|peer| session_timed_out(peer.last_seen, Instant::now()))
+        {
+            self.peer = None;
+            self.incoming_level_notices.clear();
+        } else {
+            let mut resend_failed = false;
+            if let Some(peer) = &mut self.peer {
+                for packet in peer.reliability.collect_resends() {
+                    self.transport.send_to(&packet.payload, peer.endpoint)?;
+                }
+                resend_failed = peer.reliability.is_exhausted();
+            }
+            if resend_failed {
+                self.peer = None;
+                self.incoming_level_notices.clear();
+            }
+        }
+
         Ok(deltas)
     }
 
@@ -231,6 +266,7 @@ impl HostSession {
             header.write_to(&mut msg);
             notice.write_to(&mut msg);
             self.transport.send_to(&msg, peer.endpoint)?;
+            peer.reliability.queue_reliable(seq, msg);
         }
         Ok(())
     }
@@ -267,6 +303,7 @@ pub struct ClientSession {
     session_id: Option<u64>,
     reliability: ReliabilityTracker,
     last_sent_request: Instant,
+    last_sent_heartbeat: Instant,
     last_heard: Instant,
     incoming_level_notices: Vec<LevelChangeNotice>,
 }
@@ -289,6 +326,7 @@ impl ClientSession {
             session_id: None,
             reliability: ReliabilityTracker::new(),
             last_sent_request: Instant::now() - Duration::from_secs(1),
+            last_sent_heartbeat: Instant::now() - HEARTBEAT_INTERVAL,
             last_heard: Instant::now(),
             incoming_level_notices: Vec::new(),
         };
@@ -332,11 +370,12 @@ impl ClientSession {
     pub fn update(&mut self) -> std::io::Result<Vec<EntityDelta>> {
         let mut deltas = Vec::new();
 
-        // Resend connection request if still pending
-        if self.state == ClientState::SendingRequest && self.last_sent_request.elapsed() > Duration::from_millis(250) {
+        // Resend connection request while pending, otherwise maintain the connected session.
+        if matches!(self.state, ClientState::SendingRequest | ClientState::Challenged)
+            && self.last_sent_request.elapsed() > Duration::from_millis(250)
+        {
             self.send_connect_request()?;
         }
-
         while let Some((header, payload, addr)) = self.transport.poll_packet()? {
             if addr != self.host_addr {
                 continue;
@@ -348,7 +387,9 @@ impl ClientSession {
 
             match header.packet_type {
                 PacketType::ConnectChallenge => {
-                    if let Ok(challenge) = ConnectChallenge::read_from(payload) {
+                    if self.state != ClientState::Connected
+                        && let Ok(challenge) = ConnectChallenge::read_from(payload)
+                    {
                         self.state = ClientState::Challenged;
 
                         // Answer challenge back to host
@@ -389,7 +430,55 @@ impl ClientSession {
             }
         }
 
+        self.update_timeout(Instant::now());
+        if self.state == ClientState::Connected {
+            for packet in self.reliability.collect_resends() {
+                self.transport.send_to(&packet.payload, self.host_addr)?;
+            }
+            if self.reliability.is_exhausted() {
+                self.state = ClientState::DisconnectedTimeout;
+                self.assigned_slot = None;
+                self.session_id = None;
+                self.incoming_level_notices.clear();
+            }
+        }
+        if self.state == ClientState::Connected
+            && heartbeat_due(self.last_sent_heartbeat, Instant::now())
+        {
+            self.send_heartbeat()?;
+        }
         Ok(deltas)
+    }
+
+    fn update_timeout(&mut self, now: Instant) {
+        if self.state == ClientState::Connected && session_timed_out(self.last_heard, now) {
+            self.state = ClientState::DisconnectedTimeout;
+            self.assigned_slot = None;
+            self.session_id = None;
+            self.incoming_level_notices.clear();
+            self.reliability.clear_pending_reliable();
+        }
+    }
+
+    fn send_heartbeat(&mut self) -> std::io::Result<()> {
+        let (ack, ack_bits) = self.reliability.generate_ack();
+        let header = PacketHeader::new(
+            PacketType::Heartbeat,
+            0,
+            self.reliability.next_sequence(),
+            ack,
+            ack_bits,
+        );
+        let mut msg = Vec::new();
+        header.write_to(&mut msg);
+        Heartbeat {
+            client_time_ms: 0,
+            server_time_ms: 0,
+        }
+        .write_to(&mut msg);
+        self.transport.send_to(&msg, self.host_addr)?;
+        self.last_sent_heartbeat = Instant::now();
+        Ok(())
     }
 
     /// Drain queued incoming [`LevelChangeNotice`] packets from the host.
@@ -415,6 +504,7 @@ impl ClientSession {
         header.write_to(&mut msg);
         notice.write_to(&mut msg);
         self.transport.send_to(&msg, self.host_addr)?;
+        self.reliability.queue_reliable(seq, msg);
         Ok(())
     }
 
@@ -440,3 +530,177 @@ impl ClientSession {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod session_timing_tests {
+    use super::*;
+
+    #[test]
+    fn heartbeat_and_timeout_thresholds_are_enforced() {
+        let now = Instant::now();
+        assert!(heartbeat_due(now - HEARTBEAT_INTERVAL, now));
+        assert!(!heartbeat_due(now - HEARTBEAT_INTERVAL / 2, now));
+        assert!(session_timed_out(
+            now - TIMEOUT_THRESHOLD - Duration::from_millis(1),
+            now
+        ));
+        assert!(!session_timed_out(now - TIMEOUT_THRESHOLD, now));
+    }
+
+    #[test]
+    fn client_and_host_complete_coop_handshake() {
+        let mut host = HostSession::new(0, false).unwrap();
+        let host_addr = host.local_addr().unwrap();
+        let host_addr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), host_addr.port());
+        let mut client = ClientSession::connect(host_addr, 7, "handshake-test", false).unwrap();
+
+        for _ in 0..100 {
+            host.update().unwrap();
+            client.update().unwrap();
+            if client.state() == ClientState::Connected {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        assert_eq!(client.state(), ClientState::Connected);
+        assert!(host.has_peer());
+
+        client.last_sent_heartbeat = Instant::now() - HEARTBEAT_INTERVAL;
+        client.update().unwrap();
+        host.update().unwrap();
+        assert!(
+            host.peer
+                .as_ref()
+                .is_some_and(|peer| peer.last_seen.elapsed() < Duration::from_secs(1))
+        );
+
+        let notice = LevelChangeNotice {
+            transition_id: 2,
+            sender_slot: 0,
+            phase: crate::protocol::LevelChangePhase::PrepareTransition,
+            source_level: "l01_escape".to_string(),
+            target_level: "l02_garbage".to_string(),
+            target_point: "start".to_string(),
+            spawn_pos: [1.0, 2.0, 3.0],
+            spawn_angles: [0.0; 3],
+            game_vertex_id: 4,
+            level_vertex_id: 5,
+        };
+        client.send_level_change_notice(&notice).unwrap();
+        assert_eq!(client.reliability.pending_reliable_count(), 1);
+        host.update().unwrap();
+        assert_eq!(host.drain_level_change_notices(), vec![notice]);
+
+        client.last_sent_heartbeat = Instant::now() - HEARTBEAT_INTERVAL;
+        client.update().unwrap();
+        host.update().unwrap();
+        client.update().unwrap();
+        assert_eq!(client.reliability.pending_reliable_count(), 0);
+    }
+
+    #[test]
+    fn host_drops_peer_after_heartbeat_timeout() {
+        let now = Instant::now();
+        let mut host = HostSession::new(0, false).unwrap();
+        host.peer = Some(PeerInfo {
+            slot: 1,
+            lan_id: 7,
+            nickname: "stale".to_string(),
+            endpoint: SocketAddr::from(([127, 0, 0, 1], 5445)),
+            last_seen: now - TIMEOUT_THRESHOLD - Duration::from_millis(1),
+            reliability: ReliabilityTracker::new(),
+        });
+
+        host.update().unwrap();
+        assert!(!host.has_peer());
+    }
+
+    #[test]
+    fn timed_out_client_clears_connected_state() {
+        let now = Instant::now();
+        let transport = UdpTransport::bind(TransportConfig {
+            port: 0,
+            use_ipv6: false,
+            non_blocking: true,
+        })
+        .unwrap();
+        let mut client = ClientSession {
+            transport,
+            host_addr: SocketAddr::from(([127, 0, 0, 1], 5445)),
+            lan_id: 1,
+            nickname: "timeout-test".to_string(),
+            state: ClientState::Connected,
+            assigned_slot: Some(1),
+            session_id: Some(7),
+            reliability: ReliabilityTracker::new(),
+            last_sent_request: now,
+            last_sent_heartbeat: now,
+            last_heard: now - TIMEOUT_THRESHOLD - Duration::from_millis(1),
+            incoming_level_notices: Vec::new(),
+        };
+
+        client.update_timeout(now);
+        assert_eq!(client.state(), ClientState::DisconnectedTimeout);
+        assert_eq!(client.assigned_slot(), None);
+        assert_eq!(client.session_id, None);
+    }
+}
+
+#[cfg(test)]
+mod malformed_packet_tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+    use std::thread;
+
+    #[test]
+    fn host_drops_truncated_heartbeat_without_panicking() {
+        let mut host = HostSession::new(0, false).expect("bind host");
+        let host_addr = host.local_addr().expect("host address");
+        let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_addr.port());
+        let client = UdpSocket::bind("127.0.0.1:0").expect("bind client");
+
+        let mut incompatible = Vec::new();
+        PacketHeader::new(PacketType::ConnectRequest, 0, 1, 0, 0).write_to(&mut incompatible);
+        ConnectRequest {
+            protocol_version: crate::protocol::PROTOCOL_VERSION + 1,
+            lan_id: 7,
+            nickname: "wrong-version".to_string(),
+        }
+        .write_to(&mut incompatible);
+        client.send_to(&incompatible, target).expect("send incompatible request");
+        for _ in 0..10 {
+            host.update().expect("reject incompatible request");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!host.has_peer());
+
+        let mut connect = Vec::new();
+        PacketHeader::new(PacketType::ConnectRequest, 0, 2, 0, 0).write_to(&mut connect);
+        ConnectRequest {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            lan_id: 7,
+            nickname: "test".to_string(),
+        }
+        .write_to(&mut connect);
+        client.send_to(&connect, target).expect("send connect request");
+        for _ in 0..20 {
+            host.update().expect("process connect request");
+            if host.has_peer() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(host.has_peer());
+
+        let mut malformed = Vec::new();
+        PacketHeader::new(PacketType::Heartbeat, 0, 3, 0, 0).write_to(&mut malformed);
+        client.send_to(&malformed, target).expect("send truncated heartbeat");
+
+        for _ in 0..20 {
+            host.update().expect("malformed heartbeat must be ignored");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+

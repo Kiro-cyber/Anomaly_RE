@@ -49,13 +49,27 @@ struct PSOutput
     float4 material : SV_Target2; // R: Metallic, G: Roughness, B: Specular, A: MaterialID
 };
 
+float3 safe_normalize(float3 value, float3 fallback)
+{
+    float len_sq = dot(value, value);
+    return isfinite(len_sq) && len_sq > 1.0e-8
+        ? value * rsqrt(len_sq)
+        : fallback;
+}
+
 PSInput vs_main(VSInput input)
 {
     PSInput output;
     output.position_ws = input.position;
     output.position_cs = mul(ViewProjection, float4(input.position, 1.0f));
-    output.normal_ws = normalize(input.normal);
-    output.tangent_ws = float4(normalize(input.tangent.xyz), input.tangent.w);
+    float3 normal = safe_normalize(input.normal, float3(0.0, 1.0, 0.0));
+    float3 tangent_raw = input.tangent.xyz - normal * dot(input.tangent.xyz, normal);
+    float3 fallback_axis = abs(normal.y) < 0.9
+        ? float3(0.0, 1.0, 0.0)
+        : float3(1.0, 0.0, 0.0);
+    float3 tangent_fallback = safe_normalize(cross(fallback_axis, normal), float3(1.0, 0.0, 0.0));
+    output.normal_ws = normal;
+    output.tangent_ws = float4(safe_normalize(tangent_raw, tangent_fallback), input.tangent.w < 0.0 ? -1.0 : 1.0);
     output.uv = input.uv;
     return output;
 }
@@ -78,7 +92,7 @@ PSOutput ps_main(PSInput input)
         float3 normal_map = normal_tex.Sample(g_sampler, input.uv).xyz * 2.0f - 1.0f;
         float3 bitangent = cross(input.normal_ws, input.tangent_ws.xyz) * input.tangent_ws.w;
         float3x3 tbn = float3x3(input.tangent_ws.xyz, bitangent, input.normal_ws);
-        normal = normalize(mul(normal_map, tbn));
+        normal = safe_normalize(mul(normal_map, tbn), input.normal_ws);
     }
 
     // Material properties

@@ -123,6 +123,7 @@ fn create_custom_rgba8_dds(width: u32, height: u32, pixels: &[[u8; 4]]) -> Vec<u
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -145,8 +146,7 @@ fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware UI Canvas test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: UI Canvas test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -215,6 +215,7 @@ fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_ui_canvas_textured_atlas_region_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -237,8 +238,7 @@ fn test_ui_canvas_textured_atlas_region_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware UI Canvas test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: UI Canvas test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -331,6 +331,7 @@ fn test_ui_canvas_textured_atlas_region_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_ui_canvas_crosshair_and_meter_hud_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -353,8 +354,7 @@ fn test_ui_canvas_crosshair_and_meter_hud_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware UI Canvas test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: UI Canvas test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -427,15 +427,12 @@ fn test_ui_canvas_crosshair_and_meter_hud_readback() {
 }
 
 #[test]
+#[ignore = "requires gamedata/textures/ui/cursor_cross.dds and a DirectX 12 device"]
 fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
     let dds_path = repo_root.join("gamedata/textures/ui/cursor_cross.dds");
-
-    if !dds_path.exists() {
-        eprintln!("Skipping real cursor_cross.dds test: file not present");
-        return;
-    }
+    assert!(dds_path.is_file(), "cursor_cross.dds is required when this explicitly ignored hardware test is run");
 
     let dds_bytes = std::fs::read(&dds_path).expect("Failed to read cursor_cross.dds");
 
@@ -460,8 +457,7 @@ fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware UI test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: UI test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -530,6 +526,7 @@ fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_ui_canvas_font_atlas_and_string_rendering_readback() {
     use xray_formats::fonts::{FontAlignment, FontAtlas, FontDrawParams};
     use xray_render_dx12::GlyphQuad;
@@ -567,8 +564,7 @@ height = 20
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware font test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: font test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");

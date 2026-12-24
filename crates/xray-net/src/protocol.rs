@@ -5,6 +5,15 @@
 
 pub const PROTOCOL_MAGIC: [u8; 4] = *b"XRAN"; // X-Ray Anomaly Net
 pub const PROTOCOL_VERSION: u16 = 1;
+
+/// Return the longest UTF-8 prefix that fits in a byte-limited wire field.
+fn utf8_prefix(value: &str, max_bytes: usize) -> &str {
+    let mut end = value.len().min(max_bytes);
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
 pub const HEADER_SIZE: usize = 20;
 pub const MAX_PACKET_SIZE: usize = 1400; // MTU-safe payload size for IPv6/IPv4 UDP
 
@@ -130,10 +139,9 @@ impl ConnectRequest {
     pub fn write_to(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.protocol_version.to_le_bytes());
         out.extend_from_slice(&self.lan_id.to_le_bytes());
-        let nick_bytes = self.nickname.as_bytes();
-        let len = (nick_bytes.len().min(64)) as u8;
-        out.push(len);
-        out.extend_from_slice(&nick_bytes[..len as usize]);
+        let nickname = utf8_prefix(&self.nickname, 64);
+        out.push(nickname.len() as u8);
+        out.extend_from_slice(nickname.as_bytes());
     }
 
     pub fn read_from(data: &[u8]) -> Result<Self, &'static str> {
@@ -351,6 +359,20 @@ mod tests {
     }
 
     #[test]
+    fn connect_request_truncation_preserves_utf8_boundaries() {
+        let req = ConnectRequest {
+            protocol_version: PROTOCOL_VERSION,
+            lan_id: 7,
+            nickname: "é".repeat(33),
+        };
+        let mut bytes = Vec::new();
+        req.write_to(&mut bytes);
+        let decoded = ConnectRequest::read_from(&bytes).unwrap();
+        assert_eq!(decoded.nickname, "é".repeat(32));
+        assert_eq!(bytes[10], 64);
+    }
+
+    #[test]
     fn test_connect_response_roundtrip() {
         let resp = ConnectResponse {
             accepted: true,
@@ -397,6 +419,27 @@ mod tests {
 
         let decoded = Heartbeat::read_from(&buf).expect("failed to decode heartbeat");
         assert_eq!(decoded, hb);
+    }
+
+    #[test]
+    fn level_change_string_truncation_preserves_utf8_boundaries() {
+        let notice = LevelChangeNotice {
+            transition_id: 1,
+            sender_slot: 0,
+            phase: LevelChangePhase::PrepareTransition,
+            source_level: "界".repeat(43),
+            target_level: "é".repeat(65),
+            target_point: "start".to_string(),
+            spawn_pos: [0.0; 3],
+            spawn_angles: [0.0; 3],
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+        };
+        let mut bytes = Vec::new();
+        notice.write_to(&mut bytes);
+        let decoded = LevelChangeNotice::read_from(&bytes).unwrap();
+        assert_eq!(decoded.source_level, "界".repeat(42));
+        assert_eq!(decoded.target_level, "é".repeat(64));
     }
 
     #[test]
@@ -468,10 +511,9 @@ impl LevelChangeNotice {
         out.push(self.phase as u8);
 
         for s in [&self.source_level, &self.target_level, &self.target_point] {
-            let bytes = s.as_bytes();
-            let len = bytes.len().min(128) as u8;
-            out.push(len);
-            out.extend_from_slice(&bytes[..len as usize]);
+            let value = utf8_prefix(s, 128);
+            out.push(value.len() as u8);
+            out.extend_from_slice(value.as_bytes());
         }
         for &p in &self.spawn_pos {
             out.extend_from_slice(&p.to_le_bytes());

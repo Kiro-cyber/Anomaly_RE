@@ -940,9 +940,7 @@ impl UiTextureRegion {
     /// Corresponding VFS `.dds` path (`textures\<atlas_file>.dds`).
     pub fn dds_vpath(&self) -> String {
         let clean = self.atlas_file.replace('/', "\\");
-        let with_ext = if clean.len() >= 4
-            && clean[clean.len() - 4..].eq_ignore_ascii_case(".dds")
-        {
+        let with_ext = if clean.to_ascii_lowercase().ends_with(".dds") {
             clean
         } else {
             format!("{clean}.dds")
@@ -1089,7 +1087,7 @@ impl UiViewport {
     /// Ordered candidate UI XML filenames matching `ui_core::get_xml_name` (`_21.xml` -> `_16.xml` -> `.xml`).
     pub fn xml_variant_candidates(&self, xml_name: &str) -> Vec<String> {
         let clean = xml_name.trim().replace('/', "\\");
-        let base = if clean.len() >= 4 && clean[clean.len() - 4..].eq_ignore_ascii_case(".xml") {
+        let base = if clean.to_ascii_lowercase().ends_with(".xml") {
             &clean[..clean.len() - 4]
         } else {
             clean.as_str()
@@ -1507,6 +1505,29 @@ mod tests {
         assert_eq!(region.pixel_rect(), [10.0, 20.0, 40.0, 60.0]);
         assert_eq!(region.border_l, 1);
         assert_eq!(region.dds_vpath(), "textures\\ui\\ui_common.dds");
+    }
+
+    #[test]
+    fn unicode_paths_without_extensions_do_not_panic() {
+        let region = UiTextureRegion {
+            id: "region".to_string(),
+            atlas_file: "纹理资源".to_string(),
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+            border_l: 0,
+            border_t: 0,
+            border_r: 0,
+            border_b: 0,
+        };
+        assert_eq!(region.dds_vpath(), "textures\\纹理资源.dds");
+
+        let viewport = UiViewport::new(1920.0, 1080.0);
+        assert_eq!(
+            viewport.xml_variant_candidates("界面资源"),
+            vec!["界面资源_16.xml", "界面资源.xml"]
+        );
     }
 
     #[test]

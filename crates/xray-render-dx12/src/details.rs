@@ -457,25 +457,37 @@ impl DetailManager {
 
     /// Convert a parsed `DetailMesh` into an indexed triangle list of `GpuDetailVertex`
     pub fn build_gpu_mesh(dm: &DetailMesh) -> Vec<GpuDetailVertex> {
-        let min_y = dm
-            .vertices
-            .iter()
-            .map(|v| v.position[1])
-            .fold(f32::INFINITY, f32::min);
-        let max_y = dm
-            .vertices
-            .iter()
-            .map(|v| v.position[1])
-            .fold(f32::NEG_INFINITY, f32::max);
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        for vertex in dm.vertices.iter().filter(|vertex| {
+            vertex.position.iter().all(|value| value.is_finite())
+                && vertex.u.is_finite()
+                && vertex.v.is_finite()
+        }) {
+            min_y = min_y.min(vertex.position[1] as f64);
+            max_y = max_y.max(vertex.position[1] as f64);
+        }
+        if !min_y.is_finite() {
+            return Vec::new();
+        }
         let height_span = (max_y - min_y).max(0.001);
 
         let mut out = Vec::with_capacity(dm.indices.len());
         for &idx in &dm.indices {
-            let v = &dm.vertices[idx as usize];
-            let height_fraction = ((v.position[1] - min_y) / height_span).clamp(0.0, 1.0);
+            let Some(vertex) = dm.vertices.get(idx as usize) else {
+                continue;
+            };
+            if !vertex.position.iter().all(|value| value.is_finite())
+                || !vertex.u.is_finite()
+                || !vertex.v.is_finite()
+            {
+                continue;
+            }
+            let height_fraction =
+                (((vertex.position[1] as f64 - min_y) / height_span).clamp(0.0, 1.0)) as f32;
             out.push(GpuDetailVertex {
-                position: v.position,
-                uv: [v.u, v.v],
+                position: vertex.position,
+                uv: [vertex.u, vertex.v],
                 height_fraction,
             });
         }
@@ -497,4 +509,32 @@ impl DetailManager {
         self.instances.len()
     }
 
+}
+
+
+#[cfg(test)]
+mod gpu_mesh_validation_tests {
+    use super::*;
+    use xray_formats::details::DetailVertex;
+
+    #[test]
+    fn build_gpu_mesh_skips_invalid_indices_and_non_finite_vertices() {
+        let mesh = DetailMesh {
+            shader: String::new(),
+            texture: String::new(),
+            flags: 0,
+            min_scale: 1.0,
+            max_scale: 1.0,
+            vertices: vec![
+                DetailVertex { position: [0.0, 0.0, 0.0], u: 0.0, v: 0.0 },
+                DetailVertex { position: [0.0, 1.0, 0.0], u: 1.0, v: 0.0 },
+                DetailVertex { position: [0.0, f32::NAN, 0.0], u: 0.5, v: 1.0 },
+            ],
+            indices: vec![0, 1, 99, 2],
+        };
+        let gpu = DetailManager::build_gpu_mesh(&mesh);
+        assert_eq!(gpu.len(), 2);
+        assert_eq!(gpu[0].height_fraction, 0.0);
+        assert_eq!(gpu[1].height_fraction, 1.0);
+    }
 }

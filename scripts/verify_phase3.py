@@ -1,15 +1,18 @@
+import argparse
 import os
 import sys
 import time
 import subprocess
-import shutil
 import hashlib
 import ctypes
 from ctypes import wintypes
 
 # Set up 64-bit psapi / kernel32 signatures
-kernel32 = ctypes.windll.kernel32
-psapi = ctypes.windll.psapi
+if sys.platform != "win32":
+    raise SystemExit("verify_phase3.py requires Windows (Win32 process/module APIs).")
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+psapi = ctypes.WinDLL("psapi", use_last_error=True)
 
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -39,102 +42,109 @@ def get_loaded_modules(pid):
     h_proc = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, False, pid)
     if not h_proc:
         return []
-    h_mods = (wintypes.HMODULE * 1024)()
-    cb_needed = wintypes.DWORD()
-    modules = []
-    if psapi.EnumProcessModules(h_proc, h_mods, ctypes.sizeof(h_mods), ctypes.byref(cb_needed)):
-        num_mods = cb_needed.value // ctypes.sizeof(wintypes.HMODULE)
-        for i in range(num_mods):
-            mod_path = ctypes.create_unicode_buffer(1024)
-            psapi.GetModuleFileNameExW(h_proc, h_mods[i], mod_path, 1024)
-            modules.append(os.path.basename(mod_path.value))
-    kernel32.CloseHandle(h_proc)
-    return modules
+    try:
+        capacity = 1024
+        while True:
+            h_mods = (wintypes.HMODULE * capacity)()
+            cb_needed = wintypes.DWORD()
+            if not psapi.EnumProcessModules(
+                h_proc, h_mods, ctypes.sizeof(h_mods), ctypes.byref(cb_needed)
+            ):
+                return []
+            count = cb_needed.value // ctypes.sizeof(wintypes.HMODULE)
+            if count <= capacity:
+                modules = []
+                for i in range(count):
+                    mod_path = ctypes.create_unicode_buffer(32768)
+                    if psapi.GetModuleFileNameExW(h_proc, h_mods[i], mod_path, len(mod_path)):
+                        modules.append(os.path.basename(mod_path.value))
+                return modules
+            capacity = count
+    finally:
+        kernel32.CloseHandle(h_proc)
 
 def run_case(name, exe_dir, exe_name, args, duration=4):
-    print(f"\n==========================================")
+    print(f"\\n==========================================")
     print(f"RUNNING: {name}")
-    print(f"Dir: {exe_dir}")
-    print(f"Exe: {exe_name}")
-    print(f"Args: {' '.join(args)}")
-    print(f"==========================================")
-    
     exe_path = os.path.join(exe_dir, exe_name)
-    if not os.path.exists(exe_path):
-        print(f"ERROR: {exe_path} not found")
-        return {"name": name, "success": False, "error": "exe not found"}
-        
-    cmd = [exe_path] + args
-    start_t = time.time()
-    p = subprocess.Popen(cmd, cwd=exe_dir)
-    pid = p.pid
-    print(f"Process spawned with PID: {pid}")
-    
-    modules_loaded = []
-    is_running = True
-    for i in range(int(duration * 2)):
-        time.sleep(0.5)
-        ret = p.poll()
-        if ret is not None:
-            is_running = False
-            print(f"Process terminated early with return code: {ret} after {time.time()-start_t:.1f}s")
-            break
-        # Sample modules while running
-        mods = get_loaded_modules(pid)
-        if mods and len(mods) > len(modules_loaded):
-            modules_loaded = mods
-            
-    if is_running:
-        print(f"Process running stably after {duration}s. Terminating gracefully...")
-        p.terminate()
-        try:
-            p.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            p.kill()
-        exit_code = "RUNNING_STABLE (TERMINATED)"
-    else:
-        exit_code = f"TERMINATED (Code {p.returncode})"
-        
-    # Check for engine.log or *.log in exe_dir or appdata
-    appdata_logs = []
-    for root, dirs, files in os.walk(exe_dir):
-        for f in files:
-            if f.endswith(".log") and not f.startswith("task-"):
-                log_p = os.path.join(root, f)
-                if os.path.getmtime(log_p) >= start_t - 2:
-                    appdata_logs.append(log_p)
-                    
-    print(f"Exit Code: {exit_code}")
-    print(f"Modules detected count: {len(modules_loaded)}")
-    
-    rust_dx12_loaded = any("xray_render_dx12" in m.lower() for m in modules_loaded)
-    d3d12_loaded = any("d3d12.dll" == m.lower() for m in modules_loaded)
-    dxgi_loaded = any("dxgi.dll" == m.lower() for m in modules_loaded)
-    print(f"  -> xray_render_dx12.dll loaded: {rust_dx12_loaded}")
-    print(f"  -> d3d12.dll loaded: {d3d12_loaded}")
-    print(f"  -> dxgi.dll loaded: {dxgi_loaded}")
-    
-    for lp in appdata_logs:
-        print(f"\n--- LOG CONTENT ({os.path.basename(lp)}) ---")
-        try:
-            with open(lp, "r", errors="ignore") as f:
-                lines = f.readlines()
-                print("".join(lines[-30:]))
-        except Exception as e:
-            print(f"Could not read log {lp}: {e}")
-            
-    return {
+    result = {
         "name": name,
-        "exit_code": exit_code,
-        "modules": modules_loaded,
-        "rust_dx12_loaded": rust_dx12_loaded,
-        "d3d12_loaded": d3d12_loaded,
-        "dxgi_loaded": dxgi_loaded,
-        "logs": appdata_logs
+        "exit_code": "NOT_STARTED",
+        "stable": False,
+        "modules": [],
+        "rust_dx12_loaded": False,
+        "d3d12_loaded": False,
+        "dxgi_loaded": False,
+        "logs": [],
     }
+    if not os.path.isfile(exe_path):
+        result["exit_code"] = "EXECUTABLE_MISSING"
+        result["error"] = f"{exe_path} not found"
+        print(f"ERROR: {result['error']}")
+        return result
+
+    start_t = time.time()
+    process = None
+    try:
+        process = subprocess.Popen([exe_path] + args, cwd=exe_dir)
+        result["pid"] = process.pid
+        modules_loaded = set()
+        deadline = start_t + max(0.0, duration)
+        while time.time() < deadline:
+            if process.poll() is not None:
+                result["exit_code"] = f"TERMINATED (Code {process.returncode})"
+                break
+            modules_loaded.update(get_loaded_modules(process.pid))
+            time.sleep(min(0.5, max(0.0, deadline - time.time())))
+        else:
+            result["stable"] = process.poll() is None
+
+        if result["stable"]:
+            result["exit_code"] = "RUNNING_STABLE"
+        result["modules"] = sorted(modules_loaded)
+        lowered = {module.lower() for module in modules_loaded}
+        result["rust_dx12_loaded"] = any("xray_render_dx12" in m for m in lowered)
+        result["d3d12_loaded"] = "d3d12.dll" in lowered
+        result["dxgi_loaded"] = "dxgi.dll" in lowered
+    except Exception as exc:
+        result["exit_code"] = f"ERROR: {exc}"
+    finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        if process is not None and process.returncode is not None and not result["stable"]:
+            result["exit_code"] = f"TERMINATED (Code {process.returncode})"
+
+    for root, _, files in os.walk(exe_dir):
+        for filename in files:
+            if filename.endswith(".log") and not filename.startswith("task-"):
+                log_path = os.path.join(root, filename)
+                try:
+                    if os.path.getmtime(log_path) >= start_t - 2:
+                        result["logs"].append(log_path)
+                except OSError:
+                    continue
+
+    print(f"Exit Code: {result['exit_code']}")
+    print(f"Stable during observation: {result['stable']}")
+    print(f"Modules detected: {len(result['modules'])}")
+    for log_path in result["logs"]:
+        print(f"\\n--- LOG CONTENT ({os.path.basename(log_path)}) ---")
+        try:
+            with open(log_path, "r", errors="ignore") as log_file:
+                print("".join(log_file.readlines()[-30:]))
+        except OSError as exc:
+            print(f"Could not read log {log_path}: {exc}")
+    return result
 
 def main():
-    root_dir = os.path.abspath(r"C:\falcon\Projects\Windows\xray-anomaly")
+    parser = argparse.ArgumentParser(description="Run the Phase 3 DX12 acceptance matrix.")
+    parser.add_argument("--root", default=os.environ.get("XRAY_ANOMALY_ROOT", r"C:\falcon\Projects\Windows\xray-anomaly"), help="Anomaly installation root")
+    root_dir = os.path.abspath(parser.parse_args().root)
     bin_dbg = os.path.join(root_dir, r"_build\_game\bin_dbg")
     exe_name = "AnomalyDX11.exe"
     dll_name = "xray_render_dx12.dll"
@@ -162,24 +172,38 @@ def main():
     
     # CASE 3: Controlled Missing DLL Test (Temporarily rename xray_render_dx12.dll)
     args_case3 = ["-use_rust_dx12", "-r5", "-nointro", "-nosound", "-pure_alloc", "-nosplashwindow", "-silent_error_mode"]
-    res3 = None
-    try:
-        if os.path.exists(dll_path):
-            os.rename(dll_path, dll_bak)
-        res3 = run_case("Case 3 (Controlled Missing DLL Test)", bin_dbg, exe_name, args_case3, duration=3)
-    finally:
-        if os.path.exists(dll_bak):
-            os.rename(dll_bak, dll_path)
+    res3 = {
+        "exit_code": "ORIGINAL_DLL_MISSING",
+        "stable": False,
+        "rust_dx12_loaded": False,
+        "d3d12_loaded": False,
+        "dxgi_loaded": False,
+    }
+    if os.path.isfile(dll_path) and not os.path.exists(dll_bak):
+        try:
+            os.replace(dll_path, dll_bak)
+            res3 = run_case("Case 3 (Controlled Missing DLL Test)", bin_dbg, exe_name, args_case3, duration=3)
+        finally:
+            if os.path.exists(dll_bak):
+                os.replace(dll_bak, dll_path)
+    else:
+        reason = "backup path already exists" if os.path.exists(dll_bak) else "original DLL not found"
+        res3["exit_code"] = f"CONTROLLED_TEST_UNAVAILABLE: {reason}"
+        print(f"ERROR: cannot run controlled missing-DLL test: {reason} ({dll_path})")
             
     print("\n==========================================")
     print("PHASE 3 ACCEPTANCE MATRIX RESULTS")
     print("==========================================")
     print(f"| Case | Launch Args | Exit / Status | Rust DX12 Loaded | D3D12 / DXGI | Result |")
     print(f"|---|---|---|---|---|---|")
-    print(f"| Case 1: Pure Rust DX12 | `{' '.join(args_case1)}` | {res1.get('exit_code')} | {res1.get('rust_dx12_loaded')} | {res1.get('d3d12_loaded')} / {res1.get('dxgi_loaded')} | {'PASS' if res1.get('rust_dx12_loaded') and res1.get('d3d12_loaded') else 'FAIL'} |")
-    print(f"| Case 2: Legacy Fallback | `{' '.join(args_case2)}` | {res2.get('exit_code')} | {res2.get('rust_dx12_loaded')} | {res2.get('d3d12_loaded')} / {res2.get('dxgi_loaded')} | {'PASS' if not res2.get('rust_dx12_loaded') else 'FAIL'} |")
-    print(f"| Case 3: Missing DLL Test | `{' '.join(args_case3)}` | {res3.get('exit_code')} | {res3.get('rust_dx12_loaded')} | {res3.get('d3d12_loaded')} / {res3.get('dxgi_loaded')} | {'PASS' if not res3.get('rust_dx12_loaded') else 'FAIL'} |")
+    case1_ok = res1.get("stable") and res1.get("rust_dx12_loaded") and res1.get("d3d12_loaded") and res1.get("dxgi_loaded")
+    print(f"| Case 1: Pure Rust DX12 | `{' '.join(args_case1)}` | {res1.get('exit_code')} | {res1.get('rust_dx12_loaded')} | {res1.get('d3d12_loaded')} / {res1.get('dxgi_loaded')} | {'PASS' if case1_ok else 'FAIL'} |")
+    case2_ok = res2.get("stable") and not res2.get("rust_dx12_loaded")
+    print(f"| Case 2: Legacy Fallback | `{' '.join(args_case2)}` | {res2.get('exit_code')} | {res2.get('rust_dx12_loaded')} | {res2.get('d3d12_loaded')} / {res2.get('dxgi_loaded')} | {'PASS' if case2_ok else 'FAIL'} |")
+    case3_ok = res3.get("stable") and not res3.get("rust_dx12_loaded")
+    print(f"| Case 3: Missing DLL Test | `{' '.join(args_case3)}` | {res3.get('exit_code')} | {res3.get('rust_dx12_loaded')} | {res3.get('d3d12_loaded')} / {res3.get('dxgi_loaded')} | {'PASS' if case3_ok else 'FAIL'} |")
     print("==========================================")
+    raise SystemExit(0 if case1_ok and case2_ok and case3_ok else 1)
 
 if __name__ == "__main__":
     main()

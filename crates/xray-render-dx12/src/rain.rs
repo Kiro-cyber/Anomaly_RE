@@ -376,8 +376,7 @@ pub struct RainManager {
     speeds: Vec<f32>,
     active_count: u32,
     max_capacity: usize,
-    upload_buffer: Option<ID3D12Resource>,
-    upload_ptr: *mut u8,
+    pending_uploads: Vec<ID3D12Resource>,
     rng_state: u64,
 }
 
@@ -389,8 +388,7 @@ impl RainManager {
             speeds: vec![50.0; cap],
             active_count: 0,
             max_capacity: cap,
-            upload_buffer: None,
-            upload_ptr: std::ptr::null_mut(),
+            pending_uploads: Vec::new(),
             rng_state: 0x123456789ABCDEF0,
         };
 
@@ -421,6 +419,16 @@ impl RainManager {
         rain_density: f32,
         dt: f32,
     ) {
+        if !cam_pos.iter().all(|value| value.is_finite())
+            || !wind_direction.is_finite()
+            || !wind_velocity.is_finite()
+            || !rain_density.is_finite()
+            || !dt.is_finite()
+            || dt < 0.0
+        {
+            self.active_count = 0;
+            return;
+        }
         if rain_density <= 0.001 {
             self.active_count = 0;
             return;
@@ -467,61 +475,71 @@ impl RainManager {
         }
     }
 
-    /// Stream active raindrops to the persistent GPU upload buffer
+    /// Upload an immutable per-submission snapshot of active raindrops.
+    /// The caller must drain and retain all returned resources until their GPU fences complete.
     pub fn upload(&mut self, device: &ID3D12Device) -> WinResult<u64> {
-        let size = (self.max_capacity * std::mem::size_of::<GpuRainDrop>()) as u64;
+        let size = self.max_capacity
+            .checked_mul(std::mem::size_of::<GpuRainDrop>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(failure)?;
+        let heap_props = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_UPLOAD,
+            ..Default::default()
+        };
+        let res_desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: size,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: DXGI_FORMAT_UNKNOWN,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: D3D12_RESOURCE_FLAG_NONE,
+            ..Default::default()
+        };
 
-        if self.upload_buffer.is_none() {
-            let heap_props = D3D12_HEAP_PROPERTIES {
-                Type: D3D12_HEAP_TYPE_UPLOAD,
-                ..Default::default()
-            };
-            let res_desc = D3D12_RESOURCE_DESC {
-                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-                Width: size,
-                Height: 1,
-                DepthOrArraySize: 1,
-                MipLevels: 1,
-                Format: DXGI_FORMAT_UNKNOWN,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-                Flags: D3D12_RESOURCE_FLAG_NONE,
-                ..Default::default()
-            };
-
-            let mut resource = None;
-            unsafe {
-                device.CreateCommittedResource(
-                    &heap_props,
-                    D3D12_HEAP_FLAG_NONE,
-                    &res_desc,
-                    D3D12_RESOURCE_STATE_GENERIC_READ,
-                    None,
-                    &mut resource,
-                )?;
-            }
-            let res: ID3D12Resource = resource.unwrap();
-            let mut ptr = std::ptr::null_mut();
-            unsafe {
-                res.Map(0, None, Some(&mut ptr))?;
-            }
-            self.upload_buffer = Some(res);
-            self.upload_ptr = ptr.cast();
+        let mut resource = None;
+        unsafe {
+            device.CreateCommittedResource(
+                &heap_props,
+                D3D12_HEAP_FLAG_NONE,
+                &res_desc,
+                D3D12_RESOURCE_STATE_GENERIC_READ,
+                None,
+                &mut resource,
+            )?;
         }
-
-        if self.active_count > 0 && !self.upload_ptr.is_null() {
-            let count = self.active_count as usize;
-            unsafe {
+        let res = resource.ok_or_else(failure)?;
+        let mut mapped = std::ptr::null_mut();
+        unsafe {
+            res.Map(0, None, Some(&mut mapped))?;
+            if mapped.is_null() {
+                res.Unmap(0, None);
+                return Err(failure());
+            }
+            if self.active_count > 0 {
+                let count = self.active_count as usize;
                 std::ptr::copy_nonoverlapping(
                     self.drops.as_ptr().cast::<u8>(),
-                    self.upload_ptr,
+                    mapped.cast(),
                     count * std::mem::size_of::<GpuRainDrop>(),
                 );
             }
+            res.Unmap(0, None);
         }
 
-        let va = unsafe { self.upload_buffer.as_ref().unwrap().GetGPUVirtualAddress() };
+        let va = unsafe { res.GetGPUVirtualAddress() };
+        if va == 0 {
+            return Err(failure());
+        }
+        self.pending_uploads.push(res);
         Ok(va)
+    }
+
+    /// Transfer all pending upload resources to the renderer's fence-tracked lifetime queue.
+    pub fn take_upload_resources(&mut self) -> Vec<ID3D12Resource> {
+        std::mem::take(&mut self.pending_uploads)
     }
 
     #[inline]
@@ -540,16 +558,6 @@ impl RainManager {
     }
 }
 
-impl Drop for RainManager {
-    fn drop(&mut self) {
-        if let Some(buf) = self.upload_buffer.take() {
-            unsafe {
-                buf.Unmap(0, None);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,6 +568,20 @@ mod tests {
         assert_eq!(std::mem::align_of::<GpuRainDrop>(), 16);
         assert_eq!(std::mem::size_of::<RainPushConstants>(), 32);
         assert_eq!(std::mem::align_of::<RainPushConstants>(), 16);
+    }
+
+    #[test]
+    fn rain_step_rejects_non_finite_inputs_without_poisoning_drops() {
+        let mut manager = RainManager::new(8);
+        manager.step([0.0, 10.0, 0.0], 0.0, 10.0, 0.5, 0.1);
+        let before = manager.drops.clone();
+        manager.step([f32::NAN, 0.0, 0.0], 0.0, 10.0, 0.5, 0.1);
+        assert_eq!(manager.active_count(), 0);
+        assert_eq!(manager.drops, before);
+
+        manager.step([0.0, 10.0, 0.0], 0.0, 10.0, 0.5, f32::INFINITY);
+        assert_eq!(manager.active_count(), 0);
+        assert_eq!(manager.drops, before);
     }
 
     #[test]

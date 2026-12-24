@@ -7,11 +7,56 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Error, HRESULT, Result as WinResult, s};
 
-use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry};
+use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, matrices_are_finite, vertices_are_finite};
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
 fn failure() -> Error {
     Error::from_hresult(HRESULT(0x80004005u32 as i32))
+}
+
+fn valid_render_extent(width: u32, height: u32) -> bool {
+    width > 0
+        && height > 0
+        && width <= i32::MAX as u32
+        && height <= i32::MAX as u32
+}
+
+fn valid_render_viewport(viewport: [u32; 4]) -> bool {
+    let [x, y, width, height] = viewport;
+    valid_render_extent(width, height)
+        && x.checked_add(width).is_some_and(|right| right <= i32::MAX as u32)
+        && y.checked_add(height).is_some_and(|bottom| bottom <= i32::MAX as u32)
+}
+
+fn valid_upload_sizes(vertex_size: usize, index_size: usize, stride: u32) -> bool {
+    stride != 0 && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
+}
+
+fn valid_static_mesh_ranges(
+    vertex_count: usize,
+    indices: &[u16],
+    ranges: &[StaticMeshRange],
+) -> bool {
+    ranges.iter().all(|range| {
+        !range.vertices.is_empty()
+            && range.vertices.end <= vertex_count
+            && !range.indices.is_empty()
+            && range.indices.end <= indices.len()
+            && indices[range.indices.clone()]
+                .iter()
+                .all(|&index| usize::from(index) < range.vertices.len())
+    })
+}
+
+fn valid_mesh_upload(vertex_size: usize, index_size: usize, count: u32, format: u32, stride: u32) -> bool {
+    valid_upload_sizes(vertex_size, index_size, stride)
+        && vertex_size != 0
+        && index_size != 0
+        && vertex_size % stride as usize == 0
+        && count != 0
+        && format == crate::geometry_abi::INDEX_FORMAT_U16
+        && index_size % std::mem::size_of::<u16>() == 0
+        && count as usize <= index_size / std::mem::size_of::<u16>()
 }
 
 pub(crate) struct UploadBuffer(pub(crate) ID3D12Resource);
@@ -46,6 +91,9 @@ impl Default for PushDrawConstants {
 
 impl UploadBuffer {
     pub(crate) fn new(device: &ID3D12Device, bytes: &[u8]) -> WinResult<Self> {
+        if bytes.is_empty() || bytes.len() > u32::MAX as usize {
+            return Err(failure());
+        }
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_UPLOAD,
             CreationNodeMask: 1,
@@ -510,6 +558,11 @@ impl GeometryState {
         format: u32,
         stride: u32,
     ) -> WinResult<MeshHandle> {
+        if !valid_mesh_upload(vertices.len(), indices.len(), count, format, stride)
+            || !vertices_are_finite(vertices)
+        {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
         let vertices_buffer = UploadBuffer::new(device, vertices)?;
         let indices_buffer = UploadBuffer::new(device, indices)?;
         let mesh = Mesh {
@@ -540,14 +593,12 @@ impl GeometryState {
         ranges: &[StaticMeshRange],
     ) -> WinResult<Vec<MeshHandle>> {
         let vertex_size = vertices.len();
-        let vertex_count = vertex_size / stride as usize;
         let index_size = std::mem::size_of_val(indices);
-        if vertex_size > u32::MAX as usize || index_size > u32::MAX as usize
-            || ranges.iter().any(|range| {
-                range.vertices.is_empty() || range.vertices.end > vertex_count
-                    || range.indices.is_empty() || range.indices.end > indices.len()
-            })
-        {
+        if !valid_upload_sizes(vertex_size, index_size, stride) {
+            return Err(failure());
+        }
+        let vertex_count = vertex_size / stride as usize;
+        if !valid_static_mesh_ranges(vertex_count, indices, ranges) {
             return Err(failure());
         }
         if ranges.is_empty() {
@@ -660,6 +711,9 @@ impl GeometryState {
         device: &ID3D12Device,
         constants: &CameraConstants,
     ) -> WinResult<()> {
+        if !constants.is_finite() {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
         let bytes = unsafe {
             std::slice::from_raw_parts(
                 (constants as *const CameraConstants).cast::<u8>(),
@@ -685,6 +739,9 @@ impl GeometryState {
             self.transforms = None;
             return Ok(());
         }
+        if !matrices_are_finite(matrices) {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
         let bytes = unsafe {
             std::slice::from_raw_parts(
                 matrices.as_ptr().cast::<u8>(),
@@ -704,6 +761,9 @@ impl GeometryState {
         if lights.is_empty() {
             self.lights = None;
             return Ok(());
+        }
+        if !lights.iter().all(crate::lighting::GpuLight::is_valid) {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
         }
         let bytes = crate::lighting::GpuLight::as_bytes(lights);
         self.lights = Some(UploadBuffer::new(device, bytes)?);
@@ -736,12 +796,15 @@ impl GeometryState {
         bindless_heap: Option<&ID3D12DescriptorHeap>,
         push_constants: Option<&PushDrawConstants>,
     ) -> WinResult<()> {
+        if !valid_render_extent(width, height) {
+            return Err(failure());
+        }
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
         let pipeline = self.pipeline.as_ref().unwrap();
-        let mesh = self.meshes.get(handle).unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let mesh = self.meshes.get(handle).ok_or_else(failure)?;
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
         let push = push_constants.unwrap_or(&default_push);
@@ -832,12 +895,15 @@ impl GeometryState {
         push_constants: Option<&PushDrawConstants>,
         blend: HudBlend,
     ) -> WinResult<()> {
+        if !valid_render_extent(width, height) {
+            return Err(failure());
+        }
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
         let pipeline = self.pipeline.as_ref().unwrap();
-        let mesh = self.meshes.get(handle).unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let mesh = self.meshes.get(handle).ok_or_else(failure)?;
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
         let push = push_constants.unwrap_or(&default_push);
@@ -967,11 +1033,14 @@ impl GeometryState {
         if draws.is_empty() {
             return Ok(());
         }
+        if !valid_render_viewport(viewport) {
+            return Err(failure());
+        }
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
         let pipeline = self.pipeline.as_ref().unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
 
         if self.default_transform.is_none() {
             let identity: [[[f32; 4]; 4]; 1] = [[
@@ -1021,7 +1090,7 @@ impl GeometryState {
                     cmd.SetGraphicsRoot32BitConstants(2, 8, (&push as *const PushDrawConstants).cast(), 0);
                     current_transform = Some(transform_index);
                 }
-                let mesh = self.meshes.get(handle).unwrap();
+                let mesh = self.meshes.get(handle).ok_or_else(failure)?;
                 self.recording_resources.extend([mesh.vertices.clone(), mesh.indices.clone()]);
                 cmd.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
                 cmd.IASetIndexBuffer(Some(&mesh.index_view));
@@ -1044,12 +1113,15 @@ impl GeometryState {
         bindless_heap: Option<&ID3D12DescriptorHeap>,
         push_constants: Option<&PushDrawConstants>,
     ) -> WinResult<()> {
+        if !valid_render_extent(width, height) {
+            return Err(failure());
+        }
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
         let pipeline = self.pipeline.as_ref().unwrap();
-        let mesh = self.meshes.get(handle).unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let mesh = self.meshes.get(handle).ok_or_else(failure)?;
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
         let push = push_constants.unwrap_or(&default_push);
@@ -1142,8 +1214,11 @@ impl GeometryState {
         max_depth: f32,
         forward_lighting: Option<u64>,
     ) -> WinResult<()> {
-        let mesh = self.meshes.get(handle).unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        if !valid_render_extent(width, height) {
+            return Err(failure());
+        }
+        let mesh = self.meshes.get(handle).ok_or_else(failure)?;
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
 
         if self.default_transform.is_none() {
             let identity: [[[f32; 4]; 4]; 1] = [[
@@ -1246,6 +1321,18 @@ mod camera_lifetime_tests {
     use super::*;
 
     #[test]
+    fn render_extents_and_viewports_reject_zero_and_overflow() {
+        assert!(!valid_render_extent(0, 1));
+        assert!(!valid_render_extent(1, 0));
+        assert!(!valid_render_extent(u32::MAX, 1));
+        assert!(valid_render_extent(1920, 1080));
+
+        assert!(valid_render_viewport([0, 0, 1920, 1080]));
+        assert!(!valid_render_viewport([u32::MAX, 0, 2, 1]));
+        assert!(!valid_render_viewport([0, 0, 0, 1]));
+    }
+
+    #[test]
     fn cascade_uniforms_remain_immutable_until_each_submission_finishes() {
         use xray_formats::sun::GpuCsmSplitUniforms;
 
@@ -1302,3 +1389,33 @@ mod camera_lifetime_tests {
         assert!(state.submitted_resources.is_empty());
     }
 }
+
+#[cfg(test)]
+mod validation_tests {
+    use super::{valid_mesh_upload, valid_static_mesh_ranges, valid_upload_sizes, StaticMeshRange};
+
+    #[test]
+    fn rejects_zero_stride_and_oversized_uploads() {
+        assert!(!valid_upload_sizes(128, 64, 0));
+        assert!(valid_upload_sizes(128, 64, 32));
+        assert!(valid_upload_sizes(0, 64, 32));
+        assert!(valid_upload_sizes(128, 0, 32));
+        assert!(!valid_mesh_upload(0, 2, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(16, 0, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(10, 4, 2, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(16, 3, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(16, 4, 3, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(16, 4, 2, 99, 4));
+        assert!(valid_mesh_upload(16, 4, 2, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        let ranges = [StaticMeshRange { vertices: 0..3, indices: 0..3 }];
+        assert!(valid_static_mesh_ranges(3, &[0, 1, 2], &ranges));
+        assert!(!valid_static_mesh_ranges(3, &[0, 1, 3], &ranges));
+        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 0..2, indices: 0..3 }]));
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));
+            assert!(!valid_upload_sizes(128, u32::MAX as usize + 1, 32));
+        }
+    }
+}
+

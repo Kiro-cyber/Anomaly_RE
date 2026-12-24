@@ -48,6 +48,16 @@ pub struct CameraConstants {
 }
 
 impl CameraConstants {
+    /// Reject non-finite values before they enter GPU constant buffers.
+    pub fn is_finite(&self) -> bool {
+        self.view.iter().flatten()
+            .chain(self.proj.iter().flatten())
+            .chain(self.view_proj.iter().flatten())
+            .chain(self.cam_pos.iter())
+            .chain(self.padding.iter())
+            .all(|value| value.is_finite())
+    }
+
     /// HUD draws address a world matrix followed by a precomposed clip matrix.
     /// The optional lighting matrix contains ambient, hemisphere, sun color and sun direction.
     pub fn set_hud_draw_layout(&mut self, model_light_index: Option<usize>) {
@@ -61,6 +71,19 @@ const _: () = assert!(std::mem::offset_of!(HudVertex, bitangent) == 44);
 const _: () = assert!(std::mem::size_of::<HudVertex>() == 56);
 const _: () = assert!(std::mem::size_of::<CameraConstants>() == 256);
 const _: () = assert!(std::mem::align_of::<CameraConstants>() == 256);
+
+/// Validate the 11 native-endian float fields in each 44-byte XRayVertex.
+pub fn vertices_are_finite(vertices: &[u8]) -> bool {
+    vertices.len() % VERTEX_STRIDE as usize == 0
+        && vertices.chunks_exact(4).all(|bytes| {
+            f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]).is_finite()
+        })
+}
+
+/// Reject non-finite elements before uploading transform matrices to the GPU.
+pub fn matrices_are_finite(matrices: &[[[f32; 4]; 4]]) -> bool {
+    matrices.iter().flatten().flatten().all(|value| value.is_finite())
+}
 
 /// Sizes fit both Rust slices and D3D12's UINT-sized buffer views.
 pub fn mesh_byte_sizes(
@@ -114,10 +137,22 @@ impl<T> Default for MeshRegistry<T> {
     }
 }
 
+fn allocate_mesh_handle(next: &AtomicU64) -> Option<MeshHandle> {
+    next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        current.checked_add(1)
+    })
+    .ok()
+}
+
 impl<T> MeshRegistry<T> {
     pub fn insert(&mut self, value: T) -> Option<MeshHandle> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+        let handle = allocate_mesh_handle(&NEXT)?;
+        // A collision must never replace a live mesh, even if the allocator is
+        // changed or corrupted in a future implementation.
+        if self.0.contains_key(&handle) {
+            return None;
+        }
         self.0.insert(handle, value);
         Some(handle)
     }
@@ -153,6 +188,37 @@ mod tests {
     }
 
     #[test]
+    fn vertex_upload_rejects_non_finite_components() {
+        let mut vertices = vec![0u8; VERTEX_STRIDE as usize];
+        assert!(vertices_are_finite(&vertices));
+        vertices[24..28].copy_from_slice(&f32::NAN.to_ne_bytes());
+        assert!(!vertices_are_finite(&vertices));
+        assert!(!vertices_are_finite(&vertices[..vertices.len() - 1]));
+    }
+
+    #[test]
+    fn transform_matrices_reject_non_finite_values() {
+        let mut matrices = [[[0.0f32; 4]; 4]; 2];
+        assert!(matrices_are_finite(&matrices));
+        matrices[1][2][3] = f32::NEG_INFINITY;
+        assert!(!matrices_are_finite(&matrices));
+        assert!(matrices_are_finite(&[]));
+    }
+
+    #[test]
+    fn camera_constants_reject_non_finite_values() {
+        let mut constants = CameraConstants::default();
+        assert!(constants.is_finite());
+
+        constants.view[2][1] = f32::NAN;
+        assert!(!constants.is_finite());
+
+        constants = CameraConstants::default();
+        constants.padding[11] = f32::INFINITY;
+        assert!(!constants.is_finite());
+    }
+
+    #[test]
     fn phase4_rejects_invalid_sizes_and_formats() {
         assert_eq!(mesh_byte_sizes(3, 44, 3, INDEX_FORMAT_U16), Some((132, 6)));
         assert_eq!(mesh_byte_sizes(3, 44, 3, INDEX_FORMAT_U32), Some((132, 12)));
@@ -172,6 +238,15 @@ mod tests {
         assert!(indices_in_bounds(&2u32.to_ne_bytes(), INDEX_FORMAT_U32, 3));
         assert!(!indices_in_bounds(&3u32.to_ne_bytes(), INDEX_FORMAT_U32, 3));
         assert!(!indices_in_bounds(&[0, 0], 16, 3));
+    }
+
+    #[test]
+    fn mesh_handle_allocator_stops_before_u64_wraparound() {
+        let next = AtomicU64::new(u64::MAX - 1);
+        assert_eq!(allocate_mesh_handle(&next), Some(u64::MAX - 1));
+        assert_eq!(next.load(Ordering::Relaxed), u64::MAX);
+        assert_eq!(allocate_mesh_handle(&next), None);
+        assert_eq!(next.load(Ordering::Relaxed), u64::MAX);
     }
 
     #[test]

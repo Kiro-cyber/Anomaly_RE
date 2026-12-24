@@ -459,10 +459,10 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
 
 #[inline]
 fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let dx = a[0] - b[0];
-    let dy = a[1] - b[1];
-    let dz = a[2] - b[2];
-    (dx * dx + dy * dy + dz * dz).sqrt()
+    let dx = a[0] as f64 - b[0] as f64;
+    let dy = a[1] as f64 - b[1] as f64;
+    let dz = a[2] as f64 - b[2] as f64;
+    (dx * dx + dy * dy + dz * dz).sqrt() as f32
 }
 
 fn find_level_id(graph: &GameGraph, name: &str) -> Option<u8> {
@@ -952,6 +952,13 @@ mod tests {
         fn list_ltx_matches(&self, _dir: &str, _pat: &str) -> Result<Vec<String>, Self::Error> {
             Ok(Vec::new())
         }
+    }
+
+    #[test]
+    fn dist3_uses_wide_intermediates_for_large_finite_coordinates() {
+        let distance = dist3([1.0e20, 1.0e20, 0.0], [0.0; 3]);
+        assert!(distance.is_finite());
+        assert!((distance / 1.414_213_5e20 - 1.0).abs() < 1.0e-5);
     }
 
     #[test]

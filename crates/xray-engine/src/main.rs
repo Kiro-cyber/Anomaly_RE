@@ -21,6 +21,7 @@ use xray_net::{ClientSession, HostSession};
 use xray_vfs::VirtualFileSystem;
 
 pub const DEFAULT_COOP_PORT: u16 = 5445;
+const MAX_RENDER_DIMENSION: u32 = 16_384;
 
 /// Parsed command-line launch options for `xray-engine.exe`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,17 +146,23 @@ where
             }
             "--width" => {
                 let val = take_next_arg(&raw, &mut i, arg)?;
-                parsed.width = val
+                let width = val
                     .parse::<u32>()
-                    .map_err(|_| format!("invalid width '{val}'"))?
-                    .max(64);
+                    .map_err(|_| format!("invalid width '{val}'"))?;
+                if width > MAX_RENDER_DIMENSION {
+                    return Err(format!("width must not exceed {MAX_RENDER_DIMENSION} pixels"));
+                }
+                parsed.width = width.max(64);
             }
             "--height" => {
                 let val = take_next_arg(&raw, &mut i, arg)?;
-                parsed.height = val
+                let height = val
                     .parse::<u32>()
-                    .map_err(|_| format!("invalid height '{val}'"))?
-                    .max(64);
+                    .map_err(|_| format!("invalid height '{val}'"))?;
+                if height > MAX_RENDER_DIMENSION {
+                    return Err(format!("height must not exceed {MAX_RENDER_DIMENSION} pixels"));
+                }
+                parsed.height = height.max(64);
             }
             "--no-vsync" | "-novsync" => {
                 parsed.vsync = false;
@@ -222,16 +229,394 @@ pub fn parse_fsgame_layout(fsltx_path: &Path) -> Result<FsLayout, Box<dyn std::e
         let resolved_path = if cols.len() >= 3 {
             let root_tok = cols[2];
             let sub = cols.get(3).copied().unwrap_or("");
-            let base = if root_tok.eq_ignore_ascii_case("$fs_root$") || root_tok.is_empty() {
-                layout.root_dir.clone()
+            let base = if root_tok.is_empty() || root_tok.eq_ignore_ascii_case("$fs_root$") {
+                Some(layout.root_dir.clone())
+            } else if root_tok.eq_ignore_ascii_case("$app_data_root$") {
+                layout.app_data_dir.clone()
+            } else if root_tok.eq_ignore_ascii_case("$game_data$") {
+                layout.game_data_dir.clone()
+            } else if root_tok.starts_with('$') {
+                None
             } else {
-                PathBuf::from(root_tok.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR))
+                let root_path = PathBuf::from(root_tok.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
+                Some(if root_path.is_absolute() { root_path } else { layout.root_dir.join(root_path) })
             };
-            if sub.is_empty() {
-                base
-            } else {
-                base.join(sub.trim_end_matches(['/', '\\']))
+            let Some(base) = base else {
+                continue;
+            };
+            let sub_path = PathBuf::from(sub.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
+            if sub_path.components().any(|component| matches!(component,
+                std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)
+            )) {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
+                    format!("fsgame.ltx path for {key} escapes its configured root")).into());
             }
+            base.join(sub_path)
+        } else {
+            continue;
+        };
+        match key.as_str() {
+            "$fs_root$" if resolved_path.is_dir() => {
+                layout.root_dir = resolved_path;
+            }
+            "$game_data$" if resolved_path.is_dir() => {
+                layout.game_data_dir = Some(resolved_path);
+            }
+            "$app_data_root$" if resolved_path.is_dir() => {
+                layout.app_data_dir = Some(resolved_path);
+            }
+            _ => {}
+        }
+    }
+
+    Ok(layout)
+}
+
+/// Mount `VirtualFileSystem` from `-fsltx` (or `./fsgame.ltx` / cwd fallback).
+pub fn mount_vfs_from_args(args: &LaunchArgs) -> Result<VirtualFileSystem, Box<dyn std::error::Error>> {
+    let fsltx_candidate = match &args.fsltx {
+        Some(p) => p.clone(),
+        None => PathBuf::from("fsgame.ltx"),
+    };
+
+    let layout = if args.fsltx.is_some() || fsltx_candidate.is_file() {
+        parse_fsgame_layout(&fsltx_candidate)?
+    } else {
+        FsLayout {
+            root_dir: env::current_dir()?,
+            game_data_dir: None,
+            app_data_dir: None,
+        }
+    };
+
+    let mut vfs = VirtualFileSystem::mount_game_root(&layout.root_dir)?;
+    if let Some(custom_gd) = &layout.game_data_dir
+        && *custom_gd != layout.root_dir.join("gamedata")
+    {
+        vfs.mount_loose_dir(custom_gd);
+    }
+    if let Some(app_data) = &layout.app_data_dir
+        && app_data.is_dir()
+    {
+        // Allows `savedgames/<name>.scop` stored under Anomaly's `appdata/` to resolve via VFS
+        vfs.mount_loose_dir(app_data);
+    }
+
+    Ok(vfs)
+}
+
+/// Normalize `-level <name>` into a VFS directory path (e.g. `l01_escape` -> `levels\l01_escape`).
+pub fn resolve_level_dir(level_arg: &str) -> String {
+    let cleaned = level_arg.trim().replace('/', "\\");
+    if cleaned.starts_with('$')
+        || cleaned.to_ascii_lowercase().starts_with("levels\\")
+        || cleaned.contains('\\')
+    {
+        cleaned
+    } else {
+        format!("levels\\{cleaned}")
+    }
+}
+
+/// Candidate VFS paths to check for `-save <name>`.
+pub fn resolve_save_vpath(vfs: &VirtualFileSystem, save_arg: &str) -> Option<String> {
+    let cleaned = save_arg.trim().replace('/', "\\");
+    let mut candidates = vec![cleaned.clone()];
+    if !cleaned.to_ascii_lowercase().ends_with(".scop") {
+        candidates.push(format!("{cleaned}.scop"));
+    }
+    if !cleaned.to_ascii_lowercase().contains("savedgames\\") {
+        candidates.push(format!("savedgames\\{cleaned}"));
+        if !cleaned.to_ascii_lowercase().ends_with(".scop") {
+            candidates.push(format!("savedgames\\{cleaned}.scop"));
+        }
+    }
+
+    candidates.into_iter().find(|c| vfs.exists(c))
+}
+
+/// Parse `-connect <ip[:port]>` into a [`SocketAddr`] (defaults to port `5445`).
+pub fn parse_connect_addr(raw: &str) -> Result<SocketAddr, String> {
+    let trimmed = raw.trim();
+    if let Ok(addr) = trimmed.parse::<SocketAddr>() {
+        return Ok(addr);
+    }
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return Ok(SocketAddr::new(ip, DEFAULT_COOP_PORT));
+    }
+    let with_port = if trimmed.contains(':') {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}:{DEFAULT_COOP_PORT}")
+    };
+    with_port
+        .to_socket_addrs()
+        .map_err(|e| format!("failed to resolve connect address '{trimmed}': {e}"))?
+        .next()
+        .ok_or_else(|| format!("no socket address found for '{trimmed}'"))
+}
+
+fn run_engine(args: LaunchArgs) -> Result<(), Box<dyn std::error::Error>> {
+    if args.show_help {
+        print_usage();
+        return Ok(());
+    }
+
+    let vfs = Arc::new(mount_vfs_from_args(&args)?);
+
+    let config = EngineConfig {
+        window: WindowConfig {
+            title: "S.T.A.L.K.E.R.: Anomaly".to_string(),
+            width: args.width,
+            height: args.height,
+            visible: !args.headless,
+        },
+        vsync: args.vsync,
+        ..Default::default()
+    };
+
+    let preferences = env::var_os("LOCALAPPDATA")
+        .map(|dir| PathBuf::from(dir).join("X-Ray Anomaly").join("extras.ltx"));
+    let mut runtime = EngineRuntime::new_with_preferences(config, !args.headless, preferences.as_deref())?;
+    if !args.headless && args.level.is_none() && args.save.is_none()
+        && args.connect.is_none() && args.host_port.is_none()
+    {
+        runtime.attach_title_vfs(Arc::clone(&vfs));
+    } else {
+        runtime.attach_vfs(Arc::clone(&vfs));
+    }
+    if let Some(path) = preferences {
+        runtime.load_extras_preferences(path);
+    }
+    eprintln!("[engine] Runtime initialized (headless: {})", args.headless);
+
+    if let Some(connect_raw) = &args.connect {
+        let addr = parse_connect_addr(connect_raw)?;
+        let use_ipv6 = addr.is_ipv6();
+        let client = ClientSession::connect(addr, 0x4D4F_4E4F, &args.nickname, use_ipv6)?;
+        runtime.attach_network(NetworkSession::Client(client));
+    } else if let Some(host_port) = args.host_port {
+        let host = HostSession::new(host_port, false)?;
+        runtime.attach_network(NetworkSession::Host(host));
+    }
+
+    let save_vpath = args
+        .save
+        .as_deref()
+        .and_then(|s| resolve_save_vpath(&vfs, s));
+
+    if args.save.is_some() && save_vpath.is_none() {
+        return Err(format!(
+            "requested savegame '{}' was not found in mounted VFS",
+            args.save.as_deref().unwrap_or_default()
+        )
+        .into());
+    }
+
+    if args.level.is_some() || save_vpath.is_some() {
+        runtime.start_game_from_vfs(&vfs, args.level.as_deref().map(resolve_level_dir), save_vpath.as_deref())?;
+    } else if !args.headless && runtime.network.is_none() {
+        runtime.show_main_menu();
+    }
+
+    if let Some(max_frames) = args.max_frames {
+        eprintln!("[engine] Stepping max {} frames...", max_frames);
+        let profile_start = std::time::Instant::now();
+        let mut frame_count = 0usize;
+        let mut total_frame_duration = std::time::Duration::ZERO;
+        let mut max_frame_duration = std::time::Duration::ZERO;
+
+        for _ in 0..max_frames {
+            let f_start = std::time::Instant::now();
+            if !runtime.step_frame()? {
+                break;
+            }
+            let f_dur = f_start.elapsed();
+            frame_count += 1;
+            total_frame_duration += f_dur;
+            if f_dur > max_frame_duration {
+                max_frame_duration = f_dur;
+            }
+        }
+        if let Some(r) = &mut runtime.renderer {
+            r.wait_for_gpu()?;
+        }
+        let total_wall = profile_start.elapsed();
+        let avg_ms = if frame_count > 0 {
+            total_frame_duration.as_secs_f64() * 1000.0 / frame_count as f64
+        } else {
+            0.0
+        };
+        let fps = if avg_ms > 0.0 { 1000.0 / avg_ms } else { 0.0 };
+        println!(
+            "[profile] Stepped {} frames in {:.2?}: avg {:.2} ms/frame ({:.1} FPS), max frame {:.2} ms",
+            frame_count,
+            total_wall,
+            avg_ms,
+            fps,
+            max_frame_duration.as_secs_f64() * 1000.0
+        );
+        if let Some(rb) = &runtime.render_bridge {
+            println!("[profile] Last frame stats: {:?}", rb.last_stats);
+        }
+        return Ok(());
+    }
+
+    runtime.run()
+}
+
+fn main() {
+    let cli: Vec<String> = env::args().skip(1).collect();
+    let args = match parse_args(cli) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("xray-engine: {err}\n");
+            print_usage();
+            std::process::exit(2);
+        }
+    };
+
+    if let Err(err) = run_engine(args) {
+        eprintln!("xray-engine fatal error: {err}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn cli_rejects_dimensions_beyond_dx12_texture_limit() {
+        assert!(parse_args(["--width", "16385"]).is_err());
+        assert!(parse_args(["--height", "4294967295"]).is_err());
+        assert_eq!(parse_args(["--width", "1"]).unwrap().width, 64);
+    }
+
+    #[test]
+    fn test_cli_arg_parsing_xray_flags() {
+        let args = parse_args([
+            "-fsltx",
+            "D:\\Anomaly\\fsgame.ltx",
+            "-level",
+            "l01_escape",
+            "-save",
+            "quicksave",
+            "-connect",
+            "192.168.1.42:5445",
+            "--no-vsync",
+            "--width",
+            "1920",
+            "--height",
+            "1080",
+        ])
+        .expect("parse valid flags");
+
+        assert_eq!(args.fsltx, Some(PathBuf::from("D:\\Anomaly\\fsgame.ltx")));
+        assert_eq!(args.level.as_deref(), Some("l01_escape"));
+        assert_eq!(args.save.as_deref(), Some("quicksave"));
+        assert_eq!(args.connect.as_deref(), Some("192.168.1.42:5445"));
+        assert!(!args.vsync);
+        assert_eq!(args.width, 1920);
+        assert_eq!(args.height, 1080);
+
+        assert_eq!(resolve_level_dir("l01_escape"), "levels\\l01_escape");
+        assert_eq!(
+            resolve_level_dir("$game_levels$/l05_bar"),
+            "$game_levels$\\l05_bar"
+        );
+
+        assert_eq!(
+            parse_connect_addr("127.0.0.1").unwrap(),
+            "127.0.0.1:5445".parse().unwrap()
+        );
+        assert_eq!(
+            parse_connect_addr("10.0.0.8:7777").unwrap(),
+            "10.0.0.8:7777".parse().unwrap()
+        );
+    }
+
+    #[test]
+    fn test_parse_fsgame_ltx_rejects_parent_path_escape() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xray_fsltx_escape_{nonce}"));
+        fs::create_dir_all(&root).unwrap();
+        let fsltx = root.join("fsgame.ltx");
+        fs::write(
+            &fsltx,
+            "$game_data$ = false | true | $fs_root$ | ..\\outside\\gamedata\\\n",
+        ).unwrap();
+        assert!(parse_fsgame_layout(&fsltx).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_parse_fsgame_ltx_mounts_custom_paths() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xray_fsltx_test_{nonce}"));
+        let custom_gd = root.join("custom_gd");
+        let appdata = root.join("appdata");
+        let saves = appdata.join("savedgames");
+        fs::create_dir_all(&custom_gd).unwrap();
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("falcon_coop.scop"), b"SAVE").unwrap();
+
+        let fsltx = root.join("fsgame.ltx");
+        fs::write(
+            &fsltx,
+            "$app_data_root$ = false | true | $fs_root$ | appdata\\\n\
+             $game_data$     = false | true | $fs_root$ | custom_gd\\\n",
+        )
+        .unwrap();
+
+        let args = LaunchArgs {
+            fsltx: Some(fsltx.clone()),
+            ..Default::default()
+        };
+        let vfs = mount_vfs_from_args(&args).expect("mount vfs via fsgame.ltx");
+        assert_eq!(
+            resolve_save_vpath(&vfs, "falcon_coop").as_deref(),
+            Some("savedgames\\falcon_coop.scop")
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+) {
+                None
+            } else {
+                let root_path = PathBuf::from(root_tok.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
+                Some(if root_path.is_absolute() {
+                    root_path
+                } else {
+                    layout.root_dir.join(root_path)
+                })
+            };
+            let Some(base) = base else {
+                continue;
+            };
+            let sub_path = PathBuf::from(sub.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
+            if sub_path.components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            }) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("fsgame.ltx path for {key} escapes its configured root"),
+                ).into());
+            }
+            base.join(sub_path)
         } else {
             continue;
         };
@@ -467,6 +852,13 @@ fn main() {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn cli_rejects_dimensions_beyond_dx12_texture_limit() {
+        assert!(parse_args(["--width", "16385"]).is_err());
+        assert!(parse_args(["--height", "4294967295"]).is_err());
+        assert_eq!(parse_args(["--width", "1"]).unwrap().width, 64);
+    }
 
     #[test]
     fn test_cli_arg_parsing_xray_flags() {

@@ -217,12 +217,15 @@ impl LevelGraph {
         }
         let guid = [cur.read_u64()?, cur.read_u64()?];
 
-        let row_length = (((box_aabb.max[2] - box_aabb.min[2]) / cell_size) + EPS_L + 1.5)
-            .floor()
-            .max(1.0) as u32;
-        let column_length = (((box_aabb.max[0] - box_aabb.min[0]) / cell_size) + EPS_L + 1.5)
-            .floor()
-            .max(1.0) as u32;
+        let grid_dimension = |extent: f64| -> Result<u32, FormatError> {
+            let cells = (extent / (cell_size as f64) + EPS_L as f64 + 1.5).floor().max(1.0);
+            if !cells.is_finite() || cells > u32::MAX as f64 {
+                return Err(FormatError::InvalidValue("level.ai grid dimension exceeds u32"));
+            }
+            Ok(cells as u32)
+        };
+        let row_length = grid_dimension(box_aabb.max[2] as f64 - box_aabb.min[2] as f64)?;
+        let column_length = grid_dimension(box_aabb.max[0] as f64 - box_aabb.min[0] as f64)?;
 
         let header = AiGraphHeader {
             version,
@@ -235,13 +238,14 @@ impl LevelGraph {
             column_length,
         };
 
+        let record_size = if version == XRAI_CURRENT_VERSION { 23 } else { 25 };
+        let need = (vertex_count as usize)
+            .checked_mul(record_size)
+            .ok_or(FormatError::UnexpectedEof)?;
+        let raw_vertices = cur.read_bytes(need)?;
         let mut vertices = Vec::with_capacity(vertex_count as usize);
         if version == XRAI_CURRENT_VERSION {
-            let need = (vertex_count as usize)
-                .checked_mul(23)
-                .ok_or(FormatError::UnexpectedEof)?;
-            let raw = cur.read_bytes(need)?;
-            for rec in raw.as_chunks::<23>().0 {
+            for rec in raw_vertices.as_chunks::<23>().0 {
                 let d = &rec[0..12];
                 let links = [
                     normalize_link(read_u32_le_unaligned(d, 0) & 0x007F_FFFF, INVALID_AI_LINK_V10),
@@ -275,11 +279,7 @@ impl LevelGraph {
                 });
             }
         } else {
-            let need = (vertex_count as usize)
-                .checked_mul(25)
-                .ok_or(FormatError::UnexpectedEof)?;
-            let raw = cur.read_bytes(need)?;
-            for rec in raw.as_chunks::<25>().0 {
+            for rec in raw_vertices.as_chunks::<25>().0 {
                 let d = &rec[0..13];
                 let mut links = [INVALID_AI_VERTEX; 4];
                 for (i, slot) in links.iter_mut().enumerate() {
@@ -306,6 +306,14 @@ impl LevelGraph {
             }
         }
 
+        if vertices.iter().flat_map(|vertex| vertex.links).any(|link| {
+            link != INVALID_AI_VERTEX && link >= vertex_count
+        }) {
+            return Err(FormatError::InvalidValue(
+                "level.ai contains a link outside the vertex array",
+            ));
+        }
+
         Ok(Self { header, vertices })
     }
 
@@ -325,38 +333,68 @@ impl LevelGraph {
 
     /// Evaluate vertical height `y` on AI node `id`'s tangent plane at world `(x, z)`.
     pub fn vertex_plane_y(&self, id: u32, x: f32, z: f32) -> Option<f32> {
+        if !x.is_finite() || !z.is_finite() {
+            return None;
+        }
         let v = self.vertices.get(id as usize)?;
         let p = v.world_position(&self.header);
         let n = pv_decompress_normal(v.plane);
+        if !p.iter().all(|value| value.is_finite()) {
+            return None;
+        }
         if n[1].abs() <= 1e-6 {
             return Some(p[1]);
         }
         // Plane passes through p with normal n: n.(q - p) = 0 => n_y*(y - p_y) = -(n_x*(x - p_x) + n_z*(z - p_z))
         let dy = -(n[0] * (x - p[0]) + n[2] * (z - p[2])) / n[1];
-        Some(p[1] + dy)
+        let y = p[1] + dy;
+        y.is_finite().then_some(y)
     }
 
     /// Quantize a world `(x, z)` into an `xz` grid key.
     pub fn quantize_xz(&self, pos: [f32; 3]) -> Option<u32> {
-        if pos[0] < self.header.box_aabb.min[0] - self.header.cell_size * 0.5
-            || pos[0] > self.header.box_aabb.max[0] + self.header.cell_size * 0.5
-            || pos[2] < self.header.box_aabb.min[2] - self.header.cell_size * 0.5
-            || pos[2] > self.header.box_aabb.max[2] + self.header.cell_size * 0.5
+        if !pos[0].is_finite() || !pos[2].is_finite() {
+            return None;
+        }
+
+        // Use f64 intermediates: valid u32 grid dimensions do not necessarily fit i32,
+        // and float-to-int casts would otherwise silently saturate invalid coordinates.
+        let cell_size = f64::from(self.header.cell_size);
+        let min_x = f64::from(self.header.box_aabb.min[0]);
+        let min_z = f64::from(self.header.box_aabb.min[2]);
+        let half_cell = cell_size * 0.5;
+        let x = f64::from(pos[0]);
+        let z = f64::from(pos[2]);
+        if x < min_x - half_cell
+            || x > f64::from(self.header.box_aabb.max[0]) + half_cell
+            || z < min_z - half_cell
+            || z > f64::from(self.header.box_aabb.max[2]) + half_cell
         {
             return None;
         }
-        let gx = ((pos[0] - self.header.box_aabb.min[0]) / self.header.cell_size + 0.5).floor()
-            as i32;
-        let gz = ((pos[2] - self.header.box_aabb.min[2]) / self.header.cell_size + 0.5).floor()
-            as i32;
-        if gx < 0 || gz < 0 || gz >= self.header.row_length as i32 {
+
+        let gx = ((x - min_x) / cell_size + 0.5).floor();
+        let gz = ((z - min_z) / cell_size + 0.5).floor();
+        if !gx.is_finite()
+            || !gz.is_finite()
+            || gx < 0.0
+            || gz < 0.0
+            || gx >= f64::from(self.header.column_length)
+            || gz >= f64::from(self.header.row_length)
+        {
             return None;
         }
-        Some((gx as u32) * self.header.row_length + (gz as u32))
+
+        (gx as u32)
+            .checked_mul(self.header.row_length)?
+            .checked_add(gz as u32)
     }
 
     /// Locate an AI vertex covering `(pos.x, pos.z)` (picking closest `y` among multi-floor matches).
     pub fn find_vertex_by_position(&self, pos: [f32; 3]) -> Option<u32> {
+        if !pos.iter().all(|value| value.is_finite()) {
+            return None;
+        }
         let target_xz = self.quantize_xz(pos)?;
         let mut first = self.vertices.partition_point(|v| v.xz < target_xz);
 
@@ -392,13 +430,19 @@ impl LevelGraph {
 
     /// Find the closest AI vertex in 3D Euclidean distance.
     pub fn nearest_vertex(&self, pos: [f32; 3]) -> Option<u32> {
+        if !pos.iter().all(|value| value.is_finite()) {
+            return None;
+        }
         let mut best = None;
-        let mut best_dist_sq = f32::INFINITY;
+        let mut best_dist_sq = f64::INFINITY;
         for (idx, v) in self.vertices.iter().enumerate() {
             let p = v.world_position(&self.header);
-            let dx = p[0] - pos[0];
-            let dy = p[1] - pos[1];
-            let dz = p[2] - pos[2];
+            if !p.iter().all(|value| value.is_finite()) {
+                continue;
+            }
+            let dx = f64::from(p[0]) - f64::from(pos[0]);
+            let dy = f64::from(p[1]) - f64::from(pos[1]);
+            let dz = f64::from(p[2]) - f64::from(pos[2]);
             let d2 = dx * dx + dy * dy + dz * dz;
             if d2 < best_dist_sq {
                 best_dist_sq = d2;
@@ -1976,7 +2020,8 @@ impl LevelCrossTable {
         let mut cur = ByteCursor::new(bytes);
         let version = cur.read_u32()?;
         let level_vertex_count = cur.read_u32()?;
-        let game_vertex_count = cur.read_u32()? as u16;
+        let game_vertex_count = u16::try_from(cur.read_u32()?)
+            .map_err(|_| FormatError::InvalidValue("cross-table game vertex count exceeds u16"))?;
         let level_guid = [cur.read_u64()?, cur.read_u64()?];
         let game_guid = [cur.read_u64()?, cur.read_u64()?];
         Ok(CrossTableHeader {
@@ -1999,6 +2044,11 @@ impl LevelCrossTable {
         for rec in bytes[..need].as_chunks::<6>().0 {
             let game_vertex_id = u16::from_le_bytes([rec[0], rec[1]]);
             let distance = f32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]);
+            if !distance.is_finite() || distance < 0.0 {
+                return Err(FormatError::InvalidValue(
+                    "cross-table distance must be finite and non-negative",
+                ));
+            }
             cells.push(CrossTableCell {
                 game_vertex_id,
                 distance,
@@ -2540,6 +2590,26 @@ impl GameGraph {
 }
 
 #[cfg(test)]
+mod level_graph_count_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_huge_vertex_count_before_reserving_memory() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&XRAI_CURRENT_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        for value in [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        assert!(LevelGraph::parse(&bytes).is_err());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::chunk::ChunkWriter;
@@ -2633,6 +2703,165 @@ mod tests {
         assert_eq!(lg.find_vertex_by_position(pos1), Some(1));
         assert_eq!(lg.find_path_astar(0, 2), Some(vec![0, 1, 2]));
         assert!((lg.vertex_plane_y(1, 3.0, 1.0).unwrap() - pos1[1]).abs() < 0.05);
+    }
+
+    #[test]
+    fn cross_table_rejects_non_finite_and_negative_distances() {
+        for distance in [f32::NAN, f32::INFINITY, -1.0] {
+            let mut raw = Vec::new();
+            raw.extend_from_slice(&9u32.to_le_bytes());
+            raw.extend_from_slice(&1u32.to_le_bytes());
+            raw.extend_from_slice(&3u32.to_le_bytes());
+            raw.extend_from_slice(&1u64.to_le_bytes());
+            raw.extend_from_slice(&2u64.to_le_bytes());
+            raw.extend_from_slice(&3u64.to_le_bytes());
+            raw.extend_from_slice(&4u64.to_le_bytes());
+            raw.extend_from_slice(&0u16.to_le_bytes());
+            raw.extend_from_slice(&distance.to_le_bytes());
+
+            assert!(matches!(
+                LevelCrossTable::parse_raw(&raw),
+                Err(FormatError::InvalidValue(
+                    "cross-table distance must be finite and non-negative"
+                ))
+            ));
+        }
+    }
+
+    #[test]
+    fn nearest_vertex_uses_wide_distance_math_for_large_finite_coordinates() {
+        let graph = LevelGraph {
+            header: AiGraphHeader {
+                version: XRAI_CURRENT_VERSION,
+                vertex_count: 2,
+                cell_size: f32::MAX,
+                factor_y: 1.0,
+                box_aabb: OgfBBox {
+                    min: [-f32::MAX, 0.0, 0.0],
+                    max: [f32::MAX, 1.0, 0.0],
+                },
+                guid: [0, 0],
+                row_length: 1,
+                column_length: 2,
+            },
+            vertices: vec![
+                AiVertex {
+                    links: [INVALID_AI_VERTEX; 4],
+                    cover_high: 0,
+                    cover_low: 0,
+                    plane: 0,
+                    xz: 0,
+                    y: 0,
+                },
+                AiVertex {
+                    links: [INVALID_AI_VERTEX; 4],
+                    cover_high: 0,
+                    cover_low: 0,
+                    plane: 0,
+                    xz: 1,
+                    y: 0,
+                },
+            ],
+        };
+
+        assert_eq!(graph.nearest_vertex([f32::MAX, 0.0, 0.0]), Some(1));
+    }
+
+    #[test]
+    fn spatial_queries_reject_non_finite_positions_and_overflowed_plane_results() {
+        let graph = LevelGraph {
+            header: AiGraphHeader {
+                version: XRAI_CURRENT_VERSION,
+                vertex_count: 1,
+                cell_size: 1.0,
+                factor_y: 1.0,
+                box_aabb: OgfBBox {
+                    min: [0.0, 0.0, 0.0],
+                    max: [1.0, 1.0, 1.0],
+                },
+                guid: [0, 0],
+                row_length: 2,
+                column_length: 2,
+            },
+            vertices: vec![AiVertex {
+                links: [INVALID_AI_VERTEX; 4],
+                cover_high: 0,
+                cover_low: 0,
+                plane: pv_compress_normal([1.0, 1.0, 1.0]),
+                xz: 0,
+                y: 0,
+            }],
+        };
+
+        assert_eq!(graph.vertex_plane_y(0, f32::NAN, 0.0), None);
+        assert_eq!(graph.vertex_plane_y(0, 0.0, f32::INFINITY), None);
+        assert_eq!(graph.vertex_plane_y(0, f32::MAX, f32::MAX), None);
+        assert_eq!(graph.find_vertex_by_position([0.0, f32::NAN, 0.0]), None);
+        assert_eq!(graph.nearest_vertex([f32::INFINITY, 0.0, 0.0]), None);
+        assert_eq!(graph.nearest_vertex([0.0, f32::NAN, 0.0]), None);
+    }
+
+    #[test]
+    fn quantize_xz_rejects_non_finite_positions_and_supports_wide_grid_dimensions() {
+        let graph = LevelGraph {
+            header: AiGraphHeader {
+                version: XRAI_CURRENT_VERSION,
+                vertex_count: 0,
+                cell_size: 1.0,
+                factor_y: 1.0,
+                box_aabb: OgfBBox {
+                    min: [0.0, 0.0, 0.0],
+                    max: [1.0, 1.0, 1.0],
+                },
+                guid: [0, 0],
+                row_length: i32::MAX as u32 + 1,
+                column_length: 2,
+            },
+            vertices: Vec::new(),
+        };
+
+        assert_eq!(graph.quantize_xz([0.0, 0.0, 0.0]), Some(0));
+        // Exercise the upper valid X/Z cell and an index larger than i32::MAX.
+        assert_eq!(
+            graph.quantize_xz([1.0, 0.0, 1.0]),
+            Some(i32::MAX as u32 + 2)
+        );
+        assert_eq!(graph.quantize_xz([f32::NAN, 0.0, 0.0]), None);
+        assert_eq!(graph.quantize_xz([0.0, 0.0, f32::INFINITY]), None);
+        // A mathematically valid coordinate whose flattened index exceeds u32 is rejected.
+        let overflowing = LevelGraph {
+            header: AiGraphHeader {
+                column_length: 3,
+                box_aabb: OgfBBox {
+                    min: [0.0, 0.0, 0.0],
+                    max: [2.0, 1.0, 0.0],
+                },
+                ..graph.header.clone()
+            },
+            vertices: Vec::new(),
+        };
+        assert_eq!(overflowing.quantize_xz([2.0, 0.0, 0.0]), None);
+        assert_eq!(graph.quantize_xz([2.0, 0.0, 0.0]), None);
+    }
+
+    #[test]
+    fn rejects_level_ai_links_outside_vertex_array() {
+        for version in [XRAI_CURRENT_VERSION, XRAI_LARGE_VERSION] {
+            let mut bytes = Vec::new();
+            write_ai_header(&mut bytes, version, 1, 1.0);
+            let invalid_links = [1, INVALID_AI_VERTEX, INVALID_AI_VERTEX, INVALID_AI_VERTEX];
+            if version == XRAI_CURRENT_VERSION {
+                bytes.extend_from_slice(&pack_links_v10(invalid_links));
+                bytes.extend_from_slice(&[0u8; 11]);
+            } else {
+                bytes.extend_from_slice(&pack_links_v13(invalid_links));
+                bytes.extend_from_slice(&[0u8; 12]);
+            }
+            assert!(matches!(
+                LevelGraph::parse(&bytes),
+                Err(FormatError::InvalidValue("level.ai contains a link outside the vertex array"))
+            ));
+        }
     }
 
     #[test]

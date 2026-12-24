@@ -342,7 +342,12 @@ impl XRayArchive {
         if stored.len() != entry.compressed_size as usize {
             return Err(VfsError::CorruptedData);
         }
-        let mut output = vec![0u8; entry.uncompressed_size as usize];
+        let output_len = entry.uncompressed_size as usize;
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(output_len)
+            .map_err(|err| VfsError::Io(format!("cannot allocate archive entry buffer: {err}")))?;
+        output.resize(output_len, 0);
 
         if entry.compressed_size == entry.uncompressed_size {
             output.copy_from_slice(stored);

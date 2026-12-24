@@ -25,7 +25,7 @@ impl Default for TransportConfig {
 /// A non-blocking UDP socket wrapper tailored for peer-to-peer co-op communication.
 pub struct UdpTransport {
     socket: UdpSocket,
-    recv_buf: [u8; MAX_PACKET_SIZE],
+    recv_buf: [u8; MAX_PACKET_SIZE + 1],
 }
 
 impl UdpTransport {
@@ -44,12 +44,15 @@ impl UdpTransport {
 
         Ok(Self {
             socket,
-            recv_buf: [0u8; MAX_PACKET_SIZE],
+            recv_buf: [0u8; MAX_PACKET_SIZE + 1],
         })
     }
 
     /// Sends a raw byte payload to the target peer address.
     pub fn send_to(&self, data: &[u8], target: SocketAddr) -> io::Result<usize> {
+        if data.len() > MAX_PACKET_SIZE {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "UDP packet exceeds maximum size"));
+        }
         self.socket.send_to(data, target)
     }
 
@@ -59,7 +62,8 @@ impl UdpTransport {
     /// or `Ok(None)` if no packet was available in non-blocking mode.
     pub fn poll_recv(&mut self) -> io::Result<Option<(&[u8], SocketAddr)>> {
         match self.socket.recv_from(&mut self.recv_buf) {
-            Ok((len, addr)) => Ok(Some((&self.recv_buf[..len], addr))),
+            Ok((len, addr)) if len <= MAX_PACKET_SIZE => Ok(Some((&self.recv_buf[..len], addr))),
+            Ok(_) => Ok(None),
             Err(ref e) if e.kind() == ErrorKind::WouldBlock => Ok(None),
             Err(e) => Err(e),
         }
@@ -88,6 +92,16 @@ impl UdpTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn send_to_rejects_datagrams_larger_than_receive_limit() {
+        let transport = UdpTransport::bind(TransportConfig::default())
+            .expect("failed to bind UDP transport");
+        let target: SocketAddr = "[::1]:9".parse().unwrap();
+        let oversized = vec![0u8; MAX_PACKET_SIZE + 1];
+        let error = transport.send_to(&oversized, target).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn test_udp_transport_loopback_ipv6() {

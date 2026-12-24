@@ -4,7 +4,7 @@ use crate::ffi::{
     XR_DX12_ERR_INVALID_STATE, XR_DX12_ERR_NULL_PTR, XR_DX12_ERR_PANIC, XR_DX12_OK,
 };
 use crate::geometry::PushDrawConstants;
-use crate::geometry_abi::{CameraConstants, MeshHandle, indices_in_bounds, mesh_byte_sizes};
+use crate::geometry_abi::{CameraConstants, MeshHandle, indices_in_bounds, mesh_byte_sizes, vertices_are_finite};
 use crate::renderer::Dx12Renderer;
 use std::ffi::c_void;
 use std::panic::catch_unwind;
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn xr_dx12_create_mesh(
         };
         let vertices = unsafe { std::slice::from_raw_parts(vertices.cast::<u8>(), vertex_bytes) };
         let indices = unsafe { std::slice::from_raw_parts(indices.cast::<u8>(), index_bytes) };
-        if !indices_in_bounds(indices, idx_format, vert_count) {
+        if !vertices_are_finite(vertices) || !indices_in_bounds(indices, idx_format, vert_count) {
             return XR_DX12_ERR_INVALID_ARGUMENT;
         }
         let r = unsafe { &mut *renderer };
@@ -97,6 +97,9 @@ pub unsafe extern "C" fn xr_dx12_update_camera(
             return XR_DX12_ERR_NULL_PTR;
         }
         let constants = unsafe { camera_constants_ptr.read_unaligned() };
+        if !constants.is_finite() {
+            return XR_DX12_ERR_INVALID_ARGUMENT;
+        }
         let r = unsafe { &mut *renderer };
         match r.geometry.update_camera(&r.device_ctx.device, &constants) {
             Ok(()) => XR_DX12_OK,

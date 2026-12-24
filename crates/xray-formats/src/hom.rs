@@ -591,12 +591,22 @@ impl HomMesh {
         }
 
         let count = chunk.len() / HOM_POLY_SIZE;
+        if count > u32::MAX as usize {
+            return Err(FormatError::InvalidValue(
+                "level.hom triangle count exceeds the u32 index space",
+            ));
+        }
         let mut raw = Vec::with_capacity(count);
         let mut cur = ByteCursor::new(&chunk);
         for _ in 0..count {
             let v0 = cur.read_f32_3()?;
             let v1 = cur.read_f32_3()?;
             let v2 = cur.read_f32_3()?;
+            if v0.iter().chain(v1.iter()).chain(v2.iter()).any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue(
+                    "level.hom triangle contains non-finite vertex data",
+                ));
+            }
             let flags = cur.read_u32()?;
             raw.push((v0, v1, v2, flags));
         }
@@ -1202,7 +1212,16 @@ impl OccRasterizer {
 
     /// Test a normalized `[0..1]` screen rect against `depth_0` (`occRasterizer::test`).
     pub fn test_rect(&self, _x0: f32, _y0: f32, _x1: f32, _y1: f32, _z: f32) -> bool {
-        let z = df_2_s32_up(_z) + 1;
+        // Invalid projections must remain visible: HOM is a conservative occlusion test.
+        if [_x0, _y0, _x1, _y1, _z]
+            .iter()
+            .any(|value| !value.is_finite())
+        {
+            return true;
+        }
+        let Some(z) = df_2_s32_up(_z).checked_add(1) else {
+            return true;
+        };
         let dim = OCC_DIM_0 as i32;
         let x0 = ((_x0 * OCC_DIM_0 as f32 + 0.5).floor() as i32).clamp(0, dim - 1) as usize;
         let x1 = ((_x1 * OCC_DIM_0 as f32 + 0.5).floor() as i32).clamp(x0 as i32, dim - 1) as usize;
@@ -1650,5 +1669,36 @@ mod tests {
         assert_eq!(occ_frustum.planes.len(), 4);
         assert!(occ_frustum.test_sphere([0.0, 0.0, 8.0], 0.5));
         assert!(!occ_frustum.test_sphere([0.0, 0.0, 3.0], 0.5));
+    }
+}
+
+
+#[cfg(test)]
+mod parser_input_safety_tests {
+    use super::*;
+    use crate::chunk::ChunkWriter;
+
+    #[test]
+    fn test_rect_keeps_invalid_and_overflowing_projections_visible() {
+        let rasterizer = HomRasterizer::new();
+        assert!(rasterizer.test_rect(f32::NAN, 0.0, 1.0, 1.0, 0.5));
+        assert!(rasterizer.test_rect(0.0, 0.0, 1.0, 1.0, f32::INFINITY));
+        assert!(rasterizer.test_rect(0.0, 0.0, 1.0, 1.0, f32::MAX));
+    }
+
+    #[test]
+    fn rejects_non_finite_hom_triangle_vertices() {
+        let mut triangle = Vec::new();
+        for value in [
+            f32::NAN, 0.0, 0.0,
+            1.0, 0.0, 0.0,
+            0.0, 1.0, 0.0,
+        ] {
+            triangle.extend_from_slice(&value.to_le_bytes());
+        }
+        triangle.extend_from_slice(&0u32.to_le_bytes());
+        let mut writer = ChunkWriter::new();
+        writer.write_chunk(1, &triangle);
+        assert!(HomMesh::parse(&writer.into_bytes()).is_err());
     }
 }

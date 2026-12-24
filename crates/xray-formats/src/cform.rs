@@ -154,7 +154,15 @@ impl CformModel {
         vertices: Vec<[f32; 3]>,
         triangles: Vec<CformTriangle>,
     ) -> Result<Self, FormatError> {
-        let vcount = vertices.len() as u32;
+        if vertices.iter().flatten().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "CFORM vertex contains a non-finite position",
+            ));
+        }
+        let vcount = u32::try_from(vertices.len())
+            .map_err(|_| FormatError::InvalidValue("CFORM vertex count exceeds u32"))?;
+        let face_count = u32::try_from(triangles.len())
+            .map_err(|_| FormatError::InvalidValue("CFORM face count exceeds u32"))?;
         for tri in &triangles {
             if tri.verts.iter().any(|&v| v >= vcount) {
                 return Err(FormatError::InvalidValue(
@@ -184,7 +192,7 @@ impl CformModel {
             header: CformHeader {
                 version: CFORM_CURRENT_VERSION,
                 vert_count: vcount,
-                face_count: triangles.len() as u32,
+                face_count,
                 aabb,
             },
             vertices,
@@ -475,7 +483,11 @@ impl<'a> CformBvh<'a> {
         options: RaycastOptions,
     ) -> Vec<RaycastHit> {
         let mut results = Vec::new();
-        if self.nodes.is_empty() || max_range <= 0.0 {
+        if self.nodes.is_empty()
+            || !max_range.is_finite()
+            || max_range <= 0.0
+            || origin.iter().chain(dir.iter()).any(|value| !value.is_finite())
+        {
             return results;
         }
 
@@ -591,7 +603,10 @@ impl<'a> CformBvh<'a> {
         only_first: bool,
     ) -> Vec<BoxQueryHit> {
         let mut results = Vec::new();
-        if self.nodes.is_empty() {
+        if self.nodes.is_empty()
+            || center.iter().chain(half_extents.iter()).any(|value| !value.is_finite())
+            || half_extents.iter().any(|value| *value < 0.0)
+        {
             return results;
         }
 
@@ -605,6 +620,13 @@ impl<'a> CformBvh<'a> {
             center[1] + half_extents[1],
             center[2] + half_extents[2],
         ];
+        if qmin
+            .iter()
+            .chain(qmax.iter())
+            .any(|value| !value.is_finite())
+        {
+            return results;
+        }
 
         let mut stack = Vec::with_capacity(64);
         stack.push(0u32);
@@ -876,7 +898,21 @@ pub fn classify_sphere_triangle(
     p1: [f32; 3],
     p2: [f32; 3],
 ) -> SphereTriResult {
+    if !radius.is_finite()
+        || radius < 0.0
+        || center
+            .iter()
+            .chain(p0.iter())
+            .chain(p1.iter())
+            .chain(p2.iter())
+            .any(|value| !value.is_finite())
+    {
+        return SphereTriResult::None;
+    }
     let f_r_sqr = radius * radius;
+    if !f_r_sqr.is_finite() {
+        return SphereTriResult::None;
+    }
     let e0 = sub(p1, p0);
     let e1 = sub(p2, p0);
     let k_v0mc = sub(p0, center);
@@ -931,6 +967,16 @@ fn ray_triangle_xray(
     p2: [f32; 3],
     cull: bool,
 ) -> Option<(f32, f32, f32)> {
+    if origin
+        .iter()
+        .chain(dir.iter())
+        .chain(p0.iter())
+        .chain(p1.iter())
+        .chain(p2.iter())
+        .any(|value| !value.is_finite())
+    {
+        return None;
+    }
     const EPS: f32 = 1e-6;
     let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
     let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
@@ -952,7 +998,12 @@ fn ray_triangle_xray(
             return None;
         }
         let inv_det = 1.0 / det;
-        Some((dot(e2, qvec) * inv_det, u * inv_det, v * inv_det))
+        let hit = (dot(e2, qvec) * inv_det, u * inv_det, v * inv_det);
+        if hit.0.is_finite() && hit.1.is_finite() && hit.2.is_finite() {
+            Some(hit)
+        } else {
+            None
+        }
     } else {
         if det.abs() < EPS {
             return None;
@@ -968,7 +1019,12 @@ fn ray_triangle_xray(
         if v < 0.0 || (u + v) > 1.0 {
             return None;
         }
-        Some((dot(e2, qvec) * inv_det, u, v))
+        let range = dot(e2, qvec) * inv_det;
+        if range.is_finite() && u.is_finite() && v.is_finite() {
+            Some((range, u, v))
+        } else {
+            None
+        }
     }
 }
 
@@ -991,6 +1047,17 @@ pub fn triangle_aabb_overlap(
     p1: [f32; 3],
     p2: [f32; 3],
 ) -> bool {
+    if box_center
+        .iter()
+        .chain(half.iter())
+        .chain(p0.iter())
+        .chain(p1.iter())
+        .chain(p2.iter())
+        .any(|value| !value.is_finite())
+        || half.iter().any(|value| *value < 0.0)
+    {
+        return false;
+    }
     let bmin = [
         box_center[0] - half[0],
         box_center[1] - half[1],
@@ -1001,6 +1068,13 @@ pub fn triangle_aabb_overlap(
         box_center[1] + half[1],
         box_center[2] + half[2],
     ];
+    if bmin
+        .iter()
+        .chain(bmax.iter())
+        .any(|value| !value.is_finite())
+    {
+        return false;
+    }
     let tmin = [
         p0[0].min(p1[0]).min(p2[0]),
         p0[1].min(p1[1]).min(p2[1]),
@@ -1347,6 +1421,94 @@ mod tests {
 #[cfg(test)]
 mod cform_numeric_validation_tests {
     use super::*;
+
+    #[test]
+    fn collision_queries_reject_non_finite_and_negative_inputs() {
+        let triangle = CformTriangle {
+            verts: [0, 1, 2],
+            material: 0,
+            suppress_shadows: false,
+            suppress_wm: false,
+            sector: 0,
+        };
+        let model = CformModel::from_parts(
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            vec![triangle],
+        )
+        .unwrap();
+        let bvh = model.build_bvh();
+
+        assert!(ray_triangle_test(
+            [f32::NAN, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            false,
+        )
+        .is_none());
+        assert!(
+            bvh.raycast(
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                f32::INFINITY,
+                RaycastOptions::default(),
+            )
+            .is_empty()
+        );
+        assert!(
+            bvh.box_query([0.0; 3], [-1.0; 3], true, false)
+                .is_empty()
+        );
+        assert!(!triangle_aabb_overlap(
+            [0.0; 3],
+            [1.0; 3],
+            [f32::NAN, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ));
+        assert_eq!(
+            classify_sphere_triangle(
+                [0.0; 3],
+                -1.0,
+                [0.0; 3],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ),
+            SphereTriResult::None
+        );
+        assert_eq!(
+            classify_sphere_triangle(
+                [f32::NAN, 0.0, 0.0],
+                1.0,
+                [0.0; 3],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ),
+            SphereTriResult::None
+        );
+    }
+
+    #[test]
+    fn from_parts_rejects_non_finite_vertices() {
+        let triangle = CformTriangle {
+            verts: [0, 1, 2],
+            material: 0,
+            suppress_shadows: false,
+            suppress_wm: false,
+            sector: 0,
+        };
+        let result = CformModel::from_parts(
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, f32::NAN, 1.0]],
+            vec![triangle],
+        );
+        assert!(matches!(
+            result,
+            Err(FormatError::InvalidValue(
+                "CFORM vertex contains a non-finite position"
+            ))
+        ));
+    }
 
     #[test]
     fn rejects_non_finite_collision_bounds_and_vertices() {

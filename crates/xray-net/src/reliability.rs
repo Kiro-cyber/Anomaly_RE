@@ -30,6 +30,7 @@ pub struct ReliabilityTracker {
     pending_reliable: VecDeque<PendingPacket>,
     srtt_ms: f32,
     rtt_variance_ms: f32,
+    exhausted: bool,
 }
 
 impl Default for ReliabilityTracker {
@@ -48,6 +49,7 @@ impl ReliabilityTracker {
             pending_reliable: VecDeque::with_capacity(32),
             srtt_ms: 50.0,
             rtt_variance_ms: 10.0,
+            exhausted: false,
         }
     }
 
@@ -157,20 +159,39 @@ impl ReliabilityTracker {
 
         let now = Instant::now();
         let mut resends = Vec::new();
+        let mut exhausted = false;
 
         for packet in self.pending_reliable.iter_mut() {
             if now.duration_since(packet.sent_at) >= rto {
+                if packet.resend_count >= MAX_RESENDS {
+                    exhausted = true;
+                    break;
+                }
                 packet.resend_count += 1;
                 packet.sent_at = now;
                 resends.push(packet.clone());
             }
         }
 
+        if exhausted {
+            self.pending_reliable.clear();
+            self.exhausted = true;
+        }
+
         resends
+    }
+
+    /// Whether a reliable packet exceeded the configured retransmission limit.
+    pub fn is_exhausted(&self) -> bool {
+        self.exhausted
     }
 
     pub fn smoothed_rtt_ms(&self) -> f32 {
         self.srtt_ms
+    }
+
+    pub fn clear_pending_reliable(&mut self) {
+        self.pending_reliable.clear();
     }
 
     pub fn pending_reliable_count(&self) -> usize {
@@ -205,6 +226,23 @@ mod tests {
         // Bit 1 = 8 (present: 1)
         // Bit 2 = 7 (present: 1)
         assert_eq!(ack_bits & 0b111, 0b111);
+    }
+
+    #[test]
+    fn reliable_packet_exhausts_after_maximum_resends() {
+        let mut tracker = ReliabilityTracker::new();
+        tracker.queue_reliable(1, vec![1, 2, 3]);
+
+        for _ in 0..MAX_RESENDS {
+            tracker.pending_reliable[0].sent_at = Instant::now() - Duration::from_secs(2);
+            assert_eq!(tracker.collect_resends().len(), 1);
+            assert!(!tracker.is_exhausted());
+        }
+
+        tracker.pending_reliable[0].sent_at = Instant::now() - Duration::from_secs(2);
+        assert!(tracker.collect_resends().is_empty());
+        assert!(tracker.is_exhausted());
+        assert_eq!(tracker.pending_reliable_count(), 0);
     }
 
     #[test]

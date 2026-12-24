@@ -93,6 +93,9 @@ impl HeadBobbing {
     }
 
     pub(crate) fn step(&mut self, dt: f32, moving: bool, accelerated: bool, limping: bool, crouching: bool) {
+        if !dt.is_finite() || dt <= 0.0 || !self.factor.is_finite() {
+            return;
+        }
         self.time += dt;
         self.weight = (self.weight + if moving { 5.0 * dt } else { -5.0 * dt }).clamp(0.0, 1.0);
         let [amplitude, speed] = if accelerated { self.run } else if limping { self.limp } else { self.walk };
@@ -156,15 +159,24 @@ impl FirstPersonCamera {
 
     /// Rotate camera using mouse delta
     pub fn rotate(&mut self, delta_x: f32, delta_y: f32, sensitivity: f32) {
-        self.yaw += delta_x * sensitivity;
-        self.pitch -= delta_y * sensitivity; // Invert Y for standard FPS look
+        if !delta_x.is_finite()
+            || !delta_y.is_finite()
+            || !sensitivity.is_finite()
+            || !self.yaw.is_finite()
+            || !self.pitch.is_finite()
+        {
+            return;
+        }
+        let next_yaw = self.yaw + delta_x * sensitivity;
+        let next_pitch = self.pitch - delta_y * sensitivity;
+        if !next_yaw.is_finite() || !next_pitch.is_finite() {
+            return;
+        }
 
-        // Normalize yaw to [0, 2pi)
+        // Normalize yaw to [0, 2pi) and clamp pitch to avoid gimbal lock.
         const TWO_PI: f32 = std::f32::consts::PI * 2.0;
-        self.yaw = self.yaw.rem_euclid(TWO_PI);
-
-        // Clamp pitch to avoid gimbal lock flip
-        self.pitch = self.pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.yaw = next_yaw.rem_euclid(TWO_PI);
+        self.pitch = next_pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
     /// Forward unit vector
@@ -212,7 +224,14 @@ impl FirstPersonCamera {
 
     /// Move camera relative to view direction (intent: [x: right, z: forward])
     pub fn move_relative(&mut self, intent: [f32; 2], speed: f32, dt: f32) {
-        if intent[0] == 0.0 && intent[1] == 0.0 {
+        if !intent.iter().all(|value| value.is_finite())
+            || !speed.is_finite()
+            || !dt.is_finite()
+            || dt <= 0.0
+            || !self.yaw.is_finite()
+            || !self.position.iter().all(|value| value.is_finite())
+            || (intent[0] == 0.0 && intent[1] == 0.0)
+        {
             return;
         }
 
@@ -224,8 +243,13 @@ impl FirstPersonCamera {
         let move_z = right_horiz[2] * intent[0] + forward_horiz[2] * intent[1];
 
         let dist = speed * dt;
-        self.position[0] += move_x * dist;
-        self.position[2] += move_z * dist;
+        let next_x = self.position[0] + move_x * dist;
+        let next_z = self.position[2] + move_z * dist;
+        if !dist.is_finite() || !next_x.is_finite() || !next_z.is_finite() {
+            return;
+        }
+        self.position[0] = next_x;
+        self.position[2] = next_z;
     }
 
     /// Compute view matrix
@@ -260,5 +284,40 @@ impl FirstPersonCamera {
             cam_pos: c.cam_pos,
             padding: c.padding,
         }
+    }
+}
+
+
+#[cfg(test)]
+mod finite_input_tests {
+    use super::*;
+
+    #[test]
+    fn camera_rejects_finite_rotation_inputs_that_overflow_angles() {
+        let mut camera = FirstPersonCamera::default();
+        camera.rotate(f32::MAX, 0.0, f32::MAX);
+        assert_eq!(camera.yaw, 0.0);
+        assert_eq!(camera.pitch, 0.0);
+    }
+
+    #[test]
+    fn camera_rejects_finite_inputs_that_overflow_position() {
+        let mut camera = FirstPersonCamera::default();
+        let initial = camera.position;
+        camera.move_relative([0.0, 1.0], f32::MAX, 2.0);
+        assert_eq!(camera.position, initial);
+    }
+
+    #[test]
+    fn camera_ignores_non_finite_rotation_and_movement_inputs() {
+        let mut camera = FirstPersonCamera::default();
+        let initial = camera.clone();
+        camera.rotate(f32::NAN, 1.0, 0.1);
+        camera.rotate(1.0, 1.0, f32::INFINITY);
+        camera.move_relative([1.0, 0.0], 5.0, f32::NAN);
+        camera.move_relative([f32::INFINITY, 0.0], 5.0, 0.1);
+        assert_eq!(camera.yaw, initial.yaw);
+        assert_eq!(camera.pitch, initial.pitch);
+        assert_eq!(camera.position, initial.position);
     }
 }

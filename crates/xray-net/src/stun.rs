@@ -65,6 +65,9 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
     }
 
     let msg_len = u16::from_be_bytes([data[2], data[3]]) as usize;
+    if msg_len % 4 != 0 {
+        return Err("STUN message length is not 4-byte aligned");
+    }
     let cookie = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
     if cookie != STUN_MAGIC_COOKIE {
         return Err("invalid STUN magic cookie");
@@ -86,8 +89,10 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
         let attr_len = u16::from_be_bytes([data[offset + 2], data[offset + 3]]) as usize;
         offset += 4;
 
-        if offset + attr_len > end {
-            break;
+        let padded_len = attr_len.checked_add(3).ok_or("STUN attribute length overflow")? & !3;
+        match offset.checked_add(padded_len) {
+            Some(padded_end) if padded_end <= end => {}
+            _ => return Err("STUN attribute or padding is truncated"),
         }
 
         let attr_data = &data[offset..offset + attr_len];
@@ -124,8 +129,8 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
             }
         }
 
-        // STUN attributes are padded to 4-byte boundaries
-        offset += (attr_len + 3) & !3;
+        // STUN attributes are padded to 4-byte boundaries.
+        offset += padded_len;
     }
 
     Err("no mapped address attribute found in STUN response")
@@ -220,6 +225,31 @@ mod tests {
         assert_eq!(&req[2..4], &[0, 0]);
         assert_eq!(&req[4..8], &STUN_MAGIC_COOKIE.to_be_bytes());
         assert_eq!(&req[8..20], &tx_id);
+    }
+
+    #[test]
+    fn rejects_unaligned_stun_message_and_truncated_attribute_padding() {
+        let tx_id = [1u8; 12];
+        let mut unaligned = build_binding_request(&tx_id);
+        unaligned[0..2].copy_from_slice(&BINDING_RESPONSE.to_be_bytes());
+        unaligned[2..4].copy_from_slice(&1u16.to_be_bytes());
+        assert_eq!(
+            parse_binding_response(&unaligned, &tx_id),
+            Err("STUN message length is not 4-byte aligned")
+        );
+
+        let mut truncated = Vec::new();
+        truncated.extend_from_slice(&BINDING_RESPONSE.to_be_bytes());
+        truncated.extend_from_slice(&8u16.to_be_bytes());
+        truncated.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+        truncated.extend_from_slice(&tx_id);
+        truncated.extend_from_slice(&0x8022u16.to_be_bytes());
+        truncated.extend_from_slice(&5u16.to_be_bytes());
+        truncated.extend_from_slice(&[0x7f; 5]);
+        assert_eq!(
+            parse_binding_response(&truncated, &tx_id),
+            Err("STUN attribute or padding is truncated")
+        );
     }
 
     #[test]

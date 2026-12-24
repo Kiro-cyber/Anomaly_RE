@@ -22,6 +22,10 @@ impl MenuPointer {
         time: Instant,
         smooth: bool,
     ) -> (f32, f32) {
+        if !target.0.is_finite() || !target.1.is_finite() {
+            return self.0.map_or((0.0, 0.0), |sample| sample.position);
+        }
+
         let within_client =
             |(x, y)| (0.0..size[0] as f32).contains(&x) && (0.0..size[1] as f32).contains(&y);
         let mut position = target;
@@ -84,6 +88,19 @@ mod tests {
         let split = pointer.update(target, size, end, true);
         assert!((single.0 - split.0).abs() < 0.001);
         assert_eq!(pointer.update(target, size, end, false), target);
+    }
+
+    #[test]
+    fn non_finite_pointer_samples_do_not_poison_the_last_valid_position() {
+        let t = Instant::now();
+        let size = [1024, 768];
+        let mut pointer = MenuPointer::default();
+        assert_eq!(pointer.update((120.0, 240.0), size, t, true), (120.0, 240.0));
+        assert_eq!(
+            pointer.update((f32::NAN, f32::INFINITY), size, t + Duration::from_millis(16), true),
+            (120.0, 240.0)
+        );
+        assert_eq!(pointer.position(), Some((120.0, 240.0)));
     }
 
     #[test]

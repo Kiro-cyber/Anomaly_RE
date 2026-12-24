@@ -60,8 +60,21 @@ pub const SCOP_CHUNK_WEATHER_ENV: u32 = 3;
 /// Optional weather chunk ID when appending weather state alongside canonical `CALifeStorageManager` chunks.
 pub const SCOP_CANONICAL_WEATHER_CHUNK: u32 = 0x000A;
 
-const MAX_SCOP_OBJECTS: usize = 1_000_000;
-const MAX_SCOP_STRINGS: usize = 1_000_000;
+const MAX_SCOP_OBJECTS: usize = 65_536;
+const MAX_SCOP_STRINGS: usize = 65_536;
+
+fn read_scop_count(
+    cur: &mut ByteCursor<'_>,
+    max_count: usize,
+    min_record_bytes: usize,
+    label: &'static str,
+) -> Result<usize, FormatError> {
+    let count = cur.read_u32()? as usize;
+    if count > max_count || count > cur.remaining() / min_record_bytes.max(1) {
+        return Err(FormatError::InvalidValue(label));
+    }
+    Ok(count)
+}
 
 fn write_zstring(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
@@ -82,12 +95,12 @@ fn write_u16_vec(out: &mut Vec<u8>, items: &[u16]) {
 }
 
 fn read_u16_vec(cur: &mut ByteCursor<'_>) -> Result<Vec<u16>, FormatError> {
-    let count = cur.read_u32()? as usize;
-    if count > MAX_SCOP_OBJECTS {
-        return Err(FormatError::InvalidValue(
-            "u16 list count exceeds sanity bound in .scop",
-        ));
-    }
+    let count = read_scop_count(
+        cur,
+        MAX_SCOP_OBJECTS,
+        2,
+        "u16 list count exceeds available data or sanity bound in .scop",
+    )?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         out.push(cur.read_u16()?);
@@ -191,21 +204,21 @@ impl ScopActorStats {
         let level_vertex_id = cur.read_u32()?;
         let holder_id = cur.read_u16()?;
 
-        let sec_count = cur.read_u32()? as usize;
-        if sec_count > MAX_SCOP_STRINGS {
-            return Err(FormatError::InvalidValue(
-                "actor statistic section count exceeds sanity bound",
-            ));
-        }
+        let sec_count = read_scop_count(
+            cur,
+            MAX_SCOP_STRINGS,
+            5,
+            "actor statistic section count exceeds available data or sanity bound",
+        )?;
         let mut statistics = Vec::with_capacity(sec_count);
         for _ in 0..sec_count {
             let key = cur.read_zstring()?;
-            let det_count = cur.read_u32()? as usize;
-            if det_count > MAX_SCOP_STRINGS {
-                return Err(FormatError::InvalidValue(
-                    "actor statistic detail count exceeds sanity bound",
-                ));
-            }
+            let det_count = read_scop_count(
+                cur,
+                MAX_SCOP_STRINGS,
+                10,
+                "actor statistic detail count exceeds available data or sanity bound",
+            )?;
             let mut details = Vec::with_capacity(det_count);
             for _ in 0..det_count {
                 details.push(crate::savegames::ActorStatDetail {
@@ -862,12 +875,12 @@ impl ScopAlifeEntity {
     /// Parse a Chunk 1 ALife objects payload (`Vec<ScopAlifeEntity>`).
     pub fn parse_list(data: &[u8]) -> Result<Vec<Self>, FormatError> {
         let mut cur = ByteCursor::new(data);
-        let count = cur.read_u32()? as usize;
-        if count > MAX_SCOP_OBJECTS {
-            return Err(FormatError::InvalidValue(
-                "ALife object count exceeds sanity bound in .scop Chunk 1",
-            ));
-        }
+        let count = read_scop_count(
+            &mut cur,
+            MAX_SCOP_OBJECTS,
+            7,
+            "ALife object count exceeds available data or sanity bound in .scop Chunk 1",
+        )?;
         let mut entities = Vec::with_capacity(count);
         for _ in 0..count {
             let kind = ScopAlifeKind::from_u8(cur.read_u8()?)?;
@@ -911,8 +924,14 @@ impl ScopAlifeEntity {
 
     /// Serialize Chunk 1 ALife objects payload.
     pub fn encode_list(entities: &[Self]) -> Result<Vec<u8>, FormatError> {
-        let mut out = Vec::with_capacity(4 + entities.len() * 96);
-        out.extend_from_slice(&(entities.len() as u32).to_le_bytes());
+        let entity_count = u32::try_from(entities.len())
+            .map_err(|_| FormatError::InvalidValue(".scop entity count exceeds u32"))?;
+        let capacity = entities.len().checked_mul(96).and_then(|n| n.checked_add(4))
+            .ok_or(FormatError::InvalidValue(".scop entity list size overflow"))?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(capacity)
+            .map_err(|_| FormatError::InvalidValue(".scop entity list allocation failed"))?;
+        out.extend_from_slice(&entity_count.to_le_bytes());
         for entity in entities {
             out.push(entity.kind() as u8);
 
@@ -1292,12 +1311,12 @@ pub struct ScopGraphAndQuests {
 impl ScopGraphAndQuests {
     pub fn parse(data: &[u8], alife_version: u32) -> Result<Self, FormatError> {
         let mut cur = ByteCursor::new(data);
-        let map_count = cur.read_u32()? as usize;
-        if map_count > MAX_SCOP_OBJECTS {
-            return Err(FormatError::InvalidValue(
-                "graph mapping count exceeds sanity bound in .scop Chunk 2",
-            ));
-        }
+        let map_count = read_scop_count(
+            &mut cur,
+            MAX_SCOP_OBJECTS,
+            21,
+            "graph mapping count exceeds available data or sanity bound in .scop Chunk 2",
+        )?;
         let mut graph_mappings = Vec::with_capacity(map_count);
         for _ in 0..map_count {
             graph_mappings.push(ScopGraphMapping::parse_from_cursor(&mut cur)?);
@@ -1877,6 +1896,39 @@ impl ScopSaveFile {
 #[allow(dead_code)]
 const _SCOP_SENTINELS: (u16, u32, u32) =
     (INVALID_OBJECT_ID, INVALID_STORY_ID, INVALID_SPAWN_STORY_ID);
+
+#[cfg(test)]
+mod allocation_count_safety_tests {
+    use super::*;
+
+    #[test]
+    fn scop_count_fields_are_checked_before_vector_allocation() {
+        let oversized = 100_000u32.to_le_bytes();
+        assert!(ScopAlifeEntity::parse_list(&oversized).is_err());
+        assert!(ScopGraphAndQuests::parse(&oversized, 3).is_err());
+
+        let mut actor_stats = Vec::new();
+        actor_stats.extend_from_slice(b"actor\0profile\0");
+        actor_stats.extend_from_slice(&0i32.to_le_bytes());
+        for value in [1.0f32, 0.0, 1.0, 0.0] {
+            actor_stats.extend_from_slice(&value.to_le_bytes());
+        }
+        actor_stats.extend_from_slice(&0u32.to_le_bytes());
+        actor_stats.extend_from_slice(&0i32.to_le_bytes());
+        actor_stats.extend_from_slice(&0i32.to_le_bytes());
+        for _ in 0..3 {
+            actor_stats.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        for _ in 0..3 {
+            actor_stats.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        actor_stats.extend_from_slice(&0u16.to_le_bytes());
+        actor_stats.extend_from_slice(&0u32.to_le_bytes());
+        actor_stats.extend_from_slice(&0u16.to_le_bytes());
+        actor_stats.extend_from_slice(&100_000u32.to_le_bytes());
+        assert!(ScopActorStats::parse(&actor_stats).is_err());
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -144,7 +144,41 @@ pub fn compute_spatial_gains(
     emitter: &AudioEmitter3D,
     occlusion: Option<&SoundOcclusionMesh>,
 ) -> SpatialMixGains {
+    let inputs_finite = listener.position.iter().chain(listener.forward.iter())
+        .chain(listener.up.iter()).chain(listener.right.iter())
+        .chain(listener.velocity.iter()).chain(emitter.position.iter())
+        .chain(emitter.velocity.iter()).all(|value| value.is_finite())
+        && [
+            emitter.min_dist, emitter.max_dist, emitter.base_volume, emitter.gain,
+            emitter.pitch, emitter.doppler_factor,
+        ].iter().all(|value| value.is_finite())
+        && match emitter.attenuation {
+            AttenuationModel::InverseClamped { rolloff } => rolloff.is_finite(),
+            AttenuationModel::Linear | AttenuationModel::None => true,
+        };
+    if !inputs_finite {
+        return SpatialMixGains {
+            left_gain: 0.0,
+            right_gain: 0.0,
+            distance: f32::INFINITY,
+            distance_attenuation: 0.0,
+            occlusion_transmission: 1.0,
+            pan: 0.0,
+            effective_pitch: 1.0,
+        };
+    }
     let base_amp = (emitter.base_volume * emitter.gain).max(0.0);
+    if !base_amp.is_finite() {
+        return SpatialMixGains {
+            left_gain: 0.0,
+            right_gain: 0.0,
+            distance: f32::INFINITY,
+            distance_attenuation: 0.0,
+            occlusion_transmission: 1.0,
+            pan: 0.0,
+            effective_pitch: 1.0,
+        };
+    }
 
     if !emitter.spatialized {
         let eq = std::f32::consts::FRAC_1_SQRT_2 * base_amp;
@@ -159,11 +193,22 @@ pub fn compute_spatial_gains(
         };
     }
 
-    let dx = emitter.position[0] - listener.position[0];
-    let dy = emitter.position[1] - listener.position[1];
-    let dz = emitter.position[2] - listener.position[2];
-    let dist_sq = dx * dx + dy * dy + dz * dz;
-    let dist = dist_sq.sqrt();
+    // Use f64 for intermediate distance math to avoid f32 square overflow.
+    let dx = emitter.position[0] as f64 - listener.position[0] as f64;
+    let dy = emitter.position[1] as f64 - listener.position[1] as f64;
+    let dz = emitter.position[2] as f64 - listener.position[2] as f64;
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt() as f32;
+    if !dist.is_finite() {
+        return SpatialMixGains {
+            left_gain: 0.0,
+            right_gain: 0.0,
+            distance: f32::INFINITY,
+            distance_attenuation: 0.0,
+            occlusion_transmission: 1.0,
+            pan: 0.0,
+            effective_pitch: 1.0,
+        };
+    }
 
     let min_d = emitter.min_dist.max(0.05);
     let max_d = emitter.max_dist.max(min_d + 0.05);
@@ -203,7 +248,14 @@ pub fn compute_spatial_gains(
 
     let occlusion_transmission = if emitter.occlusion_enabled && distance_attenuation > 1e-4 {
         occlusion
-            .map(|som| som.query_occlusion(listener.position, emitter.position).clamp(0.0, 1.0))
+            .map(|som| {
+                let transmission = som.query_occlusion(listener.position, emitter.position);
+                if transmission.is_finite() {
+                    transmission.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                }
+            })
             .unwrap_or(1.0)
     } else {
         1.0
@@ -279,6 +331,61 @@ fn normalize_or(v: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_finite_listener_or_emitter_state_is_silent() {
+        let listener = AudioListener { position: [f32::NAN, 0.0, 0.0], ..Default::default() };
+        let gains = compute_spatial_gains(&listener, &AudioEmitter3D::default(), None);
+        assert_eq!(gains.left_gain, 0.0);
+        assert_eq!(gains.right_gain, 0.0);
+        assert_eq!(gains.effective_pitch, 1.0);
+
+        let emitter = AudioEmitter3D { gain: f32::INFINITY, ..Default::default() };
+        let gains = compute_spatial_gains(&AudioListener::default(), &emitter, None);
+        assert_eq!(gains.distance_attenuation, 0.0);
+        assert_eq!(gains.left_gain, 0.0);
+    }
+
+    #[test]
+    fn finite_extreme_inputs_cannot_produce_nan_spatial_gains() {
+        let listener = AudioListener {
+            position: [f32::MAX, 0.0, 0.0],
+            ..Default::default()
+        };
+        let emitter = AudioEmitter3D {
+            position: [-f32::MAX, 0.0, 0.0],
+            ..Default::default()
+        };
+        let gains = compute_spatial_gains(&listener, &emitter, None);
+        assert_eq!(gains.left_gain, 0.0);
+        assert_eq!(gains.right_gain, 0.0);
+        assert!(gains.pan.is_finite());
+        assert_eq!(gains.effective_pitch, 1.0);
+
+        let emitter = AudioEmitter3D {
+            base_volume: f32::MAX,
+            gain: 2.0,
+            spatialized: false,
+            ..Default::default()
+        };
+        let gains = compute_spatial_gains(&AudioListener::default(), &emitter, None);
+        assert_eq!(gains.left_gain, 0.0);
+        assert_eq!(gains.right_gain, 0.0);
+    }
+
+    #[test]
+    fn large_finite_distance_does_not_overflow_before_sqrt() {
+        let listener = AudioListener::default();
+        let emitter = AudioEmitter3D {
+            position: [2.0e19, 0.0, 0.0],
+            ..AudioEmitter3D::default()
+        };
+        let gains = compute_spatial_gains(&listener, &emitter, None);
+        assert!(gains.distance.is_finite());
+        assert!(gains.distance > 1.0e19);
+        assert!(gains.left_gain.is_finite());
+        assert!(gains.right_gain.is_finite());
+    }
 
     #[test]
     fn test_distance_attenuation_and_stereo_panning() {

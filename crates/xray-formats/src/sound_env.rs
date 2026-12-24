@@ -152,6 +152,20 @@ impl SoundEnvironment {
             env.density = cur.read_f32()?;
         }
 
+        let numeric = [
+            env.room, env.room_hf, env.room_rolloff_factor, env.decay_time,
+            env.decay_hf_ratio, env.reflections, env.reflections_delay, env.reverb,
+            env.reverb_delay, env.environment_size, env.environment_diffusion,
+            env.air_absorption_hf, env.room_lf, env.reflections_pan, env.reverb_pan,
+            env.echo_time, env.echo_depth, env.decay_lf_ratio, env.modulation_time,
+            env.modulation_depth, env.hf_reference, env.lf_reference, env.density,
+        ];
+        if numeric.iter().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "sound environment contains non-finite parameters",
+            ));
+        }
+
         Ok(env)
     }
 
@@ -292,9 +306,25 @@ impl SoundOcclusionMesh {
     }
 
     pub fn from_polygons(version: u32, polygons: Vec<SomPolygon>) -> Result<Self, FormatError> {
-        let mut vertices = Vec::with_capacity(polygons.len() * 3);
-        let mut triangles = Vec::with_capacity(polygons.len() * 2);
-        let mut tri_transmission = Vec::with_capacity(polygons.len() * 2);
+        if polygons.len() > (u32::MAX as usize) / 3 {
+            return Err(FormatError::InvalidValue(
+                "sound occlusion polygon count exceeds the u32 vertex index space",
+            ));
+        }
+        for poly in &polygons {
+            if poly.verts.iter().flatten().any(|value| !value.is_finite())
+                || !poly.occ.is_finite()
+            {
+                return Err(FormatError::InvalidValue(
+                    "sound occlusion polygon contains non-finite data",
+                ));
+            }
+        }
+        let vertex_count = polygons.len().checked_mul(3).ok_or(FormatError::UnexpectedEof)?;
+        let triangle_count = polygons.len().checked_mul(2).ok_or(FormatError::UnexpectedEof)?;
+        let mut vertices = Vec::with_capacity(vertex_count);
+        let mut triangles = Vec::with_capacity(triangle_count);
+        let mut tri_transmission = Vec::with_capacity(triangle_count);
 
         for poly in &polygons {
             let base = vertices.len() as u32;
@@ -374,7 +404,20 @@ impl LevelSoundEnv {
         let vc = fc.read_u32()? as usize;
         let tc = fc.read_u32()? as usize;
         let _ = fc.read_bytes(24)?;
-        let _ = fc.read_bytes(vc * 12)?;
+        let vertex_bytes = vc.checked_mul(12).ok_or(FormatError::UnexpectedEof)?;
+        let triangle_bytes = tc.checked_mul(16).ok_or(FormatError::UnexpectedEof)?;
+        let required_bytes = vertex_bytes
+            .checked_add(triangle_bytes)
+            .ok_or(FormatError::UnexpectedEof)?;
+        if required_bytes > fc.remaining() {
+            return Err(FormatError::UnexpectedEof);
+        }
+        let _ = fc.read_bytes(vertex_bytes)?;
+        if tc > fc.remaining() / 16 {
+            return Err(FormatError::InvalidValue(
+                "level.snd_env triangle count exceeds available CFORM data",
+            ));
+        }
         let mut env_pairs = Vec::with_capacity(tc);
         for _ in 0..tc {
             let _ = fc.read_bytes(12)?;
@@ -970,5 +1013,41 @@ mod tests {
         assert_eq!(meta.vendor, "X-Ray Sound Encoder");
         assert_eq!(meta.xray_params, Some(xray_c));
         assert_eq!(meta.tags, vec![("TITLE".to_string(), "Campfire Guitar".to_string())]);
+    }
+}
+
+
+#[cfg(test)]
+mod sound_geometry_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_sound_environment_parameters() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&SDEF_ENV_VERSION.to_le_bytes());
+        bytes.extend_from_slice(b"bad_environment\0");
+        bytes.extend_from_slice(&f32::NAN.to_le_bytes()); // room
+        bytes.extend_from_slice(&0.0f32.to_le_bytes()); // room HF
+        for value in [0.0f32; 10] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // environment id
+
+        assert!(matches!(
+            SoundEnvironment::parse(&bytes),
+            Err(FormatError::InvalidValue(
+                "sound environment contains non-finite parameters"
+            ))
+        ));
+    }
+
+    #[test]
+    fn rejects_non_finite_sound_occlusion_geometry() {
+        let polygon = SomPolygon {
+            verts: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, f32::INFINITY]],
+            two_sided: false,
+            occ: 0.5,
+        };
+        assert!(SoundOcclusionMesh::from_polygons(0, vec![polygon]).is_err());
     }
 }

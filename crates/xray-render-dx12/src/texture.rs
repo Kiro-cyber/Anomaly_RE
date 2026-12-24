@@ -160,7 +160,9 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
         1
     };
 
-    if width == 0 || height == 0 {
+    if width == 0 || height == 0 || depth != 1 {
+        // This loader uploads 2D textures and cubemaps; volume DDS resources need
+        // a separate Texture3D footprint/copy path.
         return Err(TextureError::InvalidDimensions);
     }
 
@@ -186,7 +188,7 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
             let misc = u32::from_le_bytes(bytes[136..140].try_into().unwrap());
             let array_size = u32::from_le_bytes(bytes[140..144].try_into().unwrap());
             is_cubemap = misc & 4 != 0;
-            if is_cubemap && (dimension != 3 || array_size != 1) {
+            if dimension != 3 || array_size != 1 {
                 return Err(TextureError::InvalidDimensions);
             }
             data_offset = 148;
@@ -254,8 +256,11 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
         return Err(TextureError::UnsupportedFormat);
     };
 
-    if is_cubemap && (width != height || depth != 1 || mip_count > width.ilog2() + 1
-        || (data_offset == 128 && caps2 & 0xfc00 != 0xfc00)) {
+    let max_mip_count = width.max(height).ilog2() + 1;
+    if mip_count > max_mip_count
+        || (is_cubemap && (width != height
+            || (data_offset == 128 && caps2 & 0xfc00 != 0xfc00)))
+    {
         return Err(TextureError::InvalidDimensions);
     }
 
@@ -275,25 +280,36 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
     let mut mip_w = width;
     let mut mip_h = height;
 
-    for subresource in 0..faces * mip_count {
+    let subresource_count = faces
+        .checked_mul(mip_count)
+        .ok_or(TextureError::InvalidDimensions)?;
+    for subresource in 0..subresource_count {
         let level = subresource % mip_count;
         if level == 0 {
             mip_w = width;
             mip_h = height;
         }
         let (row_pitch, slice_pitch) = if is_bc {
-            let num_blocks_wide = (mip_w + 3) / 4;
-            let num_blocks_high = (mip_h + 3) / 4;
-            let row_bytes = num_blocks_wide * block_size;
-            let total_bytes = row_bytes * num_blocks_high;
+            let num_blocks_wide = mip_w.checked_add(3)
+                .ok_or(TextureError::InvalidDimensions)? / 4;
+            let num_blocks_high = mip_h.checked_add(3)
+                .ok_or(TextureError::InvalidDimensions)? / 4;
+            let row_bytes = num_blocks_wide.checked_mul(block_size)
+                .ok_or(TextureError::InvalidDimensions)?;
+            let total_bytes = row_bytes.checked_mul(num_blocks_high)
+                .ok_or(TextureError::InvalidDimensions)?;
             (row_bytes, total_bytes)
         } else {
-            let row_bytes = mip_w * block_size;
-            let total_bytes = row_bytes * mip_h;
+            let row_bytes = mip_w.checked_mul(block_size)
+                .ok_or(TextureError::InvalidDimensions)?;
+            let total_bytes = row_bytes.checked_mul(mip_h)
+                .ok_or(TextureError::InvalidDimensions)?;
             (row_bytes, total_bytes)
         };
 
-        let next_offset = current_offset + slice_pitch as usize;
+        let next_offset = current_offset
+            .checked_add(slice_pitch as usize)
+            .ok_or(TextureError::InvalidDimensions)?;
         if next_offset > bytes.len() {
             if !is_cubemap && !mips.is_empty() {
                 // Buffer ended before all declared mip levels; keep valid decoded mips
@@ -693,6 +709,21 @@ mod tests {
             assert_eq!(mip.level, level as u32);
             assert_eq!(mip.data[0], level as u8 + 1);
         }
+    }
+
+    #[test]
+    fn rejects_dimensions_that_overflow_subresource_footprints() {
+        let buf = create_test_dds(u32::MAX, u32::MAX, FOURCC_DXT5, 16);
+        assert_eq!(parse_dds(&buf), Err(TextureError::InvalidDimensions));
+    }
+
+    #[test]
+    fn rejects_volume_dds_until_texture3d_upload_is_supported() {
+        let mut buf = create_test_dds(4, 4, FOURCC_DXT1, 8);
+        let flags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_DEPTH;
+        buf[8..12].copy_from_slice(&flags.to_le_bytes());
+        buf[24..28].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(parse_dds(&buf), Err(TextureError::InvalidDimensions));
     }
 
     #[test]

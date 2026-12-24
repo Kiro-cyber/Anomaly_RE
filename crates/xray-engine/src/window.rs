@@ -13,6 +13,10 @@ use windows::Win32::Graphics::Gdi::{ClientToScreen, DEVMODEW, ENUM_DISPLAY_SETTI
     MonitorFromWindow, ScreenToClient, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::{GetRawInputData, RegisterRawInputDevices, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE};
+fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement, IsIconic, PeekMessageW, PostQuitMessage,
@@ -26,6 +30,38 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::input::{EngineInput, MouseButton};
+
+#[cfg(test)]
+#[test]
+fn rejects_zero_and_oversized_window_dimensions() {
+    let zero = WindowConfig {
+        width: 0,
+        height: 720,
+        ..Default::default()
+    };
+    assert!(EngineWindow::new(&zero).is_err());
+
+    let oversized = WindowConfig {
+        width: u32::MAX,
+        height: 720,
+        ..Default::default()
+    };
+    assert!(EngineWindow::new(&oversized).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn poisoned_window_event_queue_lock_is_recovered() {
+    let events = std::sync::Arc::new(Mutex::new(Vec::<WindowEvent>::new()));
+    let worker_events = std::sync::Arc::clone(&events);
+    let _ = std::thread::spawn(move || {
+        let _guard = worker_events.lock().unwrap();
+        panic!("poison event queue mutex for regression test");
+    })
+    .join();
+
+    assert!(lock_recover(&events).is_empty());
+}
 
 #[cfg(test)]
 #[test]
@@ -215,6 +251,16 @@ impl EngineWindow {
         borderless: bool,
         monitor: u32,
     ) -> Result<Self, windows::core::Error> {
+        if config.width == 0
+            || config.height == 0
+            || config.width > 16_384
+            || config.height > 16_384
+        {
+            return Err(windows::core::Error::new(
+                windows::core::HRESULT(0x80070057u32 as i32),
+                "window dimensions must be within 1..=16384",
+            ));
+        }
         let instance = unsafe { GetModuleHandleW(None)? };
         let arrow = unsafe { LoadCursorW(None, IDC_ARROW)? };
         let class_name = w!("XRayMonolithEngineClass");
@@ -518,7 +564,7 @@ impl EngineWindow {
         let raw_menu = mode.raw_menu() && self.is_foreground();
         let mut raw_delta = None;
         let mut resync_pointer = false;
-        let mut events_guard = self.state.events.lock().unwrap();
+        let mut events_guard = lock_recover(&self.state.events);
         for event in events_guard.drain(..) {
             match event {
                 WindowEvent::Resized { width, height } => {
@@ -626,7 +672,7 @@ unsafe extern "system" fn wnd_proc(
                 return LRESULT(1);
             }
             WM_CLOSE => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::CloseRequested);
                 return LRESULT(0);
             }
@@ -639,19 +685,19 @@ unsafe extern "system" fn wnd_proc(
             WM_SIZE => {
                 let width = (lparam.0 & 0xFFFF) as u32;
                 let height = ((lparam.0 >> 16) & 0xFFFF) as u32;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::Resized { width, height });
                 return LRESULT(0);
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let vk = wparam.0 & 0xFF;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::KeyDown { vk });
                 return LRESULT(0);
             }
             WM_KEYUP | WM_SYSKEYUP => {
                 let vk = wparam.0 & 0xFF;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::KeyUp { vk });
                 return LRESULT(0);
             }
@@ -665,7 +711,7 @@ unsafe extern "system" fn wnd_proc(
                 if read == size_of::<RAWINPUT>() as u32 && packet.header.dwType == RIM_TYPEMOUSE.0 {
                     let mouse = unsafe { packet.data.mouse };
                     if mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0 == 0 && (mouse.lLastX != 0 || mouse.lLastY != 0) {
-                        state.events.lock().unwrap().push(WindowEvent::MouseDelta {
+                        lock_recover(&state.events).push(WindowEvent::MouseDelta {
                             dx: mouse.lLastX as f32, dy: mouse.lLastY as f32,
                         });
                     }
@@ -678,47 +724,47 @@ unsafe extern "system" fn wnd_proc(
                 }
                 let x = (lparam.0 as i16) as f32;
                 let y = ((lparam.0 >> 16) as i16) as f32;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseMove { x, y });
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseDown {
                     button: MouseButton::Left,
                 });
                 return LRESULT(0);
             }
             WM_LBUTTONUP => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseUp {
                     button: MouseButton::Left,
                 });
                 return LRESULT(0);
             }
             WM_RBUTTONDOWN => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseDown {
                     button: MouseButton::Right,
                 });
                 return LRESULT(0);
             }
             WM_RBUTTONUP => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseUp {
                     button: MouseButton::Right,
                 });
                 return LRESULT(0);
             }
             WM_MBUTTONDOWN => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseDown {
                     button: MouseButton::Middle,
                 });
                 return LRESULT(0);
             }
             WM_MBUTTONUP => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseUp {
                     button: MouseButton::Middle,
                 });
@@ -726,18 +772,18 @@ unsafe extern "system" fn wnd_proc(
             }
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) as i16) as f32 / 120.0;
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::MouseWheel { delta });
                 return LRESULT(0);
             }
             WM_SETFOCUS => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::FocusChanged(true));
                 return LRESULT(0);
             }
             WM_KILLFOCUS => {
                 state.release_clip();
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::FocusChanged(false));
                 return LRESULT(0);
             }

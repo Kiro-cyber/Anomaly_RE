@@ -419,6 +419,7 @@ fn test_world_loader_and_weather_cycle_from_vfs() {
 }
 
 #[test]
+#[ignore = "requires a DirectX 12 device for loading-screen presentation"]
 fn test_save_load_presents_loading_stages() {
     let temp = make_temp_gamedata("loading_screen");
     let level_dir = temp.0.join("levels/l01_escape");
@@ -439,10 +440,8 @@ fn test_save_load_presents_loading_stages() {
         vsync: false,
         ..Default::default()
     };
-    let Ok(mut runtime) = EngineRuntime::new(config, true) else {
-        assert!(std::env::var_os("XRAY_REQUIRE_PHASE_D_GPU").is_none());
-        return;
-    };
+    let mut runtime = EngineRuntime::new(config, true)
+        .expect("DirectX 12 runtime is required when this explicitly ignored test is run");
     runtime.show_main_menu();
     let first_frame = runtime.renderer.as_ref().unwrap().stats().frame_index;
     let missing = runtime.start_game_from_vfs(&vfs, None, Some("savedgames/missing.scop"));

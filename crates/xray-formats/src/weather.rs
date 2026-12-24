@@ -569,7 +569,7 @@ impl SunPositionsConfig {
     /// Evaluate normalized X-Ray sun vector (`setHP(deg2rad(alt), deg2rad(long))`) at `game_time_sec`.
     /// Matches `CEnvironment::calculate_config_sun_dir` (`Environment.cpp:702-736`).
     pub fn sun_dir_at_time(&self, game_time_sec: f32) -> [f32; 3] {
-        let gt = normalize_time(game_time_sec);
+        let gt = normalize_time(if game_time_sec.is_finite() { game_time_sec } else { 0.0 });
         let current_time = gt / (DAY_LENGTH / 24.0);
         let weather_time = (current_time.floor() as usize).min(23);
         let s_weight = current_time - (weather_time as f32);
@@ -765,6 +765,19 @@ fn parse_csv_strings(raw: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+fn parse_finite_csv_f32(raw: Option<&str>) -> Vec<f32> {
+    parse_csv_strings(raw)
+        .into_iter()
+        .map(|value| {
+            value
+                .parse::<f32>()
+                .ok()
+                .filter(|number| number.is_finite())
+                .unwrap_or(0.0)
+        })
+        .collect()
+}
+
 /// Ambient sound channel definition (`sound_channels.ltx`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnvSoundChannelDef {
@@ -951,18 +964,9 @@ impl LensFlareDef {
         if has_flares {
             let shader = doc.read_str(section, "flare_shader").unwrap_or("").trim().to_string();
             let textures = parse_csv_strings(doc.read_str(section, "flare_textures"));
-            let radii: Vec<f32> = parse_csv_strings(doc.read_str(section, "flare_radius"))
-                .into_iter()
-                .map(|s| s.parse::<f32>().unwrap_or(0.0))
-                .collect();
-            let opacities: Vec<f32> = parse_csv_strings(doc.read_str(section, "flare_opacity"))
-                .into_iter()
-                .map(|s| s.parse::<f32>().unwrap_or(0.0))
-                .collect();
-            let positions: Vec<f32> = parse_csv_strings(doc.read_str(section, "flare_position"))
-                .into_iter()
-                .map(|s| s.parse::<f32>().unwrap_or(0.0))
-                .collect();
+            let radii: Vec<f32> = parse_finite_csv_f32(doc.read_str(section, "flare_radius"));
+            let opacities: Vec<f32> = parse_finite_csv_f32(doc.read_str(section, "flare_opacity"));
+            let positions: Vec<f32> = parse_finite_csv_f32(doc.read_str(section, "flare_position"));
 
             for (i, texture) in textures.into_iter().enumerate() {
                 flares.push(LensFlareElement {
@@ -4200,9 +4204,9 @@ sun_ignore_color = false
 flares = true
 flare_shader = effects\flare
 flare_textures = fx\fx_flare1, fx\fx_flare2
-flare_radius = 0.1, 0.2
-flare_opacity = 0.5, 0.25
-flare_position = 0.4, 0.8
+flare_radius = NaN, 0.2
+flare_opacity = inf, 0.25
+flare_position = 0.4, -inf
 gradient = true
 gradient_shader = effects\flare
 gradient_texture = fx\fx_gradient
@@ -4217,6 +4221,9 @@ blend_down_time = 4.0
         let sun = &lib.lens_flares["sun_clear"];
         assert!(sun.has_source && sun.has_flares && sun.has_gradient);
         assert_eq!(sun.flares.len(), 2);
+        assert_eq!(sun.flares[0].radius, 0.0);
+        assert_eq!(sun.flares[0].opacity, 0.0);
+        assert_eq!(sun.flares[1].position, 0.0);
         assert!((sun.flares[1].opacity - 0.25).abs() < 1e-6);
 
         let env_doc = parse_ltx_str(

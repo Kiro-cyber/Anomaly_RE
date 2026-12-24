@@ -161,6 +161,7 @@ fn create_solid_color_rgba8_dds(
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_clouds_dome_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -183,8 +184,7 @@ fn test_clouds_dome_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware clouds test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: clouds test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -253,6 +253,7 @@ fn test_clouds_dome_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_clouds_dual_texture_blending_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -275,8 +276,7 @@ fn test_clouds_dual_texture_blending_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware clouds blend test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: clouds blend test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -366,6 +366,7 @@ fn test_clouds_dual_texture_blending_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_instanced_rain_streaks_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -388,8 +389,7 @@ fn test_instanced_rain_streaks_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware rain streaks test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: rain streaks test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -472,6 +472,7 @@ fn test_instanced_rain_streaks_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_weather_early_z_occlusion() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -494,8 +495,7 @@ fn test_weather_early_z_occlusion() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware weather occlusion test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: weather occlusion test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");

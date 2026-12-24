@@ -21,7 +21,8 @@ pub(crate) struct MessageBox {
 }
 
 fn texture(node: &XmlNode) -> Option<&str> {
-    Some(node.navigate("texture", 0)?.text.trim())
+    let value = node.navigate("texture", 0)?.text.trim();
+    (!value.is_empty()).then_some(value)
 }
 
 impl MessageBox {

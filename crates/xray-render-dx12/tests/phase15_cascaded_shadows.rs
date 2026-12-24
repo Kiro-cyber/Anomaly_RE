@@ -200,6 +200,7 @@ fn create_fullscreen_quad(renderer: &mut Dx12Renderer) -> xray_render_dx12::Mesh
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_csm_atlas_allocation_and_plan_upload() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -274,6 +275,7 @@ fn test_csm_atlas_allocation_and_plan_upload() {
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_csm_atlas_cascade_viewports_and_lifecycle() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -346,6 +348,7 @@ fn test_csm_atlas_cascade_viewports_and_lifecycle() {
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_csm_deferred_combine_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -521,6 +524,7 @@ fn test_csm_deferred_combine_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_ssfx_volumetric_shafts_hardware_evaluation() {
     let window = Window(unsafe {
         CreateWindowExW(

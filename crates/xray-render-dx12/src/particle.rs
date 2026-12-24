@@ -243,7 +243,7 @@ impl ParticleSystemRenderer {
         width: u32,
         height: u32,
     ) {
-        if instance_count == 0 {
+        if instance_count == 0 || width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 || camera_gpu_va == 0 || particle_buffer_gpu_va == 0 {
             return;
         }
 

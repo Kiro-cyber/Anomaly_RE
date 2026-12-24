@@ -1,8 +1,8 @@
 use serde::Deserialize;
-use std::fs::File;
+use sha2::{Digest, Sha256};
+use std::fs;
 use std::hint::black_box;
-use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use xray_core::LtxDocument;
 
@@ -23,14 +23,20 @@ struct FixtureManifest {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== X-Ray Anomaly Benchmark: xray-core Production LTX Parser ===");
 
-    let base_dir = PathBuf::from(r"c:\falcon\Projects\Windows\xray-anomaly").canonicalize()?;
+    let base_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("benchmark package has no workspace parent")?
+        .canonicalize()?;
     let manifest_path = base_dir.join("docs").join("benchmarks").join("fixtures_manifest.json");
-
-    let mut manifest_file = File::open(&manifest_path)?;
-    let mut manifest_content = String::new();
-    manifest_file.read_to_string(&mut manifest_content)?;
-
+    let manifest_content = fs::read_to_string(&manifest_path)?;
     let manifest: FixtureManifest = serde_json::from_str(&manifest_content)?;
+    if manifest.total_fixtures != manifest.fixtures.len() {
+        return Err(format!(
+            "fixture manifest count mismatch: declares {}, contains {}",
+            manifest.total_fixtures,
+            manifest.fixtures.len()
+        ).into());
+    }
 
     let mut ltx_fixtures: Vec<(String, String)> = Vec::new();
     let mut total_ltx_bytes: usize = 0;
@@ -38,28 +44,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for entry in &manifest.fixtures {
         if entry.format == "ltx" {
             let full_path = base_dir.join(&entry.rel_path).canonicalize()?;
-            let mut f = File::open(&full_path)?;
-            let mut text = String::new();
-            f.read_to_string(&mut text).unwrap_or_default();
-            total_ltx_bytes += text.len();
+            if !full_path.starts_with(&base_dir) {
+                return Err(format!("fixture path escapes repository root: {}", entry.rel_path).into());
+            }
+            let bytes = fs::read(&full_path)?;
+            if bytes.len() as u64 != entry.size_bytes {
+                return Err(format!("fixture size mismatch: {}", entry.rel_path).into());
+            }
+            let digest = Sha256::digest(&bytes);
+            let actual_sha256 = format!("{digest:x}");
+            if !actual_sha256.eq_ignore_ascii_case(&entry.sha256) {
+                return Err(format!("fixture SHA-256 mismatch: {}", entry.rel_path).into());
+            }
+            let text = String::from_utf8(bytes)?;
+            total_ltx_bytes = total_ltx_bytes
+                .checked_add(text.len())
+                .ok_or("total LTX fixture size overflow")?;
             ltx_fixtures.push((entry.rel_path.clone(), text));
         }
     }
 
+    if ltx_fixtures.is_empty() || total_ltx_bytes == 0 {
+        return Err("fixture manifest contains no non-empty LTX fixtures".into());
+    }
+
     println!("Loaded {} LTX fixtures (total {} bytes text)", ltx_fixtures.len(), total_ltx_bytes);
 
-    // Differential Validation Pass: Parse every fixture and verify non-empty structure
-    println!("\n--- Verifying Fixture Parsing Integrity Across All 37 LTX Files ---");
+    // Parse every fixture whose size and SHA-256 match the manifest.
+    println!("\n--- Parsing {} verified LTX fixtures ---", ltx_fixtures.len());
     let mut fixture_sections_count = 0;
     let mut fixture_entries_count = 0;
-    for (path, text) in &ltx_fixtures {
+    for (_path, text) in &ltx_fixtures {
         let doc = LtxDocument::parse(text);
         fixture_sections_count += doc.sections.len();
         for sec in doc.sections.values() {
             fixture_entries_count += sec.entries.len();
         }
     }
-    println!("Differential verification complete: 37/37 fixtures parsed cleanly.");
+    println!("Parsed {} verified fixtures; the parser API reports structure but no per-file error status.", ltx_fixtures.len());
     println!("Total sections cataloged: {}, total key-value entries: {}", fixture_sections_count, fixture_entries_count);
 
     // Warm-up pass
@@ -68,9 +90,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         black_box(doc.sections.len());
     }
 
-    // 5 Repeated Measurement Runs (1,000 passes across all 37 LTX fixtures)
+    // 5 repeated measurement runs (1,000 passes across all verified LTX fixtures)
     let iterations = 1000;
-    println!("\nExecuting 5 parser benchmark runs ({} iterations each across 37 LTX files)...", iterations);
+    println!("\nExecuting 5 parser benchmark runs ({} iterations each across {} LTX files)...", iterations, ltx_fixtures.len());
 
     let mut throughputs: Vec<f64> = Vec::new();
 

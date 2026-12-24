@@ -6,7 +6,7 @@
 
 use std::mem::ManuallyDrop;
 use windows::core::{Interface, Result as WinResult, HRESULT};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::{
     ID3D12Fence, ID3D12GraphicsCommandList, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_CPU_DESCRIPTOR_HANDLE,
@@ -30,6 +30,15 @@ use crate::swapchain::SwapChainManager;
 use crate::texture::{GpuTexture, TextureRegistry};
 
 const ASSET_STAGING_BUDGET: u64 = 32 * 1024 * 1024;
+
+fn checked_next_counter(value: u64) -> Option<u64> {
+    value.checked_add(1)
+}
+
+#[inline]
+fn fence_wait_succeeded(result: WAIT_EVENT) -> bool {
+    result == WAIT_OBJECT_0
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,6 +292,8 @@ impl Dx12Renderer {
 
     /// End frame: transitions backbuffer to Present, executes commands, presents swapchain, and signals fence
     pub fn end_frame(&mut self, vsync: bool) -> WinResult<()> {
+        let next_frame_index = checked_next_counter(self.frame_index)
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let cmd = match self.current_cmd_list.take() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
@@ -306,13 +317,15 @@ impl Dx12Renderer {
             cmd.ResourceBarrier(&[barrier]);
         }
         self.submit_command_list(cmd)?;
-        self.frame_index += 1;
+        self.frame_index = next_frame_index;
         self.in_frame = false;
         // Submission is tracked before Present: failure must not release live buffers.
         self.swapchain.as_ref().unwrap().present(vsync)
     }
 
     fn submit_command_list(&mut self, cmd: ID3D12GraphicsCommandList) -> WinResult<()> {
+        let next_fence_value = checked_next_counter(self.fence_value)
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         unsafe {
             cmd.Close()?;
             // Retain both draw and upload buffers even if signaling fails.
@@ -322,12 +335,13 @@ impl Dx12Renderer {
                 .ExecuteCommandLists(&[Some(cmd.cast()?)]);
         }
 
-        // Signal GPU fence
-        self.fence_value += 1;
+        // Signal GPU fence. Publish the next value before signaling so a later
+        // wait can recover if the queue rejects this signal after execution.
+        self.fence_value = next_fence_value;
         unsafe {
             self.device_ctx
                 .direct_queue
-                .Signal(&self.fence, self.fence_value)?;
+                .Signal(&self.fence, next_fence_value)?;
         }
         self.command_mgr
             .worker(0)
@@ -348,20 +362,36 @@ impl Dx12Renderer {
 
     /// Stall CPU until GPU finishes all submitted work
     pub fn wait_for_gpu(&mut self) -> WinResult<()> {
-        self.fence_value += 1;
+        // At counter exhaustion, wait for the last submitted fence instead of
+        // failing before the renderer's Drop path can drain in-flight work.
+        if self.fence_value == u64::MAX {
+            return self.wait_for_fence(self.fence_value).map(|_| ());
+        }
+        let next_fence_value = checked_next_counter(self.fence_value)
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        self.fence_value = next_fence_value;
         unsafe {
             self.device_ctx
                 .direct_queue
-                .Signal(&self.fence, self.fence_value)?;
+                .Signal(&self.fence, next_fence_value)?;
         }
-        self.wait_for_fence(self.fence_value).map(|_| ())
+        self.wait_for_fence(next_fence_value).map(|_| ())
     }
 
     fn wait_for_fence(&mut self, value: u64) -> WinResult<u64> {
         if unsafe { self.fence.GetCompletedValue() } < value {
             unsafe {
                 self.fence.SetEventOnCompletion(value, self.fence_event)?;
-                WaitForSingleObject(self.fence_event, INFINITE);
+                let wait_result = WaitForSingleObject(self.fence_event, INFINITE);
+                if wait_result == WAIT_FAILED {
+                    return Err(windows::core::Error::from_win32());
+                }
+                if !fence_wait_succeeded(wait_result) {
+                    return Err(windows::core::Error::new(
+                        HRESULT(0x80004005u32 as i32),
+                        "unexpected result while waiting for the GPU fence event",
+                    ));
+                }
             }
         }
         let completed = unsafe { self.fence.GetCompletedValue() };
@@ -1002,7 +1032,14 @@ impl Dx12Renderer {
         if num_drops == 0 {
             return Ok(());
         }
-        let raindrops_va = self.rain_manager.as_mut().unwrap().upload(&self.device_ctx.device)?;
+        let (raindrops_va, rain_uploads) = {
+            let manager = self.rain_manager.as_mut().unwrap();
+            let va = manager.upload(&self.device_ctx.device)?;
+            (va, manager.take_upload_resources())
+        };
+        for resource in rain_uploads {
+            self.geometry.track_resource(resource);
+        }
         let rain = self.rain_renderer.as_ref().unwrap();
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
@@ -1057,11 +1094,14 @@ impl Dx12Renderer {
         if self.wallmarks_manager.is_none() {
             self.wallmarks_manager = Some(crate::wallmarks::WallmarksManager::new());
         }
-        let vertices_va = self
-            .wallmarks_manager
-            .as_mut()
-            .unwrap()
-            .upload(&self.device_ctx.device, vertices)?;
+        let (vertices_va, wallmark_uploads) = {
+            let manager = self.wallmarks_manager.as_mut().unwrap();
+            let va = manager.upload(&self.device_ctx.device, vertices)?;
+            (va, manager.take_upload_resources())
+        };
+        for resource in wallmark_uploads {
+            self.geometry.track_resource(resource);
+        }
         let wallmark = self.wallmark_renderer.as_ref().unwrap();
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
@@ -2118,6 +2158,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gpu_and_frame_counters_never_wrap() {
+        assert_eq!(checked_next_counter(0), Some(1));
+        assert_eq!(checked_next_counter(u64::MAX - 1), Some(u64::MAX));
+        assert_eq!(checked_next_counter(u64::MAX), None);
+    }
+
+    #[test]
     fn test_renderer_initialization_and_stats() {
         if let Ok(mut renderer) = Dx12Renderer::new(2) {
             let stats = renderer.stats();
@@ -2168,5 +2215,18 @@ mod tests {
             assert_eq!(idx_duplicate, idx);
             assert_eq!(renderer.bindless_allocator.allocated_count(), 1);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod fence_wait_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_signaled_fence_event_counts_as_success() {
+        assert!(fence_wait_succeeded(WAIT_OBJECT_0));
+        assert!(!fence_wait_succeeded(WAIT_FAILED));
+        assert!(!fence_wait_succeeded(WAIT_TIMEOUT));
     }
 }

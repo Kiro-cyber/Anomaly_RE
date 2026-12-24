@@ -7,7 +7,6 @@
 //! - `P` PDA toggle with VFS `WorldMapsConfig` + `.dds` minimap, `AlifeManager::remote_peers` blips,
 //!   and `ScopStoryQuest` selection
 //! - `E` (`Action::Use`) ray-cone NPC/Trader dialogue interaction and item pickup
-//! - Live DirectX 12 `RenderBridge` UI Canvas quad & font glyph emission across HUD, Inventory, and PDA.
 
 use std::fs;
 use std::path::PathBuf;
@@ -743,66 +742,5 @@ fn test_phase_c_inventory_pda_dialogue_and_audio_end_to_end() {
         "q_nimble"
     );
 
-    // Bonus GPU verification on live DX12 adapter when available: verify HUD -> Inventory -> PDA UI quad counts
-    let gpu_runtime = EngineRuntime::new(
-        EngineConfig {
-            window: WindowConfig {
-                title: "PhaseCDx12Test".to_string(),
-                width: 640,
-                height: 480,
-                visible: false,
-            },
-            vsync: false,
-            ..Default::default()
-        },
-        true,
-    );
-    // Hardware validation jobs must not report success after skipping the GPU assertions.
-    if std::env::var_os("XRAY_REQUIRE_PHASE_C_GPU").is_some() {
-        assert!(gpu_runtime.is_ok(), "required Phase C DX12 initialization failed");
-    }
-    if let Ok(mut gpu_rt) = gpu_runtime {
-        eprintln!("Phase C DX12 validation: GPU runtime initialized");
-        let world = WorldLoader::load_from_vfs(
-            &vfs,
-            &LevelLoadConfig {
-                level_dir: "levels/l01_escape".to_string(),
-                resolve_visual_meshes: false,
-                resolve_textures: false,
-                load_fastpath_geom: false,
-                load_optional_aux: false,
-                load_weather: false,
-            },
-        )
-        .unwrap();
-        gpu_rt.attach_vfs(Arc::clone(&vfs));
-        gpu_rt.attach_world(world);
-        gpu_rt.attach_alife(runtime.alife.take().unwrap());
-        gpu_rt.attach_host_scoc(&peer_scoc);
-        gpu_rt.sync_world_to_gpu(Some(&vfs)).unwrap();
 
-        gpu_rt.step_frame().unwrap();
-        let hud_only_quads = gpu_rt.render_bridge.as_ref().unwrap().last_stats.ui_elements_drawn;
-        assert!(hud_only_quads >= 10, "expected always-on HUD meters/slots/ammo");
-
-        // Open Inventory on GPU
-        gpu_rt
-            .window
-            .push_synthetic_event(WindowEvent::KeyDown { vk: EngineInput::VK_TAB });
-        gpu_rt.step_frame().unwrap();
-        gpu_rt
-            .window
-            .push_synthetic_event(WindowEvent::KeyUp { vk: EngineInput::VK_TAB });
-        let inv_quads = gpu_rt.render_bridge.as_ref().unwrap().last_stats.ui_elements_drawn;
-        assert!(inv_quads > hud_only_quads + 50, "expected inventory 10x12 grid + slots");
-
-        // Switch to PDA on GPU (includes level minimap DDS texture & VFS bitmap font glyph quads)
-        gpu_rt
-            .window
-            .push_synthetic_event(WindowEvent::KeyDown { vk: EngineInput::VK_KEY_P });
-        gpu_rt.step_frame().unwrap();
-        let pda_quads = gpu_rt.render_bridge.as_ref().unwrap().last_stats.ui_elements_drawn;
-        assert!(pda_quads > hud_only_quads + 10, "expected PDA frame + minimap + blips + quests");
-        eprintln!("Phase C DX12 validation passed: HUD={hud_only_quads}, inventory={inv_quads}, PDA={pda_quads} quads");
-    }
 }

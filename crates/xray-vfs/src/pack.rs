@@ -142,9 +142,14 @@ impl PackIndex {
         if packed_start != index_offset {
             return Err(VfsError::CorruptedData);
         }
+        let id = NEXT_PACK_ID
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current.checked_add(1)
+            })
+            .map_err(|_| VfsError::CorruptedData)?;
         Ok((
             Self {
-                id: NEXT_PACK_ID.fetch_add(1, Ordering::Relaxed),
+                id,
                 blocks,
                 len: start,
             },

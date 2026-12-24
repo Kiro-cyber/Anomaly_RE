@@ -29,6 +29,14 @@ cbuffer FrameConstants : register(b1)
 SamplerState g_point_sampler : register(s0);
 
 [numthreads(8, 8, 1)]
+float3 safe_normalize(float3 value, float3 fallback)
+{
+    float len_sq = dot(value, value);
+    return isfinite(len_sq) && len_sq > 1.0e-8
+        ? value * rsqrt(len_sq)
+        : fallback;
+}
+
 void cs_main(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
     if (dispatch_thread_id.x >= cb_lighting.screen_width || dispatch_thread_id.y >= cb_lighting.screen_height)
@@ -50,23 +58,28 @@ void cs_main(uint3 dispatch_thread_id : SV_DispatchThreadID)
     float depth = depth_tex.SampleLevel(g_point_sampler, uv, 0);
 
     // Unpack normal
-    float3 normal = normalize(normal_val.xyz * 2.0f - 1.0f);
+    float3 normal = safe_normalize(normal_val.xyz * 2.0f - 1.0f, float3(0.0f, 1.0f, 0.0f));
     float roughness = normal_val.w;
     float metallic = material_val.r;
 
     // World position reconstruction from depth
     float4 clip_pos = float4(uv.x * 2.0f - 1.0f, (1.0f - uv.y) * 2.0f - 1.0f, depth, 1.0f);
     float4 world_pos_h = mul(InvViewProjection, clip_pos);
+    if (!all(isfinite(world_pos_h)) || abs(world_pos_h.w) <= 1.0e-6f)
+    {
+        output_tex[dispatch_thread_id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        return;
+    }
     float3 world_pos = world_pos_h.xyz / world_pos_h.w;
 
     // Direct Sun Lighting (Lambertian diffuse + Blinn-Phong specular)
-    float3 light_dir = normalize(-SunDirection.xyz);
+    float3 light_dir = safe_normalize(-SunDirection.xyz, float3(0.0f, 1.0f, 0.0f));
     float n_dot_l = max(dot(normal, light_dir), 0.0f);
     float3 diffuse_light = albedo_val.rgb * SunColor.rgb * n_dot_l;
 
     // Specular
-    float3 view_dir = normalize(CameraPosition.xyz - world_pos);
-    float3 half_vec = normalize(light_dir + view_dir);
+    float3 view_dir = safe_normalize(CameraPosition.xyz - world_pos, light_dir);
+    float3 half_vec = safe_normalize(light_dir + view_dir, normal);
     float n_dot_h = max(dot(normal, half_vec), 0.0f);
     float spec_power = (1.0f - roughness) * 128.0f + 1.0f;
     float spec_factor = pow(n_dot_h, spec_power) * n_dot_l;

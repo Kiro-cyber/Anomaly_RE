@@ -2886,7 +2886,10 @@ impl InventoryManager {
         cam_forward: [f32; 3],
         alife: Option<&AlifeManager>,
     ) -> Option<UseTarget> {
-        let mgr = alife?;
+        let Some(mgr) = alife else {
+            self.hover_target = None;
+            return None;
+        };
         if cam_pos.iter().any(|value| !value.is_finite())
             || cam_forward.iter().any(|value| !value.is_finite())
         {
@@ -3010,6 +3013,21 @@ impl InventoryManager {
                 is_trader,
                 ..
             } => {
+                let valid_target = alife.as_deref()
+                    .and_then(|manager| manager.entity(entity_id))
+                    .is_some_and(|entity| {
+                        entity.online
+                            && entity.parent_id == INVALID_OBJECT_ID
+                            && if is_trader {
+                                matches!(&entity.role, EntityRole::Trader)
+                            } else {
+                                matches!(&entity.role, EntityRole::Stalker | EntityRole::RemotePeerActor { .. })
+                            }
+                    });
+                if !valid_target {
+                    self.hover_target = None;
+                    return false;
+                }
                 let greeting = if is_trader {
                     format!("{name}: Good hunting, stalker. Got artifacts or spare gear to trade?")
                 } else {
@@ -3046,10 +3064,22 @@ impl InventoryManager {
                 section,
                 ..
             } => {
-                let source_entity = alife
+                let Some(source_entity) = alife
                     .as_deref()
                     .and_then(|mgr| mgr.entity(entity_id))
-                    .cloned();
+                    .cloned()
+                else {
+                    self.hover_target = None;
+                    return false;
+                };
+                if !source_entity.online
+                    || source_entity.parent_id != INVALID_OBJECT_ID
+                    || source_entity.section != section
+                    || !matches!(&source_entity.role, EntityRole::InventoryItem | EntityRole::Weapon)
+                {
+                    self.hover_target = None;
+                    return false;
+                }
                 if let Some(mgr) = alife.as_deref_mut()
                     && let Some(ent) = mgr.entities.get_mut(&entity_id)
                 {
@@ -3060,39 +3090,37 @@ impl InventoryManager {
                 let uid = self.add_item(section);
                 if let Some(it) = self.item_mut(uid) {
                     it.source_id = Some(i64::from(entity_id));
-                    if let Some(entity) = &source_entity {
-                        if let Some(source) = &entity.source_scop {
-                            if let Some((_, condition)) = source.inventory_item_client_state() {
-                                it.condition = condition;
+                    if let Some(source) = &source_entity.source_scop {
+                        if let Some((_, condition)) = source.inventory_item_client_state() {
+                            it.condition = condition;
+                        }
+                        if let Some(uses) = source.eatable_item_remaining_uses() {
+                            it.remaining_uses = Some(i64::from(uses));
+                        }
+                        match &source.payload {
+                            ScopAlifePayload::Weapon(weapon) => {
+                                it.condition = sanitize_condition(weapon.item.condition);
+                                it.has_upgrades = !weapon.item.upgrades.is_empty();
+                                it.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
+                                it.ammo_type = Some(i64::from(weapon.ammo_type));
                             }
-                            if let Some(uses) = source.eatable_item_remaining_uses() {
-                                it.remaining_uses = Some(i64::from(uses));
+                            ScopAlifePayload::InventoryItem(saved) => {
+                                it.condition = sanitize_condition(saved.condition);
+                                it.has_upgrades = !saved.upgrades.is_empty();
                             }
-                            match &source.payload {
-                                ScopAlifePayload::Weapon(weapon) => {
-                                    it.condition = sanitize_condition(weapon.item.condition);
-                                    it.has_upgrades = !weapon.item.upgrades.is_empty();
-                                    it.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
-                                    it.ammo_type = Some(i64::from(weapon.ammo_type));
-                                }
-                                ScopAlifePayload::InventoryItem(saved) => {
-                                    it.condition = sanitize_condition(saved.condition);
-                                    it.has_upgrades = !saved.upgrades.is_empty();
-                                }
-                                _ => {}
-                            }
-                            if it.category == ItemCategory::Ammo
-                                && let Ok(ammo) = AlifeItemAmmoState::parse(
-                                    source.spawn.version,
-                                    &source.spawn.state_payload,
-                                )
-                            {
-                                it.ammo_elapsed = Some(i64::from(ammo.ammo_left));
-                                if let Some(settings) = &self.item_settings {
-                                    let box_size = settings.read_f32(&it.section, "box_size", 0.0);
-                                    if box_size.is_finite() && box_size > 0.0 {
-                                        it.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
-                                    }
+                            _ => {}
+                        }
+                        if it.category == ItemCategory::Ammo
+                            && let Ok(ammo) = AlifeItemAmmoState::parse(
+                                source.spawn.version,
+                                &source.spawn.state_payload,
+                            )
+                        {
+                            it.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                            if let Some(settings) = &self.item_settings {
+                                let box_size = settings.read_f32(&it.section, "box_size", 0.0);
+                                if box_size.is_finite() && box_size > 0.0 {
+                                    it.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
                                 }
                             }
                         }
@@ -3975,6 +4003,65 @@ mod tests {
             dirty_net_sync: false,
             source_scop: None,
         }
+    }
+
+    #[test]
+    fn interaction_cannot_grant_item_from_missing_or_invalid_alife_target() {
+        let mut inventory = InventoryManager::new();
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 44,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit".to_string(),
+            distance_m: 1.0,
+        });
+        assert!(!inventory.interact_with_target(None, None));
+        assert!(inventory.items.is_empty());
+
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(live_target_entity(
+            44,
+            EntityRole::Stalker,
+            [0.0, 0.0, 1.0],
+        ));
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 44,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit".to_string(),
+            distance_m: 1.0,
+        });
+        assert!(!inventory.interact_with_target(Some(&mut manager), None));
+        assert!(inventory.items.is_empty());
+
+        let mut valid_manager = AlifeManager::default();
+        let mut item_entity = live_target_entity(45, EntityRole::InventoryItem, [0.0, 0.0, 1.0]);
+        item_entity.section = "medkit_army".to_string();
+        valid_manager.insert_entity(item_entity);
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 45,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit".to_string(),
+            distance_m: 1.0,
+        });
+        assert!(inventory.interact_with_target(Some(&mut valid_manager), None));
+        assert_eq!(inventory.items.len(), 1);
+        assert_eq!(valid_manager.entity(45).unwrap().parent_id, 0);
+        assert!(!valid_manager.entity(45).unwrap().online);
+    }
+
+    #[test]
+    fn target_scan_clears_stale_pickup_when_alife_world_is_unavailable() {
+        let mut inventory = InventoryManager::new();
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 44,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit".to_string(),
+            distance_m: 1.0,
+        });
+
+        assert!(inventory.scan_use_target([0.0; 3], [0.0, 0.0, 1.0], None).is_none());
+        assert!(inventory.hover_target.is_none());
+        assert!(!inventory.interact_with_target(None, None));
+        assert!(inventory.items.is_empty());
     }
 
     #[test]

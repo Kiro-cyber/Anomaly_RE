@@ -861,7 +861,10 @@ impl BoneMotionTrack {
 
     /// Evaluate smooth interpolated keyframe at `time_sec` matching `AnimationKeyCalculate::Dequantize`.
     pub fn sample_at_time(&self, time_sec: f32) -> BoneKeyframe {
-        let time_frames = time_sec.max(0.0) * SAMPLE_FPS;
+        if !time_sec.is_finite() {
+            return self.sample_at_frame(0);
+        }
+        let time_frames = (time_sec.max(0.0) * SAMPLE_FPS).min(u32::MAX as f32);
         let frame = time_frames.floor() as u32;
         let delta = (time_frames - (frame as f32)).clamp(0.0, 1.0);
 
@@ -939,7 +942,10 @@ impl OmfMotions {
 
     fn parse_chunks(mp_bytes: &[u8], ms_bytes: &[u8]) -> Result<Self, FormatError> {
         let (sm_params_version, partitions, defs) = parse_sm_params(mp_bytes)?;
-        let expected_bones: usize = partitions.iter().map(|p| p.bones.len()).sum();
+        let expected_bones = partitions.iter().try_fold(0usize, |total, partition| {
+            total.checked_add(partition.bones.len())
+                .ok_or(FormatError::InvalidValue("OMF partition bone count overflows"))
+        })?;
         let clips = parse_motions_chunk(ms_bytes, expected_bones)?;
 
         Ok(Self {
@@ -1189,13 +1195,20 @@ fn parse_sm_params(data: &[u8]) -> Result<(u16, Vec<MotionPartition>, Vec<Motion
     let mut defs = Vec::with_capacity(mot_count);
     for _ in 0..mot_count {
         let name = cur.read_zstring()?.to_ascii_lowercase();
-        let flags = cur.read_u32()? as u16;
+        let raw_flags = cur.read_u32()?;
+        let flags = u16::try_from(raw_flags)
+            .map_err(|_| FormatError::InvalidValue("OMF motion flags exceed u16"))?;
         let bone_or_part = cur.read_u16()?;
         let motion = cur.read_u16()?;
         let speed = cur.read_f32()?;
         let power = cur.read_f32()?;
         let accrue = cur.read_f32()?;
         let falloff = cur.read_f32()?;
+        if [speed, power, accrue, falloff].iter().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "OMF motion definition contains non-finite parameters",
+            ));
+        }
 
         let mut marks = Vec::new();
         if version >= 4 {
@@ -1212,7 +1225,18 @@ fn parse_sm_params(data: &[u8]) -> Result<(u16, Vec<MotionPartition>, Vec<Motion
                 }
                 let mut intervals = Vec::with_capacity(interval_count);
                 for _ in 0..interval_count {
-                    intervals.push((cur.read_f32()?, cur.read_f32()?));
+                    let start = cur.read_f32()?;
+                    let end = cur.read_f32()?;
+                    if !start.is_finite()
+                        || !end.is_finite()
+                        || start > end
+                        || intervals.last().is_some_and(|(previous, _)| *previous > start)
+                    {
+                        return Err(FormatError::InvalidValue(
+                            "OMF motion mark intervals must be finite, ordered, and non-inverted",
+                        ));
+                    }
+                    intervals.push((start, end));
                 }
                 marks.push(MotionMark {
                     name: mark_name,
@@ -1258,6 +1282,11 @@ fn parse_motions_chunk(ms_bytes: &[u8], bone_count: usize) -> Result<Vec<MotionC
             return Err(FormatError::InvalidValue("OMF motion frame count must be > 0"));
         }
 
+        if bone_count > cur.remaining() / 21 {
+            return Err(FormatError::InvalidValue(
+                "OMF bone track count exceeds available motion data",
+            ));
+        }
         let mut tracks = Vec::with_capacity(bone_count);
         for _ in 0..bone_count {
             let flags = cur.read_u8()?;
@@ -1398,6 +1427,50 @@ pub fn slerp_quat_xyzw(q0: [f32; 4], q1: [f32; 4], tm: f32) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_non_finite_motion_definition_parameters() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // SMParams v0
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // no partitions
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // one motion definition
+        bytes.extend_from_slice(b"idle\0");
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // flags
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // bone/partition
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // motion
+        bytes.extend_from_slice(&f32::NAN.to_le_bytes()); // speed
+        for value in [1.0f32, 1.0, 1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(matches!(
+            parse_sm_params(&bytes),
+            Err(FormatError::InvalidValue("OMF motion definition contains non-finite parameters"))
+        ));
+    }
+
+    #[test]
+    fn rejects_inverted_motion_mark_intervals() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&4u16.to_le_bytes()); // SMParams v4
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // no partitions
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // one motion definition
+        bytes.extend_from_slice(b"idle\0");
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // flags
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // bone/partition
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // motion
+        for value in [1.0f32, 1.0, 1.0, 1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&1u32.to_le_bytes()); // one mark
+        bytes.extend_from_slice(b"foot\0");
+        bytes.extend_from_slice(&1u32.to_le_bytes()); // one interval
+        bytes.extend_from_slice(&2.0f32.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        assert!(matches!(
+            parse_sm_params(&bytes),
+            Err(FormatError::InvalidValue("OMF motion mark intervals must be finite, ordered, and non-inverted"))
+        ));
+    }
+
     use super::*;
     use crate::chunk::ChunkWriter;
     use crate::ogf::ogf_chunks::{OGF_HEADER, OGF_S_BONE_NAMES, OGF_S_IKDATA};
@@ -1794,5 +1867,23 @@ mod tests {
             clips: Vec::new(),
         };
         assert_eq!(partial_omf.skeleton_to_track_map(&skel), vec![Some(5), None]);
+    }
+}
+
+
+#[cfg(test)]
+mod parser_allocation_safety_tests {
+    use super::*;
+    use crate::chunk::ChunkWriter;
+
+    #[test]
+    fn rejects_motion_bone_track_count_before_allocating() {
+        let mut motion = Vec::new();
+        motion.extend_from_slice(b"test\0");
+        motion.extend_from_slice(&1u32.to_le_bytes());
+        let mut motions = ChunkWriter::new();
+        motions.write_chunk(0, &1u32.to_le_bytes());
+        motions.write_chunk(1, &motion);
+        assert!(parse_motions_chunk(&motions.into_bytes(), usize::MAX).is_err());
     }
 }

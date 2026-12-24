@@ -122,10 +122,11 @@ impl Default for StalkerController {
 impl StalkerController {
     /// Construct a controller standing at `feet_position`.
     pub fn new(feet_position: [f32; 3]) -> Self {
-        Self {
-            feet_position,
-            ..Self::default()
+        let mut controller = Self::default();
+        if feet_position.iter().all(|value| value.is_finite()) {
+            controller.feet_position = feet_position;
         }
+        controller
     }
 
     /// Construct a controller whose standing eye position matches `eye_pos`.
@@ -168,16 +169,28 @@ impl StalkerController {
     /// Reposition feet so that `eye_position()` matches `eye_pos` (e.g., on spawn or `.scop` load).
     #[inline]
     pub fn sync_from_eye(&mut self, eye_pos: [f32; 3]) {
-        self.feet_position = [
-            eye_pos[0],
-            eye_pos[1] - self.active_eye_height(),
-            eye_pos[2],
-        ];
+        if eye_pos.iter().any(|value| !value.is_finite())
+            || !self.config.is_valid()
+        {
+            return;
+        }
+        let feet_y = eye_pos[1] - self.active_eye_height();
+        if !feet_y.is_finite() {
+            return;
+        }
+        self.feet_position = [eye_pos[0], feet_y, eye_pos[2]];
     }
 
     /// Snap feet onto the nearest walkable ground triangle beneath `[x, y + probe_up, z]`.
     /// Returns `true` if ground was found and feet were clamped.
     pub fn snap_to_ground(&mut self, bvh: &CformBvh<'_>, probe_up: f32, max_drop: f32) -> bool {
+        if !self.config.is_valid()
+            || self.feet_position.iter().any(|value| !value.is_finite())
+            || !probe_up.is_finite()
+            || !max_drop.is_finite()
+        {
+            return false;
+        }
         let min_floor_ny = self.config.max_slope_deg.to_radians().cos();
         if let Some((ground_y, normal, material)) = sample_ground_height(
             bvh,
@@ -225,6 +238,11 @@ impl StalkerController {
             return;
         }
 
+        // Keep state transactional if finite inputs overflow during derived movement math.
+        let previous_velocity = self.velocity;
+        let previous_grounded = self.grounded;
+        let previous_crouching = self.crouching;
+
         // Handle crouch stand-up clearance check before expanding capsule height.
         if crouch_requested {
             self.crouching = true;
@@ -245,12 +263,21 @@ impl StalkerController {
         }
 
         // Normalize wish direction safely
-        let wish_len = world_wish_xz[0].hypot(world_wish_xz[1]);
-        let wish_xz = if wish_len > 1e-6 {
-            let inv = 1.0 / wish_len.max(1.0);
-            [world_wish_xz[0] * inv, world_wish_xz[1] * inv]
+        let wish_scale = world_wish_xz[0].abs().max(world_wish_xz[1].abs());
+        let wish_xz = if wish_scale > 1.0 {
+            let scaled = [
+                world_wish_xz[0] / wish_scale,
+                world_wish_xz[1] / wish_scale,
+            ];
+            let scaled_len = scaled[0].hypot(scaled[1]).max(1.0e-6);
+            [scaled[0] / scaled_len, scaled[1] / scaled_len]
         } else {
-            [0.0, 0.0]
+            let wish_len = world_wish_xz[0].hypot(world_wish_xz[1]);
+            if wish_len > 1.0 {
+                [world_wish_xz[0] / wish_len, world_wish_xz[1] / wish_len]
+            } else {
+                world_wish_xz
+            }
         };
 
         // Direct responsive Stalker horizontal velocity accumulation with light air preservation
@@ -283,14 +310,33 @@ impl StalkerController {
         let desired_dx = self.velocity[0] * dt;
         let desired_dz = self.velocity[2] * dt;
         let desired_dy = self.velocity[1] * dt;
+        let desired_horizontal_dist_sq = desired_dx * desired_dx + desired_dz * desired_dz;
+        if !desired_dx.is_finite()
+            || !desired_dz.is_finite()
+            || !desired_dy.is_finite()
+            || !desired_horizontal_dist_sq.is_finite()
+        {
+            self.velocity = previous_velocity;
+            self.grounded = previous_grounded;
+            self.crouching = previous_crouching;
+            return;
+        }
 
         let Some(bvh) = bvh else {
-            // Free-space step without level collision geometry
-            self.feet_position[0] += desired_dx;
-            self.feet_position[2] += desired_dz;
+            // Free-space step without level collision geometry.
+            let mut next_position = self.feet_position;
+            next_position[0] += desired_dx;
+            next_position[2] += desired_dz;
             if gravity_active {
-                self.feet_position[1] += desired_dy;
+                next_position[1] += desired_dy;
             }
+            if next_position.iter().any(|value| !value.is_finite()) {
+                self.velocity = previous_velocity;
+                self.grounded = previous_grounded;
+                self.crouching = previous_crouching;
+                return;
+            }
+            self.feet_position = next_position;
             return;
         };
 
@@ -849,6 +895,17 @@ mod tests {
     }
 
     #[test]
+    fn step_rolls_back_when_finite_inputs_overflow_derived_displacement() {
+        let mut controller = StalkerController::default();
+        let initial_position = controller.feet_position;
+        let initial_velocity = controller.velocity;
+        controller.step([1.0, 0.0], f32::MAX, false, true, 2.0, None);
+        assert_eq!(controller.feet_position, initial_position);
+        assert_eq!(controller.velocity, initial_velocity);
+        assert!(!controller.crouching);
+    }
+
+    #[test]
     fn step_rejects_non_finite_inputs_and_normalizes_large_wish_vectors() {
         let mut controller = StalkerController::default();
         let initial_position = controller.feet_position;
@@ -859,12 +916,19 @@ mod tests {
 
         controller.step([f32::MAX, f32::MAX], 5.0, false, false, 1.0 / 60.0, None);
         assert!(controller.velocity.iter().all(|value| value.is_finite()));
+        assert!(controller.velocity[0] > 3.0 && controller.velocity[2] > 3.0);
         assert!(controller.feet_position.iter().all(|value| value.is_finite()));
 
-        controller.config.gravity = f32::NAN;
         let stable_position = controller.feet_position;
+        controller.sync_from_eye([f32::NAN, 1.0, 0.0]);
+        assert_eq!(controller.feet_position, stable_position);
+        controller.config.gravity = f32::NAN;
         controller.step([0.0, 1.0], 5.0, true, false, 1.0 / 60.0, None);
         assert_eq!(controller.feet_position, stable_position);
+        assert_eq!(
+            StalkerController::new([f32::INFINITY, 0.0, 0.0]).feet_position,
+            StalkerController::default().feet_position,
+        );
     }
 
     #[test]

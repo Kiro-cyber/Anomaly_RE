@@ -20,7 +20,6 @@ mod win {
     const INVALID_HANDLE_VALUE: Handle = -1;
     const GENERIC_READ: u32 = 0x8000_0000;
     const FILE_SHARE_READ: u32 = 0x0000_0001;
-    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
     const OPEN_EXISTING: u32 = 3;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
     const PAGE_READONLY: u32 = 0x02;
@@ -85,7 +84,9 @@ mod win {
                 let file_handle = CreateFileW(
                     wide.as_ptr(),
                     GENERIC_READ,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    // Do not share write access: an external writer could mutate or truncate
+                    // the backing file while Rust exposes the mapped region as `&[u8]`.
+                    FILE_SHARE_READ,
                     std::ptr::null(),
                     OPEN_EXISTING,
                     FILE_ATTRIBUTE_NORMAL,
@@ -277,6 +278,18 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("xray_vfs_mmap_{}_{}_{}", std::process::id(), nanos, name))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mapped_file_prevents_concurrent_write_access() {
+        let path = unique_temp_file("exclusive_read.bin");
+        std::fs::write(&path, b"immutable mapped bytes").unwrap();
+        let mapped = MappedFile::open(&path).expect("map archive read-only");
+        let writer = std::fs::OpenOptions::new().write(true).open(&path);
+        assert!(writer.is_err(), "mapped backing file must reject external writers");
+        drop(mapped);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

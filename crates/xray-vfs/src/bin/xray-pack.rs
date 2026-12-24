@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{BufWriter, Error, ErrorKind};
+use std::io::{BufWriter, Error, ErrorKind, Write};
 use std::path::Path;
 
 use xray_vfs::MountedArchive;
@@ -30,7 +30,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let temporary = Path::new(&temporary);
     let file = File::create_new(temporary)?;
     let result = (|| {
-        write_pack(&input, BufWriter::new(file), packing)?;
+        let mut output = BufWriter::new(file);
+        write_pack(&input, &mut output, packing)?;
+        output.flush()?;
+        output.get_ref().sync_all()?;
+        drop(output);
 
         let packed = MountedArchive::open_mmap(temporary)?;
         if packed.archive.header != input.archive.header
@@ -45,7 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(Error::other("packed archive index differs from the source").into());
         }
         drop(packed);
-        fs::rename(temporary, destination)?;
+        // Publish without replacing a destination created by another process
+        // after the initial existence check (rename would overwrite on Unix).
+        fs::hard_link(temporary, destination)?;
+        fs::remove_file(temporary)?;
         let size = fs::metadata(destination)?.len();
         println!(
             "{}: {} -> {} bytes",

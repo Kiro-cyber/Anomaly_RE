@@ -11,6 +11,20 @@ use std::net::{SocketAddr, UdpSocket};
 pub const RELAY_MAGIC: [u8; 4] = *b"XRRL"; // X-Ray Relay
 pub const RELAY_HEADER_SIZE: usize = 16;
 pub const MAX_RELAY_PAYLOAD: usize = 1400;
+pub const MAX_RELAY_SESSIONS: usize = 1024;
+
+fn relay_session_available(
+    sessions: &HashMap<u64, HashMap<u8, SocketAddr>>,
+    session_id: u64,
+) -> bool {
+    sessions.contains_key(&session_id) || sessions.len() < MAX_RELAY_SESSIONS
+}
+
+fn valid_relay_datagram(data: &[u8], header: &RelayHeader) -> bool {
+    header.payload_len as usize <= MAX_RELAY_PAYLOAD
+        && data.len() == RELAY_HEADER_SIZE + header.payload_len as usize
+        && header.source_slot != header.target_slot
+}
 
 /// 16-byte fixed relay header encapsulating game datagrams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +87,7 @@ pub struct RelayClient {
     relay_addr: SocketAddr,
     session_id: u64,
     local_slot: u8,
-    recv_buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD],
+    recv_buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
 }
 
 impl RelayClient {
@@ -86,12 +100,18 @@ impl RelayClient {
             relay_addr,
             session_id,
             local_slot,
-            recv_buf: [0u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD],
+            recv_buf: [0u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
         })
     }
 
     /// Envelopes and transmits a game payload to the target slot via relay.
     pub fn send_relayed(&self, target_slot: u8, payload: &[u8]) -> io::Result<usize> {
+        if payload.len() > MAX_RELAY_PAYLOAD || payload.len() > u16::MAX as usize {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "relay payload exceeds maximum size"));
+        }
+        if target_slot == self.local_slot {
+            return Err(io::Error::new(ErrorKind::InvalidInput, "relay target must differ from source"));
+        }
         let header = RelayHeader::new(
             self.session_id,
             self.local_slot,
@@ -114,10 +134,13 @@ impl RelayClient {
                     return Ok(None);
                 }
                 if let Ok(header) = RelayHeader::read_from(&self.recv_buf[..len]) {
-                    if header.session_id != self.session_id || header.target_slot != self.local_slot {
+                    if header.session_id != self.session_id
+                        || header.target_slot != self.local_slot
+                        || !valid_relay_datagram(&self.recv_buf[..len], &header)
+                    {
                         return Ok(None);
                     }
-                    let end = (RELAY_HEADER_SIZE + header.payload_len as usize).min(len);
+                    let end = RELAY_HEADER_SIZE + header.payload_len as usize;
                     return Ok(Some((header.source_slot, &self.recv_buf[RELAY_HEADER_SIZE..end])));
                 }
                 Ok(None)
@@ -137,7 +160,7 @@ pub struct RelayServer {
     socket: UdpSocket,
     // session_id -> (slot -> SocketAddr)
     sessions: HashMap<u64, HashMap<u8, SocketAddr>>,
-    buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD],
+    buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
 }
 
 impl RelayServer {
@@ -148,7 +171,7 @@ impl RelayServer {
         Ok(Self {
             socket,
             sessions: HashMap::new(),
-            buf: [0u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD],
+            buf: [0u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
         })
     }
 
@@ -168,13 +191,20 @@ impl RelayServer {
                         continue;
                     }
                     if let Ok(header) = RelayHeader::read_from(&self.buf[..len]) {
-                        // Register or update sender's address for this session slot
+                        if !valid_relay_datagram(&self.buf[..len], &header) {
+                            continue;
+                        }
+                        // Bound memory use when unauthenticated peers send arbitrary session IDs.
+                        if !relay_session_available(&self.sessions, header.session_id) {
+                            continue;
+                        }
+                        // Register or update sender's address for this session slot.
                         let session_slots = self.sessions.entry(header.session_id).or_default();
                         session_slots.insert(header.source_slot, sender_addr);
 
                         // If target slot is known, forward packet
                         if let Some(&target_addr) = session_slots.get(&header.target_slot) {
-                            let _ = self.socket.send_to(&self.buf[..len], target_addr);
+                            self.socket.send_to(&self.buf[..len], target_addr)?;
                             forwarded += 1;
                         }
                     }
@@ -191,6 +221,38 @@ impl RelayServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_session_capacity_is_bounded() {
+        let mut sessions = HashMap::new();
+        for session_id in 0..MAX_RELAY_SESSIONS as u64 {
+            sessions.insert(session_id, HashMap::<u8, SocketAddr>::new());
+        }
+        assert_eq!(sessions.len(), MAX_RELAY_SESSIONS);
+        assert!(relay_session_available(&sessions, 0));
+        assert!(!relay_session_available(&sessions, MAX_RELAY_SESSIONS as u64));
+    }
+
+    #[test]
+    fn relay_datagrams_reject_truncated_oversized_and_self_routed_payloads() {
+        let header = RelayHeader::new(1, 0, 1, 4);
+        let mut datagram = Vec::new();
+        header.write_to(&mut datagram);
+        datagram.extend_from_slice(b"data");
+        assert!(valid_relay_datagram(&datagram, &header));
+        assert!(!valid_relay_datagram(&datagram[..datagram.len() - 1], &header));
+
+        let oversized = RelayHeader::new(1, 0, 1, (MAX_RELAY_PAYLOAD + 1) as u16);
+        let mut oversized_datagram = Vec::new();
+        oversized.write_to(&mut oversized_datagram);
+        oversized_datagram.resize(RELAY_HEADER_SIZE + oversized.payload_len as usize, 0);
+        assert!(!valid_relay_datagram(&oversized_datagram, &oversized));
+
+        let self_route = RelayHeader::new(1, 0, 0, 0);
+        let mut self_route_datagram = Vec::new();
+        self_route.write_to(&mut self_route_datagram);
+        assert!(!valid_relay_datagram(&self_route_datagram, &self_route));
+    }
 
     #[test]
     fn test_relay_header_roundtrip() {

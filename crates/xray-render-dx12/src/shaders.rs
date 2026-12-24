@@ -190,7 +190,14 @@ impl ShaderCompiler {
 
         cmd.arg("-Fo").arg(&out_file).arg(&in_file);
 
-        let output = cmd.output().map_err(|e| ShaderError::IoError(format!("Failed to execute dxc.exe: {}", e)))?;
+        let output = match cmd.output() {
+            Ok(output) => output,
+            Err(error) => {
+                let _ = std::fs::remove_file(&in_file);
+                let _ = std::fs::remove_file(&out_file);
+                return Err(ShaderError::IoError(format!("Failed to execute dxc.exe: {}", error)));
+            }
+        };
 
         let _ = std::fs::remove_file(&in_file);
 
@@ -202,12 +209,43 @@ impl ShaderCompiler {
             return Err(ShaderError::CompilationFailed(combined.trim().to_string()));
         }
 
-        let bytecode = std::fs::read(&out_file)
-            .map_err(|e| ShaderError::IoError(format!("Failed to read compiled CSO: {}", e)))?;
-        let _ = std::fs::remove_file(&out_file);
+        let bytecode = read_and_remove_compiled_output(&out_file)?;
+        if !valid_shader_bytecode(&bytecode) {
+            return Err(ShaderError::CompilationFailed(
+                "DXC produced an empty or invalid DXBC/DXIL container".to_string(),
+            ));
+        }
 
         Ok(bytecode)
     }
+}
+
+fn read_and_remove_compiled_output(path: &PathBuf) -> Result<Vec<u8>, ShaderError> {
+    let read_result = std::fs::read(path);
+    let _ = std::fs::remove_file(path);
+    read_result.map_err(|e| ShaderError::IoError(format!("Failed to read compiled CSO: {}", e)))
+}
+
+fn valid_shader_bytecode(bytes: &[u8]) -> bool {
+    if bytes.len() < 32 || !bytes.starts_with(b"DXBC") {
+        return false;
+    }
+    let declared_size = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
+    let part_count = u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize;
+    if declared_size != bytes.len()
+        || part_count == 0
+        || 32usize.checked_add(part_count.saturating_mul(4)).map_or(true, |end| end > bytes.len())
+    {
+        return false;
+    }
+    (0..part_count).all(|index| {
+        let offset_pos = 32 + index * 4;
+        let offset = u32::from_le_bytes(bytes[offset_pos..offset_pos + 4].try_into().unwrap()) as usize;
+        let Some(header_end) = offset.checked_add(8) else { return false; };
+        if header_end > bytes.len() { return false; }
+        let chunk_size = u32::from_le_bytes(bytes[offset + 4..header_end].try_into().unwrap()) as usize;
+        header_end.checked_add(chunk_size).is_some_and(|end| end <= bytes.len())
+    })
 }
 
 /// Thread-safe in-memory and disk shader bytecode cache
@@ -237,7 +275,7 @@ impl ShaderBytecodeCache {
 
         // 1. Check in-memory cache
         {
-            let cache = self.memory_cache.lock().unwrap();
+            let cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(bc) = cache.get(&hash) {
                 return Ok(bc.clone());
             }
@@ -248,15 +286,23 @@ impl ShaderBytecodeCache {
             let disk_file = dir.join(format!("{:016x}.cso", hash));
             if disk_file.exists() {
                 if let Ok(bytes) = std::fs::read(&disk_file) {
-                    let mut cache = self.memory_cache.lock().unwrap();
-                    cache.insert(hash, bytes.clone());
-                    return Ok(bytes);
+                    if valid_shader_bytecode(&bytes) {
+                        let mut cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        cache.insert(hash, bytes.clone());
+                        return Ok(bytes);
+                    }
+                    let _ = std::fs::remove_file(&disk_file);
                 }
             }
         }
 
         // 3. Compile via DXC
         let bytecode = compiler.compile(req)?;
+        if !valid_shader_bytecode(&bytecode) {
+            return Err(ShaderError::CompilationFailed(
+                "DXC returned an empty or invalid DXBC/DXIL container".to_string(),
+            ));
+        }
 
         // 4. Save to disk cache
         if let Some(ref dir) = self.disk_cache_dir {
@@ -265,7 +311,7 @@ impl ShaderBytecodeCache {
         }
 
         // 5. Save to memory cache
-        let mut cache = self.memory_cache.lock().unwrap();
+        let mut cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         cache.insert(hash, bytecode.clone());
 
         Ok(bytecode)
@@ -273,12 +319,44 @@ impl ShaderBytecodeCache {
 
     /// Count of currently cached bytecodes in memory
     pub fn cached_count(&self) -> usize {
-        self.memory_cache.lock().unwrap().len()
+        self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compiled_output_is_removed_after_read() {
+        let path = std::env::temp_dir().join(format!(
+            "xray_shader_cleanup_test_{}_{}.cso",
+            std::process::id(),
+            TEMP_FILE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        std::fs::write(&path, b"compiled bytecode").unwrap();
+
+        let bytes = read_and_remove_compiled_output(&path).unwrap();
+        assert_eq!(bytes, b"compiled bytecode");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn shader_cache_rejects_empty_and_non_container_bytecode() {
+        assert!(!valid_shader_bytecode(&[]));
+        assert!(!valid_shader_bytecode(b"bad!"));
+        assert!(!valid_shader_bytecode(b"DXB"));
+        let mut container = vec![0u8; 44];
+        container[..4].copy_from_slice(b"DXBC");
+        container[24..28].copy_from_slice(&44u32.to_le_bytes());
+        container[28..32].copy_from_slice(&1u32.to_le_bytes());
+        container[32..36].copy_from_slice(&36u32.to_le_bytes());
+        container[36..40].copy_from_slice(b"DXIL");
+        container[40..44].copy_from_slice(&0u32.to_le_bytes());
+        assert!(valid_shader_bytecode(&container));
+        container[40..44].copy_from_slice(&100u32.to_le_bytes());
+        assert!(!valid_shader_bytecode(&container));
+    }
+    }
+
     use super::*;
 
     #[test]

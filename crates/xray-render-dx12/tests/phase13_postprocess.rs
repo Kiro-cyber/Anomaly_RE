@@ -152,6 +152,7 @@ fn create_solid_color_rgba8_dds(
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_fullscreen_triangle_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -174,8 +175,7 @@ fn test_postprocess_fullscreen_triangle_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware postprocess test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: postprocess test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -277,6 +277,7 @@ fn test_postprocess_fullscreen_triangle_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_uncharted2_tonemap_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -299,8 +300,7 @@ fn test_postprocess_uncharted2_tonemap_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware tonemap test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: tonemap test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -452,6 +452,7 @@ fn test_postprocess_uncharted2_tonemap_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_radial_vignette_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -474,8 +475,7 @@ fn test_postprocess_radial_vignette_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware vignette test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: vignette test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -588,6 +588,7 @@ fn test_postprocess_radial_vignette_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_bloom_additive_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -610,8 +611,7 @@ fn test_postprocess_bloom_additive_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware bloom test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: bloom test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -720,6 +720,7 @@ fn test_postprocess_bloom_additive_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_aces_filmic_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -742,8 +743,7 @@ fn test_postprocess_aces_filmic_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware ACES test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: ACES test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");

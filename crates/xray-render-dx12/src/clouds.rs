@@ -77,6 +77,13 @@ impl Default for CloudSimulation {
 impl CloudSimulation {
     /// Advance cloud layer UV offsets given time delta `dt`, wind velocity, and wind direction (radians)
     pub fn step(&mut self, dt: f32, wind_velocity: f32, wind_direction: f32) {
+        if !dt.is_finite() || dt < 0.0 || !wind_velocity.is_finite() || !wind_direction.is_finite() {
+            return;
+        }
+        if !self.uv_offset0.iter().chain(self.uv_offset1.iter()).all(|v| v.is_finite()) {
+            self.uv_offset0 = [0.0; 2];
+            self.uv_offset1 = [0.0; 2];
+        }
         // Primary layer wind vector
         let speed = wind_velocity * 0.0002;
         let dx0 = wind_direction.cos() * speed * dt;
@@ -311,6 +318,7 @@ impl CloudRenderer {
         width: u32,
         height: u32,
     ) {
+        if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 || camera_gpu_va == 0 { return; }
         unsafe {
             cmd.SetGraphicsRootSignature(&self.root);
             cmd.SetPipelineState(&self.pso);
@@ -367,6 +375,18 @@ mod tests {
     fn test_clouds_push_constants_size_and_alignment() {
         assert_eq!(std::mem::size_of::<CloudsPushConstants>(), 96);
         assert_eq!(std::mem::align_of::<CloudsPushConstants>(), 16);
+    }
+
+    #[test]
+    fn cloud_simulation_rejects_non_finite_inputs_without_poisoning_state() {
+        let mut sim = CloudSimulation::default();
+        sim.step(f32::NAN, 100.0, 0.0);
+        sim.step(1.0, f32::INFINITY, 0.0);
+        sim.step(1.0, 100.0, f32::NAN);
+        assert_eq!(sim, CloudSimulation::default());
+        sim.uv_offset0[0] = f32::NAN;
+        sim.step(1.0, 100.0, 0.0);
+        assert!(sim.uv_offset0.iter().chain(sim.uv_offset1.iter()).all(|v| v.is_finite()));
     }
 
     #[test]

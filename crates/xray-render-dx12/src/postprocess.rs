@@ -269,6 +269,7 @@ impl PostprocessRenderer {
         width: u32,
         height: u32,
     ) {
+        if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 { return; }
         unsafe {
             cmd.SetPipelineState(&self.pso);
             cmd.SetGraphicsRootSignature(&self.root);

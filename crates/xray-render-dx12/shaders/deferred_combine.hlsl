@@ -93,6 +93,14 @@ GpuLightData load_light(uint index)
     return l;
 }
 
+float3 safe_normalize(float3 value, float3 fallback)
+{
+    float len_sq = dot(value, value);
+    return isfinite(len_sq) && len_sq > 1.0e-8
+        ? value * rsqrt(len_sq)
+        : fallback;
+}
+
 struct VSOutput
 {
     float4 position : SV_Position;
@@ -111,7 +119,12 @@ VSOutput vs_deferred_combine(uint vertex_id : SV_VertexID)
 float sample_csm_cascade(Texture2D shadow_tex, uint cascade_idx, float3 world_pos)
 {
     float4 shadow_clip = mul(csm_cascade_view_proj[cascade_idx], float4(world_pos, 1.0));
-    float3 shadow_ndc = shadow_clip.xyz / max(shadow_clip.w, 1e-6);
+    if (!all(isfinite(shadow_clip)) || shadow_clip.w <= 1e-6)
+        return 1.0;
+    float3 shadow_ndc = shadow_clip.xyz / shadow_clip.w;
+    if (any(shadow_ndc.xy < -1.0) || any(shadow_ndc.xy > 1.0)
+        || shadow_ndc.z < 0.0 || shadow_ndc.z > 1.0)
+        return 1.0;
     float2 local_uv = float2(shadow_ndc.x * 0.5 + 0.5, 1.0 - (shadow_ndc.y * 0.5 + 0.5));
     float2 atlas_uv = local_uv * csm_atlas_uv_scale_offset[cascade_idx].xy + csm_atlas_uv_scale_offset[cascade_idx].zw;
     atlas_uv = clamp(atlas_uv, csm_cascade_uv_clamp[cascade_idx].xy, csm_cascade_uv_clamp[cascade_idx].zw);
@@ -187,7 +200,7 @@ float4 ps_deferred_combine(VSOutput input) : SV_Target0
     }
 
     // Decode world normal and material properties
-    float3 normal = normalize(normal_sample.xyz * 2.0 - 1.0);
+    float3 normal = safe_normalize(normal_sample.xyz * 2.0 - 1.0, float3(0.0, 1.0, 0.0));
     float roughness = normal_sample.w;
     float specular_intensity = material_sample.b;
 
@@ -218,7 +231,7 @@ float4 ps_deferred_combine(VSOutput input) : SV_Target0
     }
 
     // Directional Sunlight
-    float3 L = normalize(SunDirection.xyz);
+    float3 L = safe_normalize(SunDirection.xyz, float3(0.0, -1.0, 0.0));
     float n_dot_l = saturate(dot(normal, L));
 
     // Shadow factor evaluation
@@ -233,20 +246,25 @@ float4 ps_deferred_combine(VSOutput input) : SV_Target0
         else
         {
             float4 shadow_clip = mul(SunViewProj, float4(world_pos, 1.0));
-            float3 shadow_ndc = shadow_clip.xyz / max(shadow_clip.w, 1e-6);
-            float2 shadow_uv = float2(shadow_ndc.x * 0.5 + 0.5, 1.0 - (shadow_ndc.y * 0.5 + 0.5));
-            float shadow_depth = shadow_ndc.z - 0.002;
-
-            if (shadow_uv.x >= 0.0 && shadow_uv.x <= 1.0 && shadow_uv.y >= 0.0 && shadow_uv.y <= 1.0 && shadow_depth <= 1.0)
+            if (all(isfinite(shadow_clip)) && shadow_clip.w > 1e-6)
             {
-                shadow_factor = shadow_tex.SampleCmpLevelZero(g_shadow_sampler, shadow_uv, shadow_depth);
+                float3 shadow_ndc = shadow_clip.xyz / shadow_clip.w;
+                float2 shadow_uv = float2(shadow_ndc.x * 0.5 + 0.5, 1.0 - (shadow_ndc.y * 0.5 + 0.5));
+                float shadow_depth = shadow_ndc.z - 0.002;
+
+                if (shadow_uv.x >= 0.0 && shadow_uv.x <= 1.0
+                    && shadow_uv.y >= 0.0 && shadow_uv.y <= 1.0
+                    && shadow_depth >= 0.0 && shadow_depth <= 1.0)
+                {
+                    shadow_factor = shadow_tex.SampleCmpLevelZero(g_shadow_sampler, shadow_uv, shadow_depth);
+                }
             }
         }
     }
 
     // Direct sun diffuse and Blinn-Phong specular
-    float3 V = normalize(cam_pos.xyz - world_pos);
-    float3 H = normalize(L + V);
+    float3 V = safe_normalize(cam_pos.xyz - world_pos, L);
+    float3 H = safe_normalize(L + V, normal);
     float n_dot_h = saturate(dot(normal, H));
     float spec_power = (1.0 - roughness) * 64.0 + 1.0;
     float gloss_factor = is_hud ? specular_intensity : 1.0;
@@ -265,7 +283,7 @@ float4 ps_deferred_combine(VSOutput input) : SV_Target0
         float dist = length(to_light);
         if (dist < light.range && dist > 0.0001)
         {
-            float3 light_dir = to_light / dist;
+            float3 light_dir = safe_normalize(to_light, normal);
             float light_ndotl = saturate(dot(normal, light_dir));
             if (light_ndotl > 0.0)
             {
@@ -274,12 +292,12 @@ float4 ps_deferred_combine(VSOutput input) : SV_Target0
 
                 if (light.light_type == 1) // SPOT
                 {
-                    float spot_cos = dot(-light_dir, normalize(light.direction));
+                    float spot_cos = dot(-light_dir, safe_normalize(light.direction, float3(0.0, -1.0, 0.0)));
                     float spot_factor = saturate((spot_cos - light.spot_params.y) / max(0.0001, light.spot_params.x - light.spot_params.y));
                     att *= spot_factor;
                 }
 
-                float3 light_h = normalize(light_dir + V);
+                float3 light_h = safe_normalize(light_dir + V, normal);
                 float light_spec = pow(saturate(dot(normal, light_h)), spec_power) * gloss_factor;
                 dynamic_light_accum += (light.color.rgb * light.color.a) * (light_ndotl * att + light_spec * att * 0.5);
             }
@@ -318,7 +336,7 @@ float4 ps_deferred_combine(VSOutput input) : SV_Target0
         Texture2D shadow_tex = g_textures[NonUniformResourceIndex(cb_combine.shadow_map_idx)];
         float3 ray_dir = world_pos - cam_pos.xyz;
         float ray_len = min(length(ray_dir), csm_split_distances_and_blend.y); // Cap to mid cascade distance
-        ray_dir = normalize(ray_dir);
+        ray_dir = safe_normalize(ray_dir, L);
 
         uint num_steps = 16;
         float step_size = ray_len / (float)num_steps;

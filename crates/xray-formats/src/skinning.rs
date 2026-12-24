@@ -504,7 +504,9 @@ pub fn skin_ogf_hierarchy_visible(
         let any = |ids: &[u16]| ids.iter().any(|id| visible.is_visible(*id));
         match verts {
             OgfVertices::Static { .. } => true,
-            OgfVertices::Skinned1W(v) => v.iter().any(|v| visible.is_visible(v.matrix as u16)),
+            OgfVertices::Skinned1W(v) => v
+                .iter()
+                .any(|v| u16::try_from(v.matrix).is_ok_and(|id| visible.is_visible(id))),
             OgfVertices::Skinned2W(v) => v.iter().any(|v| any(&[v.matrix0, v.matrix1])),
             OgfVertices::Skinned3W(v) => v.iter().any(|v| any(&v.matrices)),
             OgfVertices::Skinned4W(v) => v.iter().any(|v| any(&v.matrices)),
@@ -791,7 +793,8 @@ pub fn skin_vertex_pos_and_influences(
             let v = verts
                 .get(vertex_idx)
                 .ok_or(FormatError::InvalidValue("1W vertex index out of bounds"))?;
-            let b = v.matrix as u16;
+            let b = u16::try_from(v.matrix)
+                .map_err(|_| FormatError::InvalidValue("1W vertex bone index exceeds u16"))?;
             let bone_ids = [b, b, b, b];
             let weights = [0.0; 3];
             let skinned =
@@ -2144,6 +2147,20 @@ mod tests {
         assert!(matches!(
             skin_vertices(&oob, &bind_pal),
             Err(FormatError::InvalidValue(_))
+        ));
+
+        let oversized_bone = OgfVertices::Skinned1W(vec![VertBoned1W {
+            matrix: u32::MAX,
+            position: [0.0; 3],
+            normal: [0.0, 1.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+            binormal: [0.0, 0.0, 1.0],
+            u: 0.0,
+            v: 0.0,
+        }]);
+        assert!(matches!(
+            skin_vertices(&oversized_bone, &bind_pal),
+            Err(FormatError::InvalidValue("1W vertex bone index exceeds u16"))
         ));
 
         // Hierarchy helper sanity check on child mesh

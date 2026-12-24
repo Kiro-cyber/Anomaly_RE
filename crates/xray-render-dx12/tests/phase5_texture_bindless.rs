@@ -91,6 +91,7 @@ fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a:
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_bindless_textured_mesh_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -288,6 +289,7 @@ fn test_bindless_textured_mesh_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_bindless_normal_mapped_mesh_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -467,19 +469,13 @@ fn test_bindless_normal_mapped_mesh_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires gamedata/textures/ui/cursor_cross.dds and a DirectX 12 device"]
 fn test_real_repo_cursor_cross_dds_vfs_streaming_and_render() {
-    let repo_cursor = std::path::Path::new("../../gamedata/textures/ui/cursor_cross.dds")
+    let cursor_path = std::path::Path::new("../../gamedata/textures/ui/cursor_cross.dds")
         .canonicalize()
         .or_else(|_| std::path::Path::new("gamedata/textures/ui/cursor_cross.dds").canonicalize())
-        .or_else(|_| std::path::Path::new("../gamedata/textures/ui/cursor_cross.dds").canonicalize());
-
-    let cursor_path = match repo_cursor {
-        Ok(p) => p,
-        Err(_) => {
-            println!("Skipping real asset test: cursor_cross.dds not found in repository root");
-            return;
-        }
-    };
+        .or_else(|_| std::path::Path::new("../gamedata/textures/ui/cursor_cross.dds").canonicalize())
+        .expect("cursor_cross.dds is required when this explicitly ignored hardware test is run");
 
     let dds_bytes = std::fs::read(&cursor_path).expect("Failed to read cursor_cross.dds from disk");
     assert_eq!(dds_bytes.len(), 262272);
@@ -552,6 +548,7 @@ fn test_real_repo_cursor_cross_dds_vfs_streaming_and_render() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_bindless_gpu_transform_structured_buffer_readback() {
     let window = Window(unsafe {
         CreateWindowExW(

@@ -165,6 +165,7 @@ fn create_solid_color_rgba8_dds(
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_static_wallmark_projection_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -187,8 +188,7 @@ fn test_static_wallmark_projection_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware wallmark test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: wallmark test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -310,6 +310,7 @@ fn test_static_wallmark_projection_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_wallmark_ttl_alpha_blending_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -332,8 +333,7 @@ fn test_wallmark_ttl_alpha_blending_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware wallmark alpha test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: wallmark alpha test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -458,6 +458,7 @@ fn test_wallmark_ttl_alpha_blending_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_instanced_detail_foliage_hardware_readback() {
     use xray_render_dx12::details::GpuDetailBatch;
 
@@ -482,8 +483,7 @@ fn test_instanced_detail_foliage_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware detail test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: detail test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -620,6 +620,7 @@ fn test_instanced_detail_foliage_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_detail_foliage_wind_waving_displacement() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -642,8 +643,7 @@ fn test_detail_foliage_wind_waving_displacement() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware detail wind test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: detail wind test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -706,6 +706,7 @@ fn test_detail_foliage_wind_waving_displacement() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_detail_alpha_cutout_and_depth_occlusion() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -728,8 +729,7 @@ fn test_detail_alpha_cutout_and_depth_occlusion() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware detail occlusion test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: detail occlusion test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");

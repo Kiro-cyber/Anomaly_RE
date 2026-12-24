@@ -186,6 +186,27 @@ impl GameMaterial {
             mtl.density_factor = c.read_f32()?;
         }
 
+        let numeric_fields = [
+            mtl.ph_friction,
+            mtl.ph_damping,
+            mtl.ph_spring,
+            mtl.ph_bounce_start_velocity,
+            mtl.ph_bouncing,
+            mtl.flotation_factor,
+            mtl.shoot_factor,
+            mtl.shoot_factor_mp,
+            mtl.bounce_damage_factor,
+            mtl.injurious_speed,
+            mtl.vis_transparency_factor,
+            mtl.snd_occlusion_factor,
+            mtl.density_factor,
+        ];
+        if numeric_fields.iter().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "gamemtl material contains a non-finite numeric factor",
+            ));
+        }
+
         Ok(mtl)
     }
 }
@@ -406,9 +427,12 @@ impl GameMaterialLibrary {
             {
                 existing
             } else {
-                biggest_id += 1;
+                let Some(next_id) = u32::try_from(biggest_id + 1).ok() else {
+                    continue;
+                };
+                biggest_id = i64::from(next_id);
                 let created = GameMaterial {
-                    id: biggest_id as u32,
+                    id: next_id,
                     name: sec_name.clone(),
                     ..Default::default()
                 };
@@ -527,11 +551,14 @@ impl GameMaterialLibrary {
             {
                 existing
             } else {
-                biggest_id += 1;
+                let Some(next_id) = u32::try_from(biggest_id + 1).ok() else {
+                    continue;
+                };
+                biggest_id = i64::from(next_id);
                 self.material_pairs.push(GameMaterialPair {
                     mtl0: m0,
                     mtl1: m1,
-                    id: biggest_id as u32,
+                    id: next_id,
                     id_parent: GAMEMTL_NONE_ID,
                     own_props: u32::MAX,
                     ..GameMaterialPair::default()
@@ -623,6 +650,17 @@ mod tests {
         col.extend_from_slice(b"wm\\wm_bullet_metal_1\0");
         pw.write_chunk(GAMEMTLPAIR_CHUNK_COLLIDE, &col);
         pw.into_bytes()
+    }
+
+    #[test]
+    fn rejects_non_finite_material_factors() {
+        let bytes = build_material_chunk(1, "invalid", 0, f32::NAN);
+        assert!(matches!(
+            GameMaterial::parse(&bytes),
+            Err(FormatError::InvalidValue(
+                "gamemtl material contains a non-finite numeric factor"
+            ))
+        ));
     }
 
     #[test]

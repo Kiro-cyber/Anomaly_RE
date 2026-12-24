@@ -2651,6 +2651,8 @@ pub fn lut_pass_desc(dx10_msaa: bool) -> LutPassDesc {
 
 /// Default hardware occlusion query pool size (`occq_size = 2 * 768` in `r__occlusion.h:3`).
 pub const OCCQ_DEFAULT_LIMIT: u32 = 2 * 768;
+/// Hard upper bound for caller-configured query pools to prevent unbounded allocations.
+pub const OCCQ_MAX_LIMIT: u32 = 65_536;
 /// Sentinel handle matching `R_occlusion::iInvalidHandle` (`r__occlusion.h:24`).
 pub const OCCQ_INVALID_HANDLE: u32 = u32::MAX;
 
@@ -2688,6 +2690,7 @@ impl Default for OcclusionQueryPool {
 impl OcclusionQueryPool {
     /// Allocate a pool of `limit` ordered query slots (`R_occlusion::occq_create`).
     pub fn new(limit: u32, enabled: bool) -> Self {
+        let limit = limit.min(OCCQ_MAX_LIMIT);
         let mut pool = Vec::with_capacity(limit as usize);
         for it in 0..limit {
             pool.push(OcclusionQueryEntry { order: it, slot: it });
@@ -4539,6 +4542,13 @@ mod tests {
         assert_eq!(taa_no_msaa[2].kind, SsfxTaaPassKind::Sharpen);
         assert_eq!(taa_no_msaa[2].dst_name, "rt_Generic_0");
         assert_eq!(ssfx_taa_schedule(true)[1].dst_name, "rt_Generic");
+    }
+
+    #[test]
+    fn query_pool_clamps_untrusted_capacity_before_allocating() {
+        let pool = OcclusionQueryPool::new(u32::MAX, true);
+        assert_eq!(pool.capacity(), OCCQ_MAX_LIMIT);
+        assert_eq!(pool.available_count(), OCCQ_MAX_LIMIT as usize);
     }
 
     #[test]

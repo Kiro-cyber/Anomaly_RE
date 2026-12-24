@@ -1460,6 +1460,11 @@ impl ParticleGroupDef {
         } else {
             0.0
         };
+        if !time_limit.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "particle group time limit must be finite",
+            ));
+        }
         let dont_calc_timelimit = time_limit > 0.0;
 
         let mut effects = Vec::new();
@@ -1475,6 +1480,11 @@ impl ParticleGroupDef {
                 let time0 = cur.read_f32()?;
                 let time1 = cur.read_f32()?;
                 let eff_flags = cur.read_u32()?;
+                if !time0.is_finite() || !time1.is_finite() {
+                    return Err(FormatError::InvalidValue(
+                        "particle group effect contains a non-finite time",
+                    ));
+                }
                 if !dont_calc_timelimit {
                     time_limit = time_limit.max(time1);
                 }
@@ -1548,10 +1558,27 @@ impl ParticleGroupDef {
         let flags = doc.read_u32("_group", "flags").unwrap_or(0);
         let effects_count = doc.read_u32("_group", "effects_count").unwrap_or(0);
         let time_limit = doc.read_f32("_group", "timelimit").unwrap_or(0.0);
+        if effects_count > 65_536 {
+            return Err(FormatError::InvalidValue(
+                "particle group effect count exceeds sanity bound",
+            ));
+        }
+        if !time_limit.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "particle group time limit must be finite",
+            ));
+        }
 
         let mut effects = Vec::with_capacity(effects_count as usize);
         for idx in 0..effects_count {
             let sect = format!("effect_{idx:04}");
+            let time0 = doc.read_f32(&sect, "time0").unwrap_or(0.0);
+            let time1 = doc.read_f32(&sect, "time1").unwrap_or(0.0);
+            if !time0.is_finite() || !time1.is_finite() {
+                return Err(FormatError::InvalidValue(
+                    "particle group effect contains a non-finite time",
+                ));
+            }
             effects.push(GroupEffectItem {
                 effect_name: doc
                     .read_str(&sect, "effect_name")
@@ -1569,8 +1596,8 @@ impl ParticleGroupDef {
                     .read_str(&sect, "on_death_child")
                     .unwrap_or("")
                     .to_string(),
-                time0: doc.read_f32(&sect, "time0").unwrap_or(0.0),
-                time1: doc.read_f32(&sect, "time1").unwrap_or(0.0),
+                time0,
+                time1,
                 flags: doc.read_u32(&sect, "flags").unwrap_or(0),
             });
         }
@@ -1831,7 +1858,8 @@ pub fn pack_triangle_vertices(
     tris: &[([f32; 3], [f32; 3], [f32; 3])],
     eps: f32,
 ) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
-    let tol = eps.max(1e-6);
+    // A non-finite tolerance would collapse unrelated vertices into one bucket.
+    let tol = if eps.is_finite() { eps.max(1e-6) } else { 1e-6 };
     let cell_size = tol * 4.0;
     let inv_cell = 1.0 / cell_size;
     let mut grid: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::with_capacity(tris.len() * 2);
@@ -1845,7 +1873,7 @@ pub fn pack_triangle_vertices(
         for dz in -1..=1 {
             for dy in -1..=1 {
                 for dx in -1..=1 {
-                    if let Some(bucket) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                    if let Some(bucket) = grid.get(&(cx.saturating_add(dx), cy.saturating_add(dy), cz.saturating_add(dz))) {
                         for &idx in bucket {
                             let q = verts[idx as usize];
                             if (q[0] - p[0]).abs() <= tol
@@ -3470,6 +3498,14 @@ flags = 4
     }
 
     #[test]
+    fn triangle_vertex_packing_ignores_non_finite_epsilon() {
+        let triangles = [([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0])];
+        let (vertices, indices) = pack_triangle_vertices(&triangles, f32::INFINITY);
+        assert_eq!(vertices.len(), 3);
+        assert_eq!(indices, vec![[0, 1, 2]]);
+    }
+
+    #[test]
     fn test_blood_wallmarks_ltx_config() {
         let ltx = r#"
 [m_blood_marks]
@@ -3952,5 +3988,20 @@ mod particle_numeric_validation_tests {
         frame_bytes.extend_from_slice(&16i32.to_le_bytes());
         frame_bytes.extend_from_slice(&24.0f32.to_le_bytes());
         assert!(ParticleSpriteFrame::read_binary(&mut ByteCursor::new(&frame_bytes)).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod particle_group_ltx_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_oversized_group_counts_and_non_finite_times() {
+        let oversized = "[_group]\\neffects_count = 4294967295\\n";
+        assert!(ParticleGroupDef::from_pg_ltx("oversized", oversized).is_err());
+
+        let invalid_time = "[_group]\\neffects_count = 1\\ntimelimit = 10\\n[effect_0000]\\ntime0 = NaN\\ntime1 = 1\\n";
+        assert!(ParticleGroupDef::from_pg_ltx("invalid", invalid_time).is_err());
     }
 }
