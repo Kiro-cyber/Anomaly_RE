@@ -237,7 +237,6 @@ impl RelayServer {
                             slots: HashMap::new(),
                             last_seen: now,
                         });
-                        session.last_seen = now;
                         if !register_relay_slot(
                             &mut session.slots,
                             header.source_slot,
@@ -245,6 +244,7 @@ impl RelayServer {
                         ) {
                             continue;
                         }
+                        session.last_seen = now;
 
                         // If target slot is known, forward packet
                         if let Some(&target_addr) = session.slots.get(&header.target_slot) {
