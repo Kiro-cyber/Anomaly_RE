@@ -17,6 +17,27 @@ fn failure() -> Error {
     Error::from_hresult(HRESULT(0x80004005u32 as i32))
 }
 
+fn invalid_argument() -> Error {
+    Error::from_hresult(HRESULT(0x80070057u32 as i32))
+}
+
+const MAX_TEXTURE_DIMENSION: u32 = 16_384;
+
+fn atlas_dimensions(tile_size: u32, packing: CsmAtlasPacking) -> Option<(u32, u32)> {
+    if tile_size == 0 {
+        return None;
+    }
+    let (columns, rows) = match packing {
+        CsmAtlasPacking::Row3x1 => (3, 1),
+        CsmAtlasPacking::Column1x3 => (1, 3),
+        CsmAtlasPacking::Quad2x2 => (2, 2),
+    };
+    let width = tile_size.checked_mul(columns)?;
+    let height = tile_size.checked_mul(rows)?;
+    (width <= MAX_TEXTURE_DIMENSION && height <= MAX_TEXTURE_DIMENSION)
+        .then_some((width, height))
+}
+
 /// Manages a high-resolution directional shadow depth map and its bindless descriptor
 pub struct DirectionalShadowMap {
     pub resolution: u32,
@@ -38,6 +59,12 @@ impl DirectionalShadowMap {
         srv_descriptor_size: u32,
         _fence_value: u64,
     ) -> WinResult<Self> {
+        if resolution == 0
+            || resolution > MAX_TEXTURE_DIMENSION
+            || srv_descriptor_size == 0
+        {
+            return Err(invalid_argument());
+        }
         let heap_props = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_DEFAULT,
             CreationNodeMask: 1,
@@ -253,11 +280,11 @@ impl CascadedShadowAtlas {
         bindless_heap: &ID3D12DescriptorHeap,
         srv_descriptor_size: u32,
     ) -> WinResult<Self> {
-        let (atlas_width, atlas_height) = match packing {
-            CsmAtlasPacking::Row3x1 => (tile_size * 3, tile_size),
-            CsmAtlasPacking::Column1x3 => (tile_size, tile_size * 3),
-            CsmAtlasPacking::Quad2x2 => (tile_size * 2, tile_size * 2),
-        };
+        if srv_descriptor_size == 0 {
+            return Err(invalid_argument());
+        }
+        let (atlas_width, atlas_height) =
+            atlas_dimensions(tile_size, packing).ok_or_else(invalid_argument)?;
 
         let heap_props = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_DEFAULT,
@@ -452,5 +479,21 @@ impl CascadedShadowAtlas {
             }
             self.current_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         }
+    }
+}
+
+
+#[cfg(test)]
+mod dimension_tests {
+    use super::*;
+
+    #[test]
+    fn shadow_atlas_dimensions_reject_zero_and_overflowing_tiles() {
+        assert_eq!(atlas_dimensions(0, CsmAtlasPacking::Row3x1), None);
+        assert_eq!(atlas_dimensions(5_461, CsmAtlasPacking::Row3x1), Some((16_383, 5_461)));
+        assert_eq!(atlas_dimensions(5_462, CsmAtlasPacking::Row3x1), None);
+        assert_eq!(atlas_dimensions(8_192, CsmAtlasPacking::Quad2x2), Some((16_384, 16_384)));
+        assert_eq!(atlas_dimensions(8_193, CsmAtlasPacking::Quad2x2), None);
+        assert_eq!(atlas_dimensions(16_384, CsmAtlasPacking::Column1x3), None);
     }
 }
