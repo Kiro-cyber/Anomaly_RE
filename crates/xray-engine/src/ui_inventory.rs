@@ -2887,6 +2887,22 @@ impl InventoryManager {
         alife: Option<&AlifeManager>,
     ) -> Option<UseTarget> {
         let mgr = alife?;
+        if cam_pos.iter().any(|value| !value.is_finite())
+            || cam_forward.iter().any(|value| !value.is_finite())
+        {
+            self.hover_target = None;
+            return None;
+        }
+        let forward_length = cam_forward[0].hypot(cam_forward[1]).hypot(cam_forward[2]);
+        if !forward_length.is_finite() || forward_length <= 1.0e-6 {
+            self.hover_target = None;
+            return None;
+        }
+        let forward = [
+            cam_forward[0] / forward_length,
+            cam_forward[1] / forward_length,
+            cam_forward[2] / forward_length,
+        ];
         let max_range = 3.2f32;
         let min_dot = 0.80f32;
         let mut best: Option<(f32, UseTarget)> = None;
@@ -2900,6 +2916,9 @@ impl InventoryManager {
                 continue;
             }
 
+            if ent.position.iter().any(|value| !value.is_finite()) {
+                continue;
+            }
             let target_center = match ent.role {
                 EntityRole::Stalker | EntityRole::Trader | EntityRole::RemotePeerActor { .. } => {
                     [ent.position[0], ent.position[1] + 1.35, ent.position[2]]
@@ -2909,16 +2928,21 @@ impl InventoryManager {
                 }
                 _ => continue,
             };
+            if target_center.iter().any(|value| !value.is_finite()) {
+                continue;
+            }
 
             let dx = target_center[0] - cam_pos[0];
             let dy = target_center[1] - cam_pos[1];
             let dz = target_center[2] - cam_pos[2];
-            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-            if dist > max_range || dist < 1e-4 {
+            let dist = dx.hypot(dy).hypot(dz);
+            if !dist.is_finite() || dist > max_range || dist < 1e-4 {
                 continue;
             }
-            let dot = (dx * cam_forward[0] + dy * cam_forward[1] + dz * cam_forward[2]) / dist;
-            if dot < min_dot {
+            let dot = (dx / dist) * forward[0]
+                + (dy / dist) * forward[1]
+                + (dz / dist) * forward[2];
+            if !dot.is_finite() || dot < min_dot {
                 continue;
             }
 
@@ -3927,6 +3951,66 @@ mod tests {
         entity.spawn.client_data.push(0);
         entity.spawn.client_data.push(uses);
         entity
+    }
+
+    fn live_target_entity(id: u16, role: EntityRole, position: [f32; 3]) -> crate::alife_manager::LiveAlifeEntity {
+        crate::alife_manager::LiveAlifeEntity {
+            id,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: format!("entity_{id}"),
+            section: "test_entity".to_string(),
+            role,
+            kind: ScopAlifeKind::DynamicObject,
+            position,
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        }
+    }
+
+    #[test]
+    fn use_target_scan_rejects_non_finite_transforms_and_normalizes_forward() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(live_target_entity(
+            10,
+            EntityRole::InventoryItem,
+            [0.0, 0.0, 2.0],
+        ));
+        manager.insert_entity(live_target_entity(
+            11,
+            EntityRole::InventoryItem,
+            [f32::NAN, 0.0, 1.0],
+        ));
+        manager.insert_entity(live_target_entity(
+            12,
+            EntityRole::InventoryItem,
+            [0.0, f32::INFINITY, 1.0],
+        ));
+
+        let mut inventory = InventoryManager::new();
+        let target = inventory.scan_use_target([0.0; 3], [0.0, 0.0, 8.0], Some(&manager));
+        assert!(matches!(target, Some(UseTarget::Pickup { entity_id: 10, .. })));
+
+        assert!(inventory.scan_use_target(
+            [f32::NAN, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            Some(&manager),
+        ).is_none());
+        assert!(inventory.scan_use_target(
+            [0.0; 3],
+            [0.0, 0.0, 0.0],
+            Some(&manager),
+        ).is_none());
+        assert!(inventory.hover_target.is_none());
     }
 
     #[test]
