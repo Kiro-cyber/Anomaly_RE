@@ -127,6 +127,9 @@ impl UploadedMesh {
 }
 
 fn validate_packet(packet: &MeshPacket) -> Result<(), Dx11Error> {
+    if packet.world.iter().flatten().any(|value| !value.is_finite()) {
+        return Err(Dx11Error::Other("mesh world transform contains non-finite values".into()));
+    }
     let vertex_count = u32::try_from(packet.vertices_xyz.len())
         .map_err(|_| Dx11Error::Other("mesh has too many vertices for D3D11".into()))?;
     if vertex_count == 0 {
@@ -188,6 +191,20 @@ mod tests {
         };
         let error = UploadedMesh::upload(&dev, &packet).unwrap_err();
         assert!(error.to_string().contains("non-finite"));
+    }
+
+    #[test]
+    fn rejects_non_finite_world_transform() {
+        let dev = Dx11Device::headless();
+        let mut world = [[0.0; 4]; 4];
+        world[0][0] = f32::INFINITY;
+        let packet = MeshPacket {
+            vertices_xyz: vec![[0.0, 0.0, 0.0]],
+            world,
+            ..Default::default()
+        };
+        let error = UploadedMesh::upload(&dev, &packet).unwrap_err();
+        assert!(error.to_string().contains("world transform"));
     }
 
     #[test]
