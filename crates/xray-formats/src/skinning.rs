@@ -144,12 +144,20 @@ impl BonePalette {
                 "model_transforms count does not match skeleton bone count",
             ));
         }
+        if model_transforms.iter().chain(bind_poses.iter().map(|bind| &bind.m2b_transform))
+            .flatten().flatten().any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue("bone palette input contains non-finite transforms"));
+        }
 
-        let render_transforms = model_transforms
+        let render_transforms: Vec<XRayMatrix> = model_transforms
             .iter()
             .zip(bind_poses)
             .map(|(world, bind)| matrix_mul_43(world, &bind.m2b_transform))
             .collect();
+        if render_transforms.iter().flatten().flatten().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue("bone palette result contains non-finite transforms"));
+        }
 
         Ok(Self {
             model_transforms: model_transforms.to_vec(),
@@ -480,6 +488,13 @@ fn skin_vertices_with_basis(
                     uv: [v.u, v.v],
                     tangent: normalize_vec3(tang),
                 });
+            }
+            if out.iter().any(|vertex: &SkinnedVertex| {
+                vertex.position.iter().chain(vertex.normal.iter())
+                    .chain(vertex.uv.iter()).chain(vertex.tangent.iter())
+                    .any(|value| !value.is_finite())
+            }) {
+                return Err(FormatError::InvalidValue("skinning produced non-finite vertex data"));
             }
             Ok(out)
         }
