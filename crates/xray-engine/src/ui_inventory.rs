@@ -517,7 +517,7 @@ impl InventoryItem {
         });
         Self {
             uid,
-            source_id: scoc.id,
+            source_id: scoc.id.filter(|id| *id >= 0),
             section: scoc.section.clone(),
             display_name: meta.display_name,
             category: meta.category,
@@ -526,10 +526,13 @@ impl InventoryItem {
             equipped_slot,
             condition: sanitize_condition(scoc.condition as f32),
             has_upgrades: false,
-            remaining_uses: resolved_uses,
-            quantity: scoc.quantity.unwrap_or(1).max(1) as u32,
-            ammo_elapsed: scoc.ammo_elapsed,
-            ammo_type: scoc.ammo_type,
+            remaining_uses: resolved_uses.map(|uses| uses.max(0)),
+            quantity: scoc.quantity
+                .and_then(|quantity| u32::try_from(quantity).ok())
+                .unwrap_or(1)
+                .max(1),
+            ammo_elapsed: scoc.ammo_elapsed.map(|rounds| rounds.max(0)),
+            ammo_type: scoc.ammo_type.map(|ammo_type| ammo_type.max(0)),
             ammo_section: scoc.ammo_section.clone(),
             weight_kg: meta.weight_kg,
             source_scoc: Some(scoc.clone()),
@@ -4155,6 +4158,23 @@ mod tests {
         assert_eq!(inv.item(uid).unwrap().ammo_elapsed, Some(7));
         let peer = inv.export_to_scoc().extract_peer_state();
         assert_eq!(peer.inventory[0].ammo_elapsed, Some(7));
+    }
+
+    #[test]
+    fn malformed_scoc_item_counts_and_ids_are_sanitized() {
+        let mut raw = ScocInventoryItem::new("ammo_9x39_pab9", 1.0);
+        raw.id = Some(-7);
+        raw.quantity = Some(-4);
+        raw.remaining_uses = Some(-2);
+        raw.ammo_elapsed = Some(-30);
+        raw.ammo_type = Some(-1);
+
+        let item = InventoryItem::from_scoc_item(10, &raw, &BTreeMap::new());
+        assert_eq!(item.source_id, None);
+        assert_eq!(item.quantity, 1);
+        assert_eq!(item.remaining_uses, Some(0));
+        assert_eq!(item.ammo_elapsed, Some(0));
+        assert_eq!(item.ammo_type, Some(0));
     }
 
     #[test]
