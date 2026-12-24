@@ -1525,6 +1525,11 @@ impl AlifeLevelChangerState {
             (gvid, lvid, pos, ang)
         };
 
+        if next_position.into_iter().chain(next_angles).any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "ALife level-changer transform contains a non-finite value",
+            ));
+        }
         let level_to_change = cur.read_zstring()?;
         let level_point_to_change = cur.read_zstring()?;
         let silent_mode = if version > 116 {
@@ -2024,6 +2029,9 @@ impl AlifeCustomZoneState {
     pub fn parse_from_cursor(version: u16, cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
         let restrictor = AlifeSpaceRestrictorState::parse_from_cursor(version, cur)?;
         let max_power = cur.read_f32()?;
+        if !max_power.is_finite() {
+            return Err(FormatError::InvalidValue("ALife custom zone max power is not finite"));
+        }
         if version < 113 {
             let _ = cur.read_f32()?;
             let _ = cur.read_u32()?;
@@ -2042,6 +2050,17 @@ impl AlifeCustomZoneState {
             (0, 0)
         };
         let start_time_shift = if version > 106 { cur.read_u32()? } else { 0 };
+        if !hold_position_time.is_finite()
+            || !enter_min_enemy_distance.is_finite()
+            || !exit_min_enemy_distance.is_finite()
+            || hold_position_time < 0.0
+            || enter_min_enemy_distance < 0.0
+            || exit_min_enemy_distance < 0.0
+        {
+            return Err(FormatError::InvalidValue(
+                "ALife smart-cover timing and distances must be finite and non-negative",
+            ));
+        }
         Ok(Self {
             restrictor,
             max_power,
@@ -2092,6 +2111,11 @@ impl AlifeAnomalousZoneState {
         let zone = AlifeCustomZoneState::parse_from_cursor(version, cur)?;
         let offline_interactive_radius = if version > 21 {
             let r = cur.read_f32()?;
+            if !r.is_finite() || r < 0.0 {
+                return Err(FormatError::InvalidValue(
+                    "ALife anomalous zone radius must be finite and non-negative",
+                ));
+            }
             if version < 113 {
                 let _ = cur.read_f32()?;
                 let n = cur.read_u16()?;
@@ -2306,6 +2330,11 @@ impl AlifeObjectPhysicState {
 
         let physic_type = cur.read_u32()?;
         let mass = cur.read_f32()?;
+        if !mass.is_finite() || mass < 0.0 {
+            return Err(FormatError::InvalidValue(
+                "ALife physics object mass must be finite and non-negative",
+            ));
+        }
         let fixed_bones = if version > 9 {
             cur.read_zstring()?
         } else {
@@ -3113,6 +3142,24 @@ impl AlifeObjectHangingLampState {
             out.volumetric_distance = cur.read_f32()?;
         }
 
+        let numeric = [
+            out.range,
+            out.brightness,
+            out.health,
+            out.virtual_size,
+            out.ambient_radius,
+            out.ambient_power,
+            out.spot_cone_angle,
+            out.glow_radius,
+            out.volumetric_quality,
+            out.volumetric_intensity,
+            out.volumetric_distance,
+        ];
+        if numeric.iter().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "ALife hanging-lamp state contains a non-finite value",
+            ));
+        }
         out.trailing = state_bytes[cur.position()..].to_vec();
         Ok(out)
     }
