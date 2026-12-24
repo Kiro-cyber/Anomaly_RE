@@ -229,7 +229,8 @@ mod tests {
         assert!(tracker.record_received_packet(u32::MAX));
         assert!(tracker.record_received_packet(0));
         assert!(!tracker.record_received_packet(u32::MAX));
-        assert!(tracker.record_received_packet(u32::MAX - 1));
+        assert!(!tracker.record_received_packet(u32::MAX - 1));
+        assert!(tracker.record_received_packet(u32::MAX - 2));
         assert_eq!(tracker.generate_ack().0, 0);
 
         let mut stale = ReliabilityTracker::new();
