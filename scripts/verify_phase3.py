@@ -201,6 +201,7 @@ def main():
     case3_ok = res3.get("stable") and not res3.get("rust_dx12_loaded")
     print(f"| Case 3: Missing DLL Test | `{' '.join(args_case3)}` | {res3.get('exit_code')} | {res3.get('rust_dx12_loaded')} | {res3.get('d3d12_loaded')} / {res3.get('dxgi_loaded')} | {'PASS' if case3_ok else 'FAIL'} |")
     print("==========================================")
+    raise SystemExit(0 if case1_ok and case2_ok and case3_ok else 1)
 
 if __name__ == "__main__":
     main()
