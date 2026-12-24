@@ -1939,6 +1939,13 @@ impl ServerPhBonesData {
         let root_bone = cur.read_u16()?;
         let min = cur.read_f32_3()?;
         let max = cur.read_f32_3()?;
+        if min.into_iter().chain(max).any(|value| !value.is_finite())
+            || (0..3).any(|axis| min[axis] > max[axis])
+        {
+            return Err(FormatError::InvalidValue(
+                "physics bone bounds must be finite and ordered",
+            ));
+        }
         let count = usize::from(cur.read_u16()?);
         let mut bones = Vec::with_capacity(count.min(4096));
         for _ in 0..count {
@@ -4786,6 +4793,22 @@ mod alife_environment_validation_tests {
     }
 }
 
+
+#[cfg(test)]
+mod physics_bone_bounds_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_or_inverted_physics_bone_bounds() {
+        let mut bones = ServerPhBonesData::default();
+        bones.min[0] = f32::NAN;
+        assert!(ServerPhBonesData::parse(&bones.to_bytes()).is_err());
+
+        bones.min = [0.0; 3];
+        bones.max[1] = -1.0;
+        assert!(ServerPhBonesData::parse(&bones.to_bytes()).is_err());
+    }
+}
 
 #[cfg(test)]
 mod alife_object_distance_validation_tests {
