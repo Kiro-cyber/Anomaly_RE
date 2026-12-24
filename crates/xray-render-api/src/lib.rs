@@ -659,6 +659,26 @@ mod tests {
     }
 
     #[test]
+    fn frame_validation_accepts_pre_shaped_ui_glyph_packets() {
+        let frame = FrameSubmit {
+            ui_text: vec![UiTextPacket {
+                text: "A".into(),
+                x: 4.0,
+                y: 8.0,
+                size_px: 16.0,
+                color: [1.0; 4],
+                font_vpath: Some("textures/ui/font.dds".into()),
+                glyphs: vec![UiGlyphPacket {
+                    screen_rect: [4.0, 8.0, 9.0, 14.0],
+                    uv_rect: [0.1, 0.2, 0.3, 0.4],
+                }],
+            }],
+            ..Default::default()
+        };
+        assert!(frame.validate().is_ok());
+    }
+
+    #[test]
     fn frame_validation_rejects_invalid_glyph_geometry() {
         let frame = FrameSubmit {
             ui_text: vec![UiTextPacket {
