@@ -2496,6 +2496,7 @@ impl InventoryManager {
                 && let Some(entity_id) = source_id.and_then(|id| u16::try_from(id).ok())
                 && let Some(entity) = mgr.entities.get_mut(&entity_id)
                 && entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+                && entity.section == weapon_item.section
                 && entity.kind == ScopAlifeKind::Weapon
                 && let Some(source) = entity.source_scop.as_mut()
                 && let ScopAlifePayload::Weapon(weapon) = &mut source.payload
@@ -2554,7 +2555,10 @@ impl InventoryManager {
         let Some(manager) = alife.as_deref_mut() else { return };
         let actor_id = manager.host_actor_id.unwrap_or(0);
         let Some(entity) = manager.entities.get_mut(&entity_id) else { return };
-        if entity.parent_id != actor_id || entity.kind != ScopAlifeKind::InventoryItem {
+        if entity.parent_id != actor_id
+            || entity.section != item.section
+            || entity.kind != ScopAlifeKind::InventoryItem
+        {
             return;
         }
         let Some(source) = entity.source_scop.as_mut() else { return };
@@ -2616,6 +2620,7 @@ impl InventoryManager {
                         && let Some(entity_id) = snapshot.source_id.and_then(|id| u16::try_from(id).ok())
                         && manager.entity(entity_id).is_some_and(|entity| {
                             entity.parent_id == manager.host_actor_id.unwrap_or(0)
+                                && entity.section == snapshot.section
                                 && entity.kind == ScopAlifeKind::InventoryItem
                         })
                     {
@@ -2785,6 +2790,7 @@ impl InventoryManager {
             && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
             && let Some(entity) = mgr.entities.get_mut(&entity_id)
             && entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+            && entity.section == item.section
             && matches!(entity.kind, ScopAlifeKind::Weapon | ScopAlifeKind::InventoryItem)
             && let Some(source) = entity.source_scop.as_mut()
             && let Some(uses) = self.item(uid).and_then(|it| it.remaining_uses)
@@ -2800,6 +2806,7 @@ impl InventoryManager {
                 && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
                 && mgr.entity(entity_id).is_some_and(|entity| {
                     entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+                        && entity.section == item.section
                         && matches!(entity.kind, ScopAlifeKind::Weapon | ScopAlifeKind::InventoryItem)
                 })
             {
