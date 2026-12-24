@@ -421,6 +421,16 @@ impl RainManager {
         rain_density: f32,
         dt: f32,
     ) {
+        if !cam_pos.iter().all(|value| value.is_finite())
+            || !wind_direction.is_finite()
+            || !wind_velocity.is_finite()
+            || !rain_density.is_finite()
+            || !dt.is_finite()
+            || dt < 0.0
+        {
+            self.active_count = 0;
+            return;
+        }
         if rain_density <= 0.001 {
             self.active_count = 0;
             return;
@@ -560,6 +570,20 @@ mod tests {
         assert_eq!(std::mem::align_of::<GpuRainDrop>(), 16);
         assert_eq!(std::mem::size_of::<RainPushConstants>(), 32);
         assert_eq!(std::mem::align_of::<RainPushConstants>(), 16);
+    }
+
+    #[test]
+    fn rain_step_rejects_non_finite_inputs_without_poisoning_drops() {
+        let mut manager = RainManager::new(8);
+        manager.step([0.0, 10.0, 0.0], 0.0, 10.0, 0.5, 0.1);
+        let before = manager.drops.clone();
+        manager.step([f32::NAN, 0.0, 0.0], 0.0, 10.0, 0.5, 0.1);
+        assert_eq!(manager.active_count(), 0);
+        assert_eq!(manager.drops, before);
+
+        manager.step([0.0, 10.0, 0.0], 0.0, 10.0, 0.5, f32::INFINITY);
+        assert_eq!(manager.active_count(), 0);
+        assert_eq!(manager.drops, before);
     }
 
     #[test]
