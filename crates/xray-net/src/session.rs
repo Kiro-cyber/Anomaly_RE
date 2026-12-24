@@ -494,7 +494,7 @@ mod malformed_packet_tests {
         assert!(host.has_peer());
 
         let mut malformed = Vec::new();
-        PacketHeader::new(PacketType::Heartbeat, 0, 2, 0, 0).write_to(&mut malformed);
+        PacketHeader::new(PacketType::Heartbeat, 0, 3, 0, 0).write_to(&mut malformed);
         client.send_to(&malformed, target).expect("send truncated heartbeat");
 
         for _ in 0..20 {
