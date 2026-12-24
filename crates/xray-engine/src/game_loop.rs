@@ -239,6 +239,14 @@ impl EngineRuntime {
         host.do_file(vfs_path)
     }
 
+    /// Execute the available core Anomaly bootstrap scripts after native globals are registered.
+    pub fn execute_bootstrap_scripts(&mut self) -> Result<usize, xray_scripting::ScriptError> {
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.execute_bootstrap()
+    }
+
     /// Expose an engine service/value to Lua before executing scripts that depend on it.
     pub fn register_script_global<T>(
         &mut self,
