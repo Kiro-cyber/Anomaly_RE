@@ -322,10 +322,17 @@ impl AlifeManager {
 
         // Remove indexes belonging to the entity being replaced before installing its new state.
         if let Some(previous) = self.entities.get(&entity_id) {
-            if previous.story_id != INVALID_STORY_ID
-                && self.story_id_index.get(&previous.story_id) == Some(&entity_id)
+            let previous_story_id = previous.story_id;
+            if previous_story_id != INVALID_STORY_ID
+                && previous_story_id != entity.story_id
+                && self.story_id_index.get(&previous_story_id) == Some(&entity_id)
             {
-                self.story_id_index.remove(&previous.story_id);
+                self.story_id_index.remove(&previous_story_id);
+                if let Some(replacement_id) = self.entities.iter().find_map(|(&id, candidate)| {
+                    (id != entity_id && candidate.story_id == previous_story_id).then_some(id)
+                }) {
+                    self.story_id_index.insert(previous_story_id, replacement_id);
+                }
             }
         }
 
@@ -359,6 +366,11 @@ impl AlifeManager {
             && self.story_id_index.get(&removed.story_id) == Some(&entity_id)
         {
             self.story_id_index.remove(&removed.story_id);
+            if let Some(replacement_id) = self.entities.iter().find_map(|(&id, candidate)| {
+                (candidate.story_id == removed.story_id).then_some(id)
+            }) {
+                self.story_id_index.insert(removed.story_id, replacement_id);
+            }
         }
         if self.host_actor_id == Some(entity_id) {
             self.host_actor_id = self.entities.iter()
@@ -872,6 +884,17 @@ mod tests {
         assert!(manager.find_by_story_id(100).is_none());
         assert_eq!(manager.find_by_story_id(200).map(|entity| entity.id), Some(42));
         assert_eq!(manager.host_actor_id, None);
+    }
+
+    #[test]
+    fn removing_story_index_owner_promotes_duplicate_entity() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(51, 701, EntityRole::Stalker));
+        manager.insert_entity(test_entity(52, 701, EntityRole::Trader));
+
+        assert_eq!(manager.find_by_story_id(701).map(|entity| entity.id), Some(51));
+        assert!(manager.remove_entity(51).is_some());
+        assert_eq!(manager.find_by_story_id(701).map(|entity| entity.id), Some(52));
     }
 
     #[test]
