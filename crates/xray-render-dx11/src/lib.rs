@@ -6,11 +6,13 @@ use xray_render_api::{FrameSubmit, RendererBackend};
 
 mod device;
 mod mesh;
+mod pipeline;
 mod scene;
 mod swapchain;
 
 pub use device::{Dx11Device, Dx11Error};
 pub use mesh::UploadedMesh;
+pub use pipeline::{FrameConstants, PipelineDesc, PrimitiveTopology, VERTEX_STRIDE};
 pub use scene::SceneFrame;
 pub use swapchain::Dx11Swapchain;
 
