@@ -14,6 +14,10 @@ fn failure() -> Error {
     Error::from_hresult(HRESULT(0x80004005u32 as i32))
 }
 
+fn valid_upload_sizes(vertex_size: usize, index_size: usize, stride: u32) -> bool {
+    stride != 0 && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
+}
+
 pub(crate) struct UploadBuffer(pub(crate) ID3D12Resource);
 
 #[repr(C)]
@@ -510,7 +514,7 @@ impl GeometryState {
         format: u32,
         stride: u32,
     ) -> WinResult<MeshHandle> {
-        if stride == 0 || vertices.len() > u32::MAX as usize || indices.len() > u32::MAX as usize {
+        if !valid_upload_sizes(vertices.len(), indices.len(), stride) {
             return Err(failure());
         }
         let vertices_buffer = UploadBuffer::new(device, vertices)?;
@@ -542,14 +546,13 @@ impl GeometryState {
         indices: &[u16],
         ranges: &[StaticMeshRange],
     ) -> WinResult<Vec<MeshHandle>> {
-        if stride == 0 {
+        let vertex_size = vertices.len();
+        let index_size = std::mem::size_of_val(indices);
+        if !valid_upload_sizes(vertex_size, index_size, stride) {
             return Err(failure());
         }
-        let vertex_size = vertices.len();
         let vertex_count = vertex_size / stride as usize;
-        let index_size = std::mem::size_of_val(indices);
-        if vertex_size > u32::MAX as usize || index_size > u32::MAX as usize
-            || ranges.iter().any(|range| {
+        if ranges.iter().any(|range| {
                 range.vertices.is_empty() || range.vertices.end > vertex_count
                     || range.indices.is_empty() || range.indices.end > indices.len()
             })
@@ -1308,3 +1311,17 @@ mod camera_lifetime_tests {
         assert!(state.submitted_resources.is_empty());
     }
 }
+
+#[cfg(test)]
+mod validation_tests {
+    use super::valid_upload_sizes;
+
+    #[test]
+    fn rejects_zero_stride_and_oversized_uploads() {
+        assert!(!valid_upload_sizes(128, 64, 0));
+        assert!(valid_upload_sizes(128, 64, 32));
+        assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));
+        assert!(!valid_upload_sizes(128, u32::MAX as usize + 1, 32));
+    }
+}
+
