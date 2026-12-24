@@ -334,7 +334,7 @@ fn world_material_cache_separates_texture_links_for_the_same_shader() {
     use xray_formats::ogf::OgfTextureLink;
 
     let first = [OgfTextureLink { shader: "default".into(), texture: "textures/test".into() }];
-    let second = [OgfTextureLink { shader: "default".into(), texture: "textures/test".into() }];
+    let second = [OgfTextureLink { shader: "default".into(), texture: "textures/other".into() }];
     let same_first = [OgfTextureLink { shader: "default".into(), texture: "textures/test".into() }];
 
     let first_key = world_material_cache_key(Some("deffer"), &first);
