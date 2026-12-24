@@ -339,7 +339,7 @@ impl WallmarkRenderer {
 /// High-level manager coordinating active static decal pools, TTL pruning, and GPU uploads
 pub struct WallmarksManager {
     pool: StaticWallmarkPool,
-    upload_buffer: Option<ID3D12Resource>,
+    pending_uploads: Vec<ID3D12Resource>,
 }
 
 impl Default for WallmarksManager {
@@ -352,7 +352,7 @@ impl WallmarksManager {
     pub fn new() -> Self {
         Self {
             pool: StaticWallmarkPool::new(),
-            upload_buffer: None,
+            pending_uploads: Vec::new(),
         }
     }
 
@@ -460,12 +460,12 @@ impl WallmarksManager {
         }
 
         let va = unsafe { res.GetGPUVirtualAddress() };
-        self.upload_buffer = Some(res);
+        self.pending_uploads.push(res);
         Ok(va)
     }
 
     /// Transfer the latest upload resource to the renderer's fence-tracked lifetime queue.
-    pub fn take_upload_resource(&mut self) -> Option<ID3D12Resource> {
-        self.upload_buffer.take()
+    pub fn take_upload_resources(&mut self) -> Vec<ID3D12Resource> {
+        std::mem::take(&mut self.pending_uploads)
     }
 }
