@@ -1612,11 +1612,20 @@ mod scripting_integration_tests {
         let script_path = std::env::temp_dir().join(format!("xr_engine_snapshot_{nonce}.script"));
         std::fs::write(
             &script_path,
-            "assert(xr_engine.api_version == 1); assert(xr_engine.world_loaded == false); assert(xr_engine.level_name == nil); assert(xr_engine.alife_entity_count == 0); assert(xr_engine.online_entity_count == 0)",
+            "assert(xr_engine.api_version == 1); assert(xr_engine.world_loaded == false); assert(xr_engine.level_name == nil); assert(xr_engine.alife_entity_count == 0); assert(xr_engine.online_entity_count == 0); assert(xr_engine.actor.x == 11); assert(xr_engine.actor.health == 0.6); assert(xr_engine.camera.yaw == 1.5); assert(xr_engine.weapon.section == 'wpn_ak74'); assert(xr_engine.weapon.ammo_in_clip == 20); assert(xr_engine.ui.inventory_open == true); assert(xr_engine.ui.pda_open == true); assert(xr_engine.elapsed_seconds == 12.5)",
         )
         .unwrap();
 
         let mut runtime = EngineRuntime::new(EngineConfig::default(), false).unwrap();
+        runtime.physics.feet_position = [11.0, 22.0, 33.0];
+        runtime.inventory.actor_stats.health = 0.6;
+        runtime.inventory.actor_stats.stamina = 0.8;
+        runtime.camera.yaw = 1.5;
+        runtime.hud_weapon.active_weapon_mut().section = "wpn_ak74".into();
+        runtime.hud_weapon.active_weapon_mut().ammo_in_clip = 20;
+        runtime.inventory.open = true;
+        runtime.pda.open = true;
+        runtime.elapsed_sec = 12.5;
         let mut host = xray_scripting::ScriptHost::new(
             xray_scripting::ScriptHostConfig::default(),
         );
