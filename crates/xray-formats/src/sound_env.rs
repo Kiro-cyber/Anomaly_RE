@@ -1025,7 +1025,7 @@ mod sound_geometry_safety_tests {
     fn rejects_non_finite_sound_environment_parameters() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&SDEF_ENV_VERSION.to_le_bytes());
-        bytes.extend_from_slice(b"bad_environment\\0");
+        bytes.extend_from_slice(b"bad_environment\0");
         bytes.extend_from_slice(&f32::NAN.to_le_bytes()); // room
         bytes.extend_from_slice(&0.0f32.to_le_bytes()); // room HF
         for value in [0.0f32; 10] {
