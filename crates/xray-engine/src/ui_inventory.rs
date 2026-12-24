@@ -1917,6 +1917,12 @@ impl InventoryManager {
     pub fn load_from_scop(&mut self, scop: &ScopSaveFile) {
         self.actor_stats = scop.header.actor_stats.clone();
         self.native_inventory = None;
+        self.items.clear();
+        self.stack_picker = None;
+        self.drag = None;
+        self.selected_uid = None;
+        self.grid_scroll_row = 0;
+        self.hud_sync_dirty = true;
         let grid_index = self.grid_index.clone();
         if let Some(actor) = scop.entities.iter().find(|entity| entity.kind() == ScopAlifeKind::Actor)
             && self.hydrate_native_inventory(actor, scop.entities.iter(), grid_index.as_deref())
@@ -3585,4 +3591,21 @@ mod tests {
         let peer = exported.extract_peer_state();
         assert_eq!(peer.item_remaining_uses.get(&4001), Some(&2));
     }
+}
+
+
+#[cfg(test)]
+#[test]
+fn loading_empty_scop_clears_previous_inventory() {
+    let mut inventory = InventoryManager::new();
+    inventory.add_item("medkit_army");
+    assert_eq!(inventory.items.len(), 1);
+
+    inventory.load_from_scop(&ScopSaveFile::default());
+
+    assert!(inventory.items.is_empty());
+    assert!(inventory.selected_uid.is_none());
+    assert!(inventory.drag.is_none());
+    assert!(inventory.native_inventory.is_none());
+    assert!(inventory.hud_sync_dirty);
 }
