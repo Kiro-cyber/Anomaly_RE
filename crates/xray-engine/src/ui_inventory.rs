@@ -3999,9 +3999,6 @@ mod tests {
             text: "[wpn_ak74]\nammo_class = ammo_545x39_fmj\n[ammo_545x39_fmj]\nclass = AMMO\nbox_size = 30\ninv_weight = 0.6\n".to_owned(),
         }])));
         let weapon_uid = inventory.add_item("wpn_ak74");
-        let ammo_uid = inventory.add_item("ammo_545x39_fmj");
-        inventory.item_mut(ammo_uid).unwrap().quantity = 2;
-
         let mut hud = HudWeaponController::default();
         assert!(inventory.equip_item(
             weapon_uid,
@@ -4009,6 +4006,11 @@ mod tests {
             Some(&mut hud),
             None,
         ));
+        assert_eq!(hud.slots[2].reserve_ammo, 0);
+
+        let ammo_uid = inventory.add_item("ammo_545x39_fmj");
+        inventory.item_mut(ammo_uid).unwrap().quantity = 2;
+        inventory.sync_hud_weapon(&mut hud);
         assert_eq!(hud.slots[2].reserve_ammo, 60);
 
         // A 25-round reload leaves five rounds in one box and one untouched box.
