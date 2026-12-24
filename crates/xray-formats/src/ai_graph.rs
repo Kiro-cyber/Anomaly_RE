@@ -333,15 +333,22 @@ impl LevelGraph {
 
     /// Evaluate vertical height `y` on AI node `id`'s tangent plane at world `(x, z)`.
     pub fn vertex_plane_y(&self, id: u32, x: f32, z: f32) -> Option<f32> {
+        if !x.is_finite() || !z.is_finite() {
+            return None;
+        }
         let v = self.vertices.get(id as usize)?;
         let p = v.world_position(&self.header);
         let n = pv_decompress_normal(v.plane);
+        if !p.iter().all(|value| value.is_finite()) {
+            return None;
+        }
         if n[1].abs() <= 1e-6 {
             return Some(p[1]);
         }
         // Plane passes through p with normal n: n.(q - p) = 0 => n_y*(y - p_y) = -(n_x*(x - p_x) + n_z*(z - p_z))
         let dy = -(n[0] * (x - p[0]) + n[2] * (z - p[2])) / n[1];
-        Some(p[1] + dy)
+        let y = p[1] + dy;
+        y.is_finite().then_some(y)
     }
 
     /// Quantize a world `(x, z)` into an `xz` grid key.
@@ -385,6 +392,9 @@ impl LevelGraph {
 
     /// Locate an AI vertex covering `(pos.x, pos.z)` (picking closest `y` among multi-floor matches).
     pub fn find_vertex_by_position(&self, pos: [f32; 3]) -> Option<u32> {
+        if !pos.iter().all(|value| value.is_finite()) {
+            return None;
+        }
         let target_xz = self.quantize_xz(pos)?;
         let mut first = self.vertices.partition_point(|v| v.xz < target_xz);
 
@@ -420,6 +430,9 @@ impl LevelGraph {
 
     /// Find the closest AI vertex in 3D Euclidean distance.
     pub fn nearest_vertex(&self, pos: [f32; 3]) -> Option<u32> {
+        if !pos.iter().all(|value| value.is_finite()) {
+            return None;
+        }
         let mut best = None;
         let mut best_dist_sq = f32::INFINITY;
         for (idx, v) in self.vertices.iter().enumerate() {
@@ -2710,6 +2723,39 @@ mod tests {
                 ))
             ));
         }
+    }
+
+    #[test]
+    fn spatial_queries_reject_non_finite_positions_and_overflowed_plane_results() {
+        let graph = LevelGraph {
+            header: AiGraphHeader {
+                version: XRAI_CURRENT_VERSION,
+                vertex_count: 1,
+                cell_size: 1.0,
+                factor_y: 1.0,
+                box_aabb: OgfBBox {
+                    min: [0.0, 0.0, 0.0],
+                    max: [1.0, 1.0, 1.0],
+                },
+                guid: [0, 0],
+                row_length: 2,
+                column_length: 2,
+            },
+            vertices: vec![AiVertex {
+                links: [INVALID_AI_VERTEX; 4],
+                cover_high: 0,
+                cover_low: 0,
+                plane: pv_compress_normal([1.0, 1.0, 1.0]),
+                xz: 0,
+                y: 0,
+            }],
+        };
+
+        assert_eq!(graph.vertex_plane_y(0, f32::NAN, 0.0), None);
+        assert_eq!(graph.vertex_plane_y(0, 0.0, f32::INFINITY), None);
+        assert_eq!(graph.find_vertex_by_position([0.0, f32::NAN, 0.0]), None);
+        assert_eq!(graph.nearest_vertex([f32::INFINITY, 0.0, 0.0]), None);
+        assert_eq!(graph.nearest_vertex([0.0, f32::NAN, 0.0]), None);
     }
 
     #[test]
