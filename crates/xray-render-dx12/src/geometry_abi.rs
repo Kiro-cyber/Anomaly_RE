@@ -72,6 +72,11 @@ const _: () = assert!(std::mem::size_of::<HudVertex>() == 56);
 const _: () = assert!(std::mem::size_of::<CameraConstants>() == 256);
 const _: () = assert!(std::mem::align_of::<CameraConstants>() == 256);
 
+/// Reject non-finite elements before uploading transform matrices to the GPU.
+pub fn matrices_are_finite(matrices: &[[[f32; 4]; 4]]) -> bool {
+    matrices.iter().flatten().flatten().all(|value| value.is_finite())
+}
+
 /// Sizes fit both Rust slices and D3D12's UINT-sized buffer views.
 pub fn mesh_byte_sizes(
     vertex_count: u32,
@@ -172,6 +177,15 @@ mod tests {
         assert_eq!(offset_of!(CameraConstants, view_proj), 128);
         assert_eq!(offset_of!(CameraConstants, cam_pos), 192);
         assert_eq!(offset_of!(CameraConstants, padding), 208);
+    }
+
+    #[test]
+    fn transform_matrices_reject_non_finite_values() {
+        let mut matrices = [[[0.0f32; 4]; 4]; 2];
+        assert!(matrices_are_finite(&matrices));
+        matrices[1][2][3] = f32::NEG_INFINITY;
+        assert!(!matrices_are_finite(&matrices));
+        assert!(matrices_are_finite(&[]));
     }
 
     #[test]
