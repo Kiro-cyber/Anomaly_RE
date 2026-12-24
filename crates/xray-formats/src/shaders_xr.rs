@@ -6552,14 +6552,14 @@ mod parser_count_safety_tests {
     fn rejects_blender_choice_counts_before_allocating() {
         let mut token = vec![0u8; CBLENDER_DESC_SIZE];
         token.extend_from_slice(&7u32.to_le_bytes());
-        token.extend_from_slice(b"token\\0");
+        token.extend_from_slice(b"token\0");
         token.extend_from_slice(&0u32.to_le_bytes());
         token.extend_from_slice(&u32::MAX.to_le_bytes());
         assert!(parse_blender_chunk(&token).is_err());
 
         let mut clsid = vec![0u8; CBLENDER_DESC_SIZE];
         clsid.extend_from_slice(&8u32.to_le_bytes());
-        clsid.extend_from_slice(b"clsid\\0");
+        clsid.extend_from_slice(b"clsid\0");
         clsid.extend_from_slice(&0u64.to_le_bytes());
         clsid.extend_from_slice(&u32::MAX.to_le_bytes());
         assert!(parse_blender_chunk(&clsid).is_err());
