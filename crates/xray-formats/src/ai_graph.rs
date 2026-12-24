@@ -434,12 +434,15 @@ impl LevelGraph {
             return None;
         }
         let mut best = None;
-        let mut best_dist_sq = f32::INFINITY;
+        let mut best_dist_sq = f64::INFINITY;
         for (idx, v) in self.vertices.iter().enumerate() {
             let p = v.world_position(&self.header);
-            let dx = p[0] - pos[0];
-            let dy = p[1] - pos[1];
-            let dz = p[2] - pos[2];
+            if !p.iter().all(|value| value.is_finite()) {
+                continue;
+            }
+            let dx = f64::from(p[0]) - f64::from(pos[0]);
+            let dy = f64::from(p[1]) - f64::from(pos[1]);
+            let dz = f64::from(p[2]) - f64::from(pos[2]);
             let d2 = dx * dx + dy * dy + dz * dz;
             if d2 < best_dist_sq {
                 best_dist_sq = d2;
@@ -2723,6 +2726,45 @@ mod tests {
                 ))
             ));
         }
+    }
+
+    #[test]
+    fn nearest_vertex_uses_wide_distance_math_for_large_finite_coordinates() {
+        let graph = LevelGraph {
+            header: AiGraphHeader {
+                version: XRAI_CURRENT_VERSION,
+                vertex_count: 2,
+                cell_size: f32::MAX,
+                factor_y: 1.0,
+                box_aabb: OgfBBox {
+                    min: [-f32::MAX, 0.0, 0.0],
+                    max: [f32::MAX, 1.0, 0.0],
+                },
+                guid: [0, 0],
+                row_length: 1,
+                column_length: 2,
+            },
+            vertices: vec![
+                AiVertex {
+                    links: [INVALID_AI_VERTEX; 4],
+                    cover_high: 0,
+                    cover_low: 0,
+                    plane: 0,
+                    xz: 0,
+                    y: 0,
+                },
+                AiVertex {
+                    links: [INVALID_AI_VERTEX; 4],
+                    cover_high: 0,
+                    cover_low: 0,
+                    plane: 0,
+                    xz: 1,
+                    y: 0,
+                },
+            ],
+        };
+
+        assert_eq!(graph.nearest_vertex([f32::MAX, 0.0, 0.0]), Some(1));
     }
 
     #[test]
