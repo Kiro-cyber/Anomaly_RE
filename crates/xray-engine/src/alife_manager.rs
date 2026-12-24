@@ -625,7 +625,11 @@ impl AlifeManager {
     /// Advance the fixed-timestep ALife simulation tick and game clock.
     pub fn step(&mut self, fixed_dt: f32) {
         self.tick = self.tick.wrapping_add(1);
-        if fixed_dt.is_finite() && fixed_dt > 0.0 {
+        if fixed_dt.is_finite()
+            && fixed_dt > 0.0
+            && self.time_factor.is_finite()
+            && self.time_factor >= 0.0
+        {
             let delta_game_ms = (fixed_dt * self.time_factor * 1000.0).round().max(0.0) as u64;
             self.game_time_ms = self.game_time_ms.saturating_add(delta_game_ms);
         }
@@ -957,5 +961,27 @@ mod entity_id_allocator_tests {
 
         assert_eq!(manager.allocate_entity_id(), Some(1));
         assert_eq!(manager.allocate_entity_id(), Some(2));
+    }
+}
+
+
+#[cfg(test)]
+mod time_factor_runtime_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_runtime_time_factor_does_not_corrupt_game_clock() {
+        let mut manager = AlifeManager::default();
+        manager.time_factor = f32::NAN;
+        manager.step(1.0 / 60.0);
+        assert_eq!(manager.game_time_ms, 0);
+
+        manager.time_factor = f32::INFINITY;
+        manager.step(1.0 / 60.0);
+        assert_eq!(manager.game_time_ms, 0);
+
+        manager.time_factor = 10.0;
+        manager.step(1.0 / 60.0);
+        assert!(manager.game_time_ms > 0);
     }
 }
