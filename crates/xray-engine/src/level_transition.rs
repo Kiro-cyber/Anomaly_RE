@@ -306,11 +306,21 @@ impl LevelChangerVolume {
 
     /// Test whether a world-space actor position lies inside this changer's trigger shapes.
     pub fn contains_point(&self, point: [f32; 3]) -> bool {
+        if !point.iter().chain(self.origin.iter()).all(|value| value.is_finite()) {
+            return false;
+        }
         if self.shapes.is_empty() {
-            let dx = point[0] - self.origin[0];
-            let dy = point[1] - self.origin[1];
-            let dz = point[2] - self.origin[2];
-            return dx * dx + dy * dy + dz * dz <= self.fallback_radius * self.fallback_radius;
+            if !self.fallback_radius.is_finite() || self.fallback_radius < 0.0 {
+                return false;
+            }
+            let radius = f64::from(self.fallback_radius);
+            let distance_sq: f64 = (0..3)
+                .map(|axis| {
+                    let delta = f64::from(point[axis]) - f64::from(self.origin[axis]);
+                    delta * delta
+                })
+                .sum();
+            return distance_sq.is_finite() && distance_sq <= radius * radius;
         }
         self.shapes
             .iter()
@@ -1586,6 +1596,17 @@ mod tests {
             f32::NAN, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
         ]);
         assert!(!point_in_server_shape([0.0; 3], [0.0; 3], &invalid_box));
+
+        let mut fallback = LevelChangerVolume::spherical(
+            1, "fallback", "l01_escape", "l02_garbage",
+            [0.0; 3], 5.0, [0.0; 3], [0.0; 3], false,
+        );
+        fallback.shapes.clear();
+        assert!(fallback.contains_point([3.0, 0.0, 0.0]));
+        fallback.fallback_radius = f32::INFINITY;
+        assert!(!fallback.contains_point([0.0; 3]));
+        fallback.fallback_radius = 5.0;
+        assert!(!fallback.contains_point([f32::MAX, 0.0, 0.0]));
     }
 
     #[test]
