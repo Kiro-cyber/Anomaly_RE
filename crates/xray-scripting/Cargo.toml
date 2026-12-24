@@ -1,0 +1,9 @@
+[package]
+name = "xray-scripting"
+version = "0.1.0"
+edition = "2024"
+description = "LuaJIT 5.1 + X-Ray/Anomaly script API (Gate 4) — scaffold"
+
+[dependencies]
+xray-core = { path = "../xray-core" }
+xray-vfs = { path = "../xray-vfs" }
