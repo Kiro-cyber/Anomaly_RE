@@ -235,7 +235,11 @@ pub fn decompress_scop(data: &[u8]) -> Result<(u32, Vec<u8>), FormatError> {
         ));
     }
     let payload = &data[12..];
-    let mut inner = vec![0u8; uncompressed_size];
+    let mut inner = Vec::new();
+    inner
+        .try_reserve_exact(uncompressed_size)
+        .map_err(|_| FormatError::InvalidValue(".scop output buffer allocation failed"))?;
+    inner.resize(uncompressed_size, 0);
     let written = xray_vfs::decompress_lzo1x(payload, &mut inner)
         .map_err(|_| FormatError::InvalidValue("LZO1X decompression failed for .scop savegame"))?;
     inner.truncate(written);
