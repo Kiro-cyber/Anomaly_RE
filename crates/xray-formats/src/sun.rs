@@ -435,10 +435,10 @@ impl FixedConvexVolume {
         }
 
         // Advance frustum rays to cascade exit boundary for the subsequent cascade.
-        for (ray_idx, ray) in self.view_frustum_rays.iter_mut().enumerate() {
+        for ray in &mut self.view_frustum_rays {
             let mut min_dist = 2.0 * map_size;
 
-            for (plane_idx, (_, poly_plane)) in self.light_cuboid_polys.iter().enumerate() {
+            for (_, poly_plane) in &self.light_cuboid_polys {
                 let d_dot_n = dot3(poly_plane.n, ray.dir);
                 let plane_dist = poly_plane.classify(ray.origin);
                 let numer = -plane_dist;
@@ -451,27 +451,10 @@ impl FixedConvexVolume {
                     map_size
                 };
 
-                println!(
-                    "[csm-intersection] ray={} plane={} classify={:.6} numer={:.6} denom={:.6} dist={:.6} current_min={:.6}",
-                    ray_idx,
-                    plane_idx,
-                    plane_dist,
-                    numer,
-                    d_dot_n,
-                    dist,
-                    min_dist
-                );
-
                 if dist > EPS_L && dist < min_dist {
                     min_dist = dist;
                 }
             }
-
-            println!(
-                "[csm-advance-result] ray={} min_dist={:.6}",
-                ray_idx,
-                min_dist
-            );
 
             ray.origin[0] += ray.dir[0] * min_dist;
             ray.origin[1] += ray.dir[1] * min_dist;
@@ -884,22 +867,8 @@ pub fn compute_sun_cascades(
             },
         );
 
-        println!(
-            "[csm-rays-before] cascade={} reset={} size={} rays={:?}",
-            idx,
-            reset,
-            cascade.size,
-            cuboid.view_frustum_rays
-        );
         let (cull_planes, light_xz_shift) =
             cuboid.compute_caster_model_fixed(cascade.size, reset);
-
-        println!(
-            "[csm-rays-after] cascade={} shift={:?} rays={:?}",
-            idx,
-            light_xz_shift,
-            cuboid.view_frustum_rays
-        );
 
         current_rays = cuboid.view_frustum_rays;
 
