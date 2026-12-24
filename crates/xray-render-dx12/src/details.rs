@@ -505,9 +505,21 @@ impl DetailManager {
         out
     }
 
-    /// Add an instance to the active batch
+    /// Add a finite instance to the active batch.
+    ///
+    /// Invalid transforms or lighting values are ignored so NaNs/Infinities
+    /// cannot propagate into the GPU instance buffer and shader calculations.
     pub fn add_instance(&mut self, instance: GpuDetailInstance) {
-        self.instances.push(instance);
+        let finite = instance.position.iter().all(|value| value.is_finite())
+            && instance.scale.is_finite()
+            && instance.rotation_y.is_finite()
+            && instance.alpha.is_finite()
+            && instance.hemi_light.is_finite()
+            && instance.sun_light.is_finite()
+            && instance.color_tint.iter().all(|value| value.is_finite());
+        if finite && instance.scale >= 0.0 {
+            self.instances.push(instance);
+        }
     }
 
     /// Clear all active instances
@@ -527,6 +539,24 @@ impl DetailManager {
 mod gpu_mesh_validation_tests {
     use super::*;
     use xray_formats::details::DetailVertex;
+
+    #[test]
+    fn detail_instances_reject_non_finite_transforms_and_colors() {
+        let mut manager = DetailManager::new();
+        let mut invalid = GpuDetailInstance::default();
+        invalid.position[1] = f32::NAN;
+        manager.add_instance(invalid);
+        let mut invalid = GpuDetailInstance::default();
+        invalid.color_tint[0] = f32::INFINITY;
+        manager.add_instance(invalid);
+        let mut invalid = GpuDetailInstance::default();
+        invalid.scale = -1.0;
+        manager.add_instance(invalid);
+        assert_eq!(manager.instance_count(), 0);
+
+        manager.add_instance(GpuDetailInstance::default());
+        assert_eq!(manager.instance_count(), 1);
+    }
 
     #[test]
     fn build_gpu_mesh_skips_whole_invalid_triangles_and_trailing_indices() {
