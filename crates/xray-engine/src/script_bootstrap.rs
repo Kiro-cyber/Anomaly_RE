@@ -34,12 +34,16 @@ mod tests {
         let scripts = root.join("gamedata").join("scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("_g.script"), b"function game_start() end").unwrap();
+        std::fs::write(scripts.join("xr_logic.script"), b"function logic_update() end").unwrap();
+        std::fs::write(scripts.join("custom.script"), b"function custom_update() end").unwrap();
 
         let vfs = VirtualFileSystem::mount_game_root(&root).expect("mount temporary game root");
         let host = bootstrap_scripts(&vfs);
 
-        assert_eq!(host.loaded_count(), 1);
+        assert_eq!(host.loaded_count(), 3);
         assert!(host.has_source("gamedata/scripts/_g.script"));
+        assert!(host.has_source("gamedata/scripts/xr_logic.script"));
+        assert!(host.has_source("gamedata/scripts/custom.script"));
 
         let _ = std::fs::remove_dir_all(&root);
     }
