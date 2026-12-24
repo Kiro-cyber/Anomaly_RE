@@ -1371,7 +1371,7 @@ mod tests {
         assert_eq!(parse_include_directive("#éééé"), None);
         assert_eq!(
             parse_include_directive("#include \"common\props.xml\""),
-            Some("common\\props.xml"),
+            Some("common/props.xml"),
         );
     }
 
