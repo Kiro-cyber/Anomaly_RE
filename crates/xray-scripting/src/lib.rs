@@ -256,6 +256,22 @@ impl ScriptHost {
             .map_err(|error| ScriptError::Runtime(format!("{path}: {error}")))
     }
 
+    /// Execute available core Anomaly bootstrap chunks in canonical dependency order.
+    /// Call only after the engine has registered the globals those chunks require.
+    pub fn execute_bootstrap(&mut self) -> Result<usize, ScriptError> {
+        let paths: Vec<String> = anomaly_bootstrap_order().iter().flat_map(|name| {
+            self.loaded.keys()
+                .filter(move |path| Path::new(path.as_str()).file_name().and_then(|part| part.to_str()) == Some(*name))
+                .cloned()
+        }).collect();
+        let mut executed = 0;
+        for path in paths {
+            self.do_file(&path)?;
+            executed += 1;
+        }
+        Ok(executed)
+    }
+
     pub fn bootstrap_anomaly(&mut self, vfs: &VirtualFileSystem) -> Result<usize, ScriptError> {
         let found = self.discover_vfs(vfs)?;
         let mut n = 0;
@@ -307,6 +323,20 @@ mod tests {
         host.do_file("scripts/second.script").unwrap();
         let value: i64 = host.runtime.as_ref().unwrap().globals().get("counter").unwrap();
         assert_eq!(value, 42);
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn bootstrap_scripts_execute_in_declared_dependency_order() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("gamedata/scripts/xr_logic.script".into(), "boot_order = boot_order .. 'L'".into());
+        host.loaded.insert("gamedata/scripts/_g.script".into(), "boot_order = 'G'".into());
+        host.loaded.insert("gamedata/scripts/custom.script".into(), "boot_order = boot_order .. 'X'".into());
+        host.register_global("boot_order", String::new()).unwrap();
+
+        assert_eq!(host.execute_bootstrap().unwrap(), 2);
+        let result: String = host.runtime.as_ref().unwrap().globals().get("boot_order").unwrap();
+        assert_eq!(result, "GL");
     }
 
     #[cfg(feature = "lua")]
