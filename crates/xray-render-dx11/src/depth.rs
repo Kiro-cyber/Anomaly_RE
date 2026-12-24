@@ -27,8 +27,10 @@ pub struct DepthTarget {
 
 impl DepthTarget {
     pub fn resize(&mut self, desc: DepthDesc) -> Result<(), Dx11Error> {
-        self.width = desc.width;
-        self.height = desc.height;
+        // DepthDesc fields are public, so callers may bypass `DepthDesc::new`.
+        // Keep the resource dimensions valid at the final allocation boundary.
+        self.width = desc.width.max(1);
+        self.height = desc.height.max(1);
         Ok(())
     }
 }
@@ -42,5 +44,12 @@ mod tests {
         let mut d = DepthTarget::default();
         d.resize(DepthDesc::new(1280, 720)).unwrap();
         assert_eq!((d.width, d.height), (1280, 720));
+    }
+
+    #[test]
+    fn resize_clamps_zero_dimensions_even_for_direct_desc_construction() {
+        let mut depth = DepthTarget::default();
+        depth.resize(DepthDesc { width: 0, height: 0, enable_stencil: false }).unwrap();
+        assert_eq!((depth.width, depth.height), (1, 1));
     }
 }
