@@ -1013,16 +1013,14 @@ impl Dx12Renderer {
         if num_drops == 0 {
             return Ok(());
         }
-        let raindrops_va = {
+        let (raindrops_va, rain_uploads) = {
             let manager = self.rain_manager.as_mut().unwrap();
             let va = manager.upload(&self.device_ctx.device)?;
-            let resources = manager.take_upload_resources();
-            (va, resources)
+            (va, manager.take_upload_resources())
         };
-        for resource in raindrops_va.1 {
+        for resource in rain_uploads {
             self.geometry.track_resource(resource);
         }
-        let raindrops_va = raindrops_va.0;
         let rain = self.rain_renderer.as_ref().unwrap();
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
