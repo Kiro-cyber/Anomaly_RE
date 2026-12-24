@@ -2732,6 +2732,26 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
             let bind_translation = ikc.read_f32_3()?;
             let mass = ikc.read_f32()?;
             let center_of_mass = ikc.read_f32_3()?;
+            let invalid_limit = limits.iter().any(|limit| {
+                limit.limit.iter()
+                    .chain([&limit.spring_factor, &limit.damping_factor])
+                    .any(|value| !value.is_finite())
+            });
+            if invalid_limit
+                || !spring_factor.is_finite()
+                || !damping_factor.is_finite()
+                || !break_force.is_finite()
+                || !break_torque.is_finite()
+                || !friction.is_finite()
+                || bind_rotation_xyz.into_iter().chain(bind_translation).chain(center_of_mass)
+                    .any(|value| !value.is_finite())
+                || !mass.is_finite()
+                || mass < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "OGF bone IK data contains invalid floating-point values",
+                ));
+            }
 
             bone.ik = Some(BoneIkSection {
                 game_mtl_name,
