@@ -16,7 +16,7 @@ use crate::physics::StalkerController;
 use crate::render_bridge::{HudOverlayState, RenderBridge, RenderBridgeConfig};
 use crate::timer::EngineTimer;
 use crate::ui_inventory::{InventoryManager, ItemGridIndex};
-use crate::ui_pda::PdaManager;
+use crate::ui_pda::{PdaManager, PdaTab};
 use crate::ui_pause::{Extras, LiveOptions, MenuOutcome, MenuSettings, PauseMenu};
 use crate::window::{CursorMode, EngineWindow, WindowConfig};
 use crate::world_loader::{LevelLoadConfig, LoadedWorld, WorldLoader};
@@ -318,6 +318,14 @@ impl EngineRuntime {
                 }
                 xray_scripting::RuntimeCommand::ClosePda => {
                     self.pda.set_open(false, Some(&mut self.audio));
+                }
+                xray_scripting::RuntimeCommand::SelectPdaTab(tab) => {
+                    self.pda.active_tab = match tab.as_str() {
+                        "map" => PdaTab::Map,
+                        "quests" => PdaTab::Quests,
+                        "contacts" => PdaTab::Contacts,
+                        _ => continue,
+                    };
                 }
             }
         }
@@ -1644,7 +1652,7 @@ mod scripting_integration_tests {
         let script_path = std::env::temp_dir().join(format!("xr_engine_snapshot_{nonce}.script"));
         std::fs::write(
             &script_path,
-            "assert(xr_engine.api_version == 1); assert(xr_engine.world_loaded == false); assert(xr_engine.level_name == nil); assert(xr_engine.alife_entity_count == 0); assert(xr_engine.online_entity_count == 0); assert(xr_engine.actor.x == 11); assert(xr_engine.actor.health == 0.6); assert(xr_engine.camera.yaw == 1.5); assert(xr_engine.weapon.section == 'wpn_ak74'); assert(xr_engine.weapon.ammo_in_clip == 20); assert(xr_engine.ui.inventory_open == true); assert(xr_engine.ui.pda_open == true); assert(xr_engine.elapsed_seconds == 12.5); xr_engine.commands.close_inventory(); xr_engine.commands.close_pda()",
+            "assert(xr_engine.api_version == 1); assert(xr_engine.world_loaded == false); assert(xr_engine.level_name == nil); assert(xr_engine.alife_entity_count == 0); assert(xr_engine.online_entity_count == 0); assert(xr_engine.actor.x == 11); assert(xr_engine.actor.health == 0.6); assert(xr_engine.camera.yaw == 1.5); assert(xr_engine.weapon.section == 'wpn_ak74'); assert(xr_engine.weapon.ammo_in_clip == 20); assert(xr_engine.ui.inventory_open == true); assert(xr_engine.ui.pda_open == true); assert(xr_engine.elapsed_seconds == 12.5); xr_engine.commands.close_inventory(); xr_engine.commands.close_pda(); xr_engine.commands.select_pda_tab('contacts')",
         )
         .unwrap();
 
@@ -1668,6 +1676,7 @@ mod scripting_integration_tests {
         runtime.execute_script(&key).unwrap();
         assert!(!runtime.inventory.open);
         assert!(!runtime.pda.open);
+        assert_eq!(runtime.pda.active_tab, PdaTab::Contacts);
         let _ = std::fs::remove_file(script_path);
     }
 }
