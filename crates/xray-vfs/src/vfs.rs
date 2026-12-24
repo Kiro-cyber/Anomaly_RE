@@ -420,11 +420,14 @@ fn collect_archives_with_ext(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
+        // Do not follow symlinked directories: they can escape the game root or
+        // create recursive cycles while scanning nested mod/archive folders.
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
             if recursive {
                 collect_archives_with_ext(&path, ext_prefix, true, out)?;
             }
-        } else if path.is_file()
+        } else if file_type.is_file()
             && let Some(ext) = path.extension().and_then(|e| e.to_str())
         {
             let lower = ext.to_ascii_lowercase();
@@ -449,9 +452,12 @@ fn walk_loose_dir(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
+        // Never recurse through symlinks; this keeps listings bounded and rooted
+        // in the mounted tree even when a mod contains a directory cycle.
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
             walk_loose_dir(root, &path, norm_prefix, out)?;
-        } else if path.is_file()
+        } else if file_type.is_file()
             && let Ok(rel) = path.strip_prefix(root)
         {
             let vpath = rel
