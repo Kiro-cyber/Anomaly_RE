@@ -154,9 +154,21 @@ fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u32>,
 fn mesh_cache_key(packet: &MeshPacket) -> (String, u64) {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     packet.name.hash(&mut hasher);
-    for value in packet.vertices_xyz.iter().flatten()
-        .chain(packet.normals.iter().flatten()).chain(packet.uvs.iter().flatten())
-    { value.to_bits().hash(&mut hasher); }
+    // Delimit each attribute stream: identical flattened floats can represent
+    // different vertex layouts (e.g. normals versus UVs).
+    packet.vertices_xyz.len().hash(&mut hasher);
+    for value in packet.vertices_xyz.iter().flatten() {
+        value.to_bits().hash(&mut hasher);
+    }
+    packet.normals.len().hash(&mut hasher);
+    for value in packet.normals.iter().flatten() {
+        value.to_bits().hash(&mut hasher);
+    }
+    packet.uvs.len().hash(&mut hasher);
+    for value in packet.uvs.iter().flatten() {
+        value.to_bits().hash(&mut hasher);
+    }
+    packet.indices.len().hash(&mut hasher);
     packet.indices.hash(&mut hasher);
     (packet.name.clone(), hasher.finish())
 }
@@ -465,6 +477,26 @@ mod tests {
         assert_eq!(constants.view_proj, camera.view_projection);
         assert_eq!(constants.cam_pos, [4.0, 5.0, 6.0, 1.0]); assert!(constants.is_finite());
     }
+    #[test]
+    fn mesh_cache_key_distinguishes_normal_and_uv_attribute_streams() {
+        let vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let attributes = vec![[0.0, 1.0, 0.0]; 3];
+        let with_normals = MeshPacket {
+            name: "same".into(),
+            vertices_xyz: vertices.clone(),
+            normals: attributes.clone(),
+            ..Default::default()
+        };
+        let with_uvs = MeshPacket {
+            name: "same".into(),
+            vertices_xyz: vertices,
+            uvs: attributes,
+            ..Default::default()
+        };
+
+        assert_ne!(mesh_cache_key(&with_normals), mesh_cache_key(&with_uvs));
+    }
+
     #[test]
     fn converts_renderer_neutral_mesh_to_dx12_wire_format() {
         let packet = MeshPacket {
