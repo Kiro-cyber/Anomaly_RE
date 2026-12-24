@@ -2704,9 +2704,9 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
 
     let mut cur = ByteCursor::new(&bones_bytes);
     let count = cur.read_u32()? as usize;
-    if count > usize::from(u16::MAX) + 1 {
+    if count > usize::from(u16::MAX) + 1 || count > cur.remaining() / 2 {
         return Err(FormatError::InvalidValue(
-            "OGF skeleton bone count exceeds the u16 index space",
+            "OGF skeleton bone count exceeds available data or the u16 index space",
         ));
     }
     let mut bones = Vec::with_capacity(count);
@@ -2836,6 +2836,11 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
     if let Some(bytes) = reader.open_chunk(OGF_S_MOTION_REFS2)? {
         let mut mc = ByteCursor::new(&bytes);
         let cnt = mc.read_u32()? as usize;
+        if cnt > 65_536 || cnt > mc.remaining() {
+            return Err(FormatError::InvalidValue(
+                "OGF motion reference count exceeds available data or sanity bound",
+            ));
+        }
         for _ in 0..cnt {
             motion_refs.push(mc.read_zstring()?);
         }
