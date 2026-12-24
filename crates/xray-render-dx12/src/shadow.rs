@@ -23,6 +23,32 @@ fn invalid_argument() -> Error {
 
 const MAX_TEXTURE_DIMENSION: u32 = 16_384;
 
+fn valid_atlas_plan(
+    plan: &CsmAtlasPlan,
+    atlas_width: u32,
+    atlas_height: u32,
+    tile_size: u32,
+    packing: CsmAtlasPacking,
+) -> bool {
+    if plan.atlas_width != atlas_width
+        || plan.atlas_height != atlas_height
+        || plan.tile_size != tile_size
+        || plan.packing != packing
+    {
+        return false;
+    }
+
+    plan.slots.iter().all(|slot| {
+        let [x, y, width, height] = slot.viewport_px;
+        width == tile_size
+            && height == tile_size
+            && width > 0
+            && height > 0
+            && x.checked_add(width).is_some_and(|right| right <= atlas_width)
+            && y.checked_add(height).is_some_and(|bottom| bottom <= atlas_height)
+    })
+}
+
 fn atlas_dimensions(tile_size: u32, packing: CsmAtlasPacking) -> Option<(u32, u32)> {
     if tile_size == 0 {
         return None;
@@ -400,6 +426,15 @@ impl CascadedShadowAtlas {
     }
 
     pub fn update_plan(&mut self, plan: CsmAtlasPlan) -> WinResult<()> {
+        if !valid_atlas_plan(
+            &plan,
+            self.atlas_width,
+            self.atlas_height,
+            self.tile_size,
+            self.packing,
+        ) {
+            return Err(invalid_argument());
+        }
         // Deferred lighting uploads a snapshot with the commands that sample the atlas.
         self.plan = Some(plan);
         Ok(())
@@ -486,6 +521,38 @@ impl CascadedShadowAtlas {
 #[cfg(test)]
 mod dimension_tests {
     use super::*;
+
+    #[test]
+    fn shadow_atlas_plan_rejects_mismatched_and_out_of_bounds_viewports() {
+        let slot = xray_formats::sun::CsmCascadeAtlasSlot {
+            cascade_index: 0,
+            split_distance: 1.0,
+            depth_bias: 0.0,
+            texel_world_size: 1.0,
+            viewport_px: [0, 0, 64, 64],
+            atlas_uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+            texel_clamp_uv_bounds: [0.0, 0.0, 1.0, 1.0],
+            view_proj: xray_formats::ogf::XRAY_IDENTITY_MATRIX,
+            col_major_view_proj: xray_formats::ogf::XRAY_IDENTITY_MATRIX,
+            cull_frustum: xray_formats::hom::ClipFrustum::default(),
+        };
+        let plan = CsmAtlasPlan {
+            atlas_width: 128,
+            atlas_height: 64,
+            tile_size: 64,
+            packing: CsmAtlasPacking::Row3x1,
+            split_distances: [1.0, 2.0, 3.0],
+            blend_band_fraction: 0.1,
+            slots: [slot.clone(), slot.clone(), slot],
+        };
+        assert!(valid_atlas_plan(&plan, 128, 64, 64, CsmAtlasPacking::Row3x1));
+        assert!(!valid_atlas_plan(&plan, 64, 64, 64, CsmAtlasPacking::Row3x1));
+        assert!(!valid_atlas_plan(&plan, 128, 64, 32, CsmAtlasPacking::Row3x1));
+
+        let mut invalid = plan.clone();
+        invalid.slots[2].viewport_px = [u32::MAX, 0, 64, 64];
+        assert!(!valid_atlas_plan(&invalid, 128, 64, 64, CsmAtlasPacking::Row3x1));
+    }
 
     #[test]
     fn shadow_atlas_dimensions_reject_zero_and_overflowing_tiles() {
