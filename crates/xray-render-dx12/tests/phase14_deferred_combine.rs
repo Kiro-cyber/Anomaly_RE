@@ -323,8 +323,7 @@ fn test_gbuffer_mrt_rasterization_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware G-Buffer test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: G-Buffer test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -483,8 +482,7 @@ fn test_deferred_combine_directional_sunlight() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware sunlight combine test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: sunlight combine test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -628,8 +626,7 @@ fn test_deferred_combine_dynamic_point_light_attenuation() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware point light combine test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: point light combine test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -781,8 +778,7 @@ fn test_deferred_full_pipeline_gbuffer_combine_and_tonemap() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware full pipeline test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: full pipeline test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
