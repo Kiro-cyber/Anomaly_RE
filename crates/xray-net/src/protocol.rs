@@ -275,6 +275,11 @@ impl EntityDelta {
         let weapon_state = u16::from_le_bytes([data[offset], data[offset + 1]]);
         offset += 2;
         let health = read_f32(&mut offset);
+        if pos.into_iter().chain([yaw, pitch]).chain(vel).any(|value| !value.is_finite())
+            || !health.is_finite()
+        {
+            return Err("entity delta contains a non-finite numeric value");
+        }
 
         Ok(Self {
             tick,
@@ -523,6 +528,9 @@ impl LevelChangeNotice {
             read_f32(&mut offset),
             read_f32(&mut offset),
         ];
+        if spawn_pos.into_iter().chain(spawn_angles).any(|value| !value.is_finite()) {
+            return Err("level change notice contains a non-finite spawn transform");
+        }
         let game_vertex_id = u16::from_le_bytes([data[offset], data[offset + 1]]);
         offset += 2;
         let level_vertex_id = u32::from_le_bytes([
@@ -544,5 +552,67 @@ impl LevelChangeNotice {
             game_vertex_id,
             level_vertex_id,
         })
+    }
+}
+
+
+#[cfg(test)]
+mod entity_delta_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_transform_and_health_values() {
+        let mut delta = EntityDelta {
+            tick: 1,
+            entity_id: 7,
+            pos: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            vel: [0.0; 3],
+            anim_state: 0,
+            weapon_state: 0,
+            health: 1.0,
+        };
+        let mut bytes = Vec::new();
+        delta.pos[0] = f32::NAN;
+        delta.write_to(&mut bytes);
+        assert!(EntityDelta::read_from(&bytes).is_err());
+
+        delta.pos = [0.0; 3];
+        delta.yaw = f32::INFINITY;
+        bytes.clear();
+        delta.write_to(&mut bytes);
+        assert!(EntityDelta::read_from(&bytes).is_err());
+
+        delta.yaw = 0.0;
+        delta.health = f32::NEG_INFINITY;
+        bytes.clear();
+        delta.write_to(&mut bytes);
+        assert!(EntityDelta::read_from(&bytes).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod level_change_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_level_change_spawn_transform() {
+        let notice = LevelChangeNotice {
+            transition_id: 1,
+            sender_slot: 0,
+            phase: LevelChangePhase::PrepareTransition,
+            source_level: "l01_escape".to_string(),
+            target_level: "l02_garbage".to_string(),
+            target_point: "start".to_string(),
+            spawn_pos: [f32::NAN, 0.0, 0.0],
+            spawn_angles: [0.0; 3],
+            game_vertex_id: 1,
+            level_vertex_id: 1,
+        };
+        let mut bytes = Vec::new();
+        notice.write_to(&mut bytes);
+        assert!(LevelChangeNotice::read_from(&bytes).is_err());
     }
 }

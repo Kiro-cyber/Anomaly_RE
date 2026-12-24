@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use crate::world_loader::WorldWeatherState;
 use xray_formats::ai_graph::GameGraph;
 use xray_formats::chunk::FormatError;
-use xray_formats::savegames::GameDateTime;
+use xray_formats::savegames::{GameDateTime, SaveObjectRecord};
 use xray_formats::scoc::{ScocFile, ScocInventoryItem, ScocPeerState};
 use xray_formats::scop::{
     classify_alife_section, ScopActorStats, ScopAlifeEntity, ScopAlifeKind, ScopAlifePayload,
@@ -17,6 +17,7 @@ use xray_formats::scop::{
 };
 use xray_formats::spawns::{
     alife_object_flags, AlifeObjectState, LevelSpawnData, INVALID_OBJECT_ID, INVALID_STORY_ID,
+    M_UPDATE,
 };
 use xray_formats::vfs_bridge::{load_scoc_from_vfs, load_scop_save_from_vfs, AssetLoadError};
 use xray_net::EntityDelta;
@@ -139,6 +140,7 @@ impl LiveAlifeEntity {
     /// Synchronize mutated transform/health back into the preserved [`ScopAlifeEntity`] record.
     pub fn to_scop_entity(&self) -> Option<ScopAlifeEntity> {
         let mut cloned = self.source_scop.clone()?;
+        cloned.spawn.id = self.id;
         cloned.spawn.position = self.position;
         cloned.spawn.angle = self.angle;
         cloned.spawn.parent_id = self.parent_id;
@@ -309,36 +311,95 @@ impl AlifeManager {
 
     /// Insert or replace an entity while maintaining `host_actor_id`, `story_id_index`, and `next_dynamic_id`.
     pub fn insert_entity(&mut self, entity: LiveAlifeEntity) {
-        if matches!(entity.role, EntityRole::LocalHostActor) || entity.id == 0 {
-            self.host_actor_id = Some(entity.id);
+        let entity_id = entity.id;
+        if entity_id == INVALID_OBJECT_ID {
+            return;
+        }
+        let is_host_actor = matches!(&entity.role, EntityRole::LocalHostActor) || entity_id == 0;
+        if !matches!(&entity.role, EntityRole::RemotePeerActor { .. }) {
+            self.remote_peers.remove(&entity_id);
+        }
+
+        // Remove indexes belonging to the entity being replaced before installing its new state.
+        if let Some(previous) = self.entities.get(&entity_id) {
+            if previous.story_id != INVALID_STORY_ID
+                && self.story_id_index.get(&previous.story_id) == Some(&entity_id)
+            {
+                self.story_id_index.remove(&previous.story_id);
+            }
+        }
+
+        if self.host_actor_id == Some(entity_id) && !is_host_actor {
+            self.host_actor_id = self.entities.iter()
+                .find(|(id, existing)| {
+                    **id != entity_id
+                        && (**id == 0 || matches!(&existing.role, EntityRole::LocalHostActor))
+                })
+                .map(|(id, _)| *id);
+        }
+        if is_host_actor {
+            self.host_actor_id = Some(entity_id);
         }
         if entity.story_id != INVALID_STORY_ID {
-            self.story_id_index.insert(entity.story_id, entity.id);
+            // Story IDs are unique savegame keys. Keep the first live owner when malformed
+            // input reuses an ID; a later entity must not silently steal another entity's lookup.
+            self.story_id_index.entry(entity.story_id).or_insert(entity_id);
         }
-        if entity.id >= self.next_dynamic_id && entity.id < INVALID_OBJECT_ID {
-            self.next_dynamic_id = entity.id.saturating_add(1);
+        if entity_id >= self.next_dynamic_id && entity_id < INVALID_OBJECT_ID {
+            self.next_dynamic_id = entity_id.saturating_add(1);
         }
-        self.entities.insert(entity.id, entity);
+        self.entities.insert(entity_id, entity);
+    }
+
+    /// Remove an entity and all indexes that point to it.
+    pub fn remove_entity(&mut self, entity_id: u16) -> Option<LiveAlifeEntity> {
+        let removed = self.entities.remove(&entity_id)?;
+        self.remote_peers.remove(&entity_id);
+        if removed.story_id != INVALID_STORY_ID
+            && self.story_id_index.get(&removed.story_id) == Some(&entity_id)
+        {
+            self.story_id_index.remove(&removed.story_id);
+        }
+        if self.host_actor_id == Some(entity_id) {
+            self.host_actor_id = self.entities.iter()
+                .find(|(id, entity)| {
+                    **id == 0 || matches!(&entity.role, EntityRole::LocalHostActor)
+                })
+                .map(|(id, _)| *id);
+        }
+        Some(removed)
     }
 
     /// Allocate the next free entity ID below [`INVALID_OBJECT_ID`] (`0xFFFF`).
-    pub fn allocate_entity_id(&mut self) -> u16 {
-        let mut candidate = self.next_dynamic_id.max(1);
-        while self.entities.contains_key(&candidate) || candidate == INVALID_OBJECT_ID {
+    pub fn allocate_entity_id(&mut self) -> Option<u16> {
+        let mut candidate = self.next_dynamic_id.clamp(1, INVALID_OBJECT_ID - 1);
+        for _ in 0..(usize::from(INVALID_OBJECT_ID) - 1) {
+            if !self.entities.contains_key(&candidate) {
+                self.next_dynamic_id = candidate + 1;
+                return Some(candidate);
+            }
             candidate = candidate.wrapping_add(1);
-            if candidate == 0 {
+            if candidate == INVALID_OBJECT_ID || candidate == 0 {
                 candidate = 1;
             }
         }
-        self.next_dynamic_id = candidate.saturating_add(1);
-        candidate
+        None
     }
 
     /// Seed initial world entities from a level's static `level.spawn` packets when starting without `.scop`.
     pub fn seed_from_level_spawn(&mut self, level_name: &str, spawn: &LevelSpawnData) {
         self.level_name = level_name.to_string();
         for pkt in &spawn.spawns {
-            let kind = classify_alife_section(pkt.id, &pkt.section);
+            let classified_kind = classify_alife_section(pkt.id, &pkt.section);
+            let source_scop = ScopAlifeEntity::from_save_object(&SaveObjectRecord {
+                spawn: pkt.clone(),
+                update_msg_id: M_UPDATE,
+                update_payload: Vec::new(),
+            })
+            .ok();
+            let kind = source_scop
+                .as_ref()
+                .map_or(classified_kind, ScopAlifeEntity::kind);
             let decoded_state = pkt.decode_alife_state().unwrap_or(AlifeObjectState {
                 game_vertex_id: 0,
                 distance: 0.0,
@@ -351,7 +412,10 @@ impl AlifeManager {
                 subclass_payload: Vec::new(),
             });
             let entity_id = if pkt.id == INVALID_OBJECT_ID || self.entities.contains_key(&pkt.id) {
-                self.allocate_entity_id()
+                let Some(id) = self.allocate_entity_id() else {
+                    continue;
+                };
+                id
             } else {
                 pkt.id
             };
@@ -376,7 +440,7 @@ impl AlifeManager {
                 weapon_state: 0,
                 visual_name: None,
                 dirty_net_sync: false,
-                source_scop: None,
+                source_scop,
             };
             self.insert_entity(live);
         }
@@ -393,31 +457,41 @@ impl AlifeManager {
         let nickname = nickname.into();
         let peer_state = scoc.extract_peer_state();
 
-        // Reuse existing avatar entity if this co-op slot reconnects.
-        if let Some((&existing_id, _)) = self
+        // Reuse an existing avatar only while its entity still belongs to this peer slot.
+        if let Some(existing_id) = self
             .remote_peers
             .iter()
-            .find(|(_, p)| p.slot == slot)
+            .find_map(|(&id, peer)| (peer.slot == slot).then_some(id))
         {
-            if let Some(avatar) = self.remote_peers.get_mut(&existing_id) {
-                avatar.nickname = nickname.clone();
-                avatar.lan_id = lan_id;
-                avatar.peer_state = peer_state.clone();
-                avatar.last_sync_tick = self.tick;
+            let entity_matches_slot = self.entities.get(&existing_id).is_some_and(|entity| {
+                matches!(&entity.role, EntityRole::RemotePeerActor { slot: existing_slot, .. } if *existing_slot == slot)
+            });
+            if entity_matches_slot {
+                if let Some(avatar) = self.remote_peers.get_mut(&existing_id) {
+                    avatar.entity_id = existing_id;
+                    avatar.slot = slot;
+                    avatar.nickname = nickname.clone();
+                    avatar.lan_id = lan_id;
+                    avatar.peer_state = peer_state.clone();
+                    avatar.last_sync_tick = self.tick;
+                }
+                if let Some(entity) = self.entities.get_mut(&existing_id) {
+                    entity.name = nickname.clone();
+                    entity.role = EntityRole::RemotePeerActor {
+                        slot,
+                        nickname,
+                    };
+                    entity.visual_name = peer_state.head_tbl.visual.clone();
+                    entity.online = true;
+                }
+                return existing_id;
             }
-            if let Some(ent) = self.entities.get_mut(&existing_id) {
-                ent.name = nickname.clone();
-                ent.role = EntityRole::RemotePeerActor {
-                    slot,
-                    nickname,
-                };
-                ent.visual_name = peer_state.head_tbl.visual.clone();
-                ent.online = true;
-            }
-            return existing_id;
+            self.remote_peers.remove(&existing_id);
         }
 
-        let entity_id = self.allocate_entity_id();
+        let Some(entity_id) = self.allocate_entity_id() else {
+            return INVALID_OBJECT_ID;
+        };
         let spawn_pos = self
             .host_actor()
             .map(|a| [a.position[0] + 1.5 * f32::from(slot), a.position[1], a.position[2]])
@@ -499,6 +573,9 @@ impl AlifeManager {
         pitch: f32,
         velocity: [f32; 3],
     ) {
+        if position.into_iter().chain([yaw, pitch]).chain(velocity).any(|value| !value.is_finite()) {
+            return;
+        }
         self.actor_stats.position = position;
         self.actor_stats.angles = [pitch, yaw, 0.0];
         let Some(actor_id) = self.host_actor_id else {
@@ -534,6 +611,14 @@ impl AlifeManager {
 
     /// Apply an incoming network [`EntityDelta`] to a remote peer avatar or live ALife entity.
     pub fn apply_network_delta(&mut self, delta: &EntityDelta) -> bool {
+        if delta.pos.into_iter()
+            .chain([delta.yaw, delta.pitch])
+            .chain(delta.vel)
+            .any(|value| !value.is_finite())
+            || !delta.health.is_finite()
+        {
+            return false;
+        }
         let mut applied = false;
         if let Some(avatar) = self.remote_peers.get_mut(&delta.entity_id) {
             avatar.position = delta.pos;
@@ -561,7 +646,11 @@ impl AlifeManager {
     /// Advance the fixed-timestep ALife simulation tick and game clock.
     pub fn step(&mut self, fixed_dt: f32) {
         self.tick = self.tick.wrapping_add(1);
-        if fixed_dt.is_finite() && fixed_dt > 0.0 {
+        if fixed_dt.is_finite()
+            && fixed_dt > 0.0
+            && self.time_factor.is_finite()
+            && self.time_factor >= 0.0
+        {
             let delta_game_ms = (fixed_dt * self.time_factor * 1000.0).round().max(0.0) as u64;
             self.game_time_ms = self.game_time_ms.saturating_add(delta_game_ms);
         }
@@ -697,5 +786,323 @@ impl AlifeManager {
     pub fn export_peer_scoc(&self, entity_id: u16) -> Option<ScocFile> {
         let peer = self.remote_peers.get(&entity_id)?;
         Some(ScocFile::from_peer_state(&peer.peer_state))
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_entity(id: u16, story_id: u32, role: EntityRole) -> LiveAlifeEntity {
+        LiveAlifeEntity {
+            id,
+            parent_id: INVALID_OBJECT_ID,
+            story_id,
+            name: format!("entity_{id}"),
+            section: "test_entity".to_string(),
+            role,
+            kind: ScopAlifeKind::DynamicObject,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        }
+    }
+
+    #[test]
+    fn reconnect_replaces_stale_remote_peer_index() {
+        let mut manager = AlifeManager::default();
+        let stale_id = 77;
+        manager.remote_peers.insert(stale_id, RemotePeerAvatar {
+            slot: 1,
+            entity_id: stale_id,
+            nickname: "stale".to_string(),
+            lan_id: 1,
+            peer_state: ScocPeerState::default(),
+            position: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            velocity: [0.0; 3],
+            health: 1.0,
+            anim_state: 0,
+            weapon_state: 0,
+            last_sync_tick: 0,
+        });
+        let scoc = ScocFile::from_peer_state(&ScocPeerState::default());
+
+        let new_id = manager.attach_peer_scoc(1, "reconnected", 2, &scoc);
+
+        assert_ne!(new_id, stale_id);
+        assert!(manager.entity(new_id).is_some());
+        assert!(!manager.remote_peers.contains_key(&stale_id));
+        assert_eq!(manager.remote_peers.get(&new_id).unwrap().entity_id, new_id);
+    }
+
+    #[test]
+    fn invalid_object_id_is_never_inserted_into_live_world() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(INVALID_OBJECT_ID, 123, EntityRole::LocalHostActor));
+
+        assert!(manager.entity(INVALID_OBJECT_ID).is_none());
+        assert!(manager.find_by_story_id(123).is_none());
+        assert_eq!(manager.host_actor_id, None);
+    }
+
+    #[test]
+    fn replacing_entity_cleans_story_and_host_actor_indexes() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(42, 100, EntityRole::LocalHostActor));
+        assert_eq!(manager.find_by_story_id(100).map(|entity| entity.id), Some(42));
+        assert_eq!(manager.host_actor_id, Some(42));
+
+        manager.insert_entity(test_entity(42, 200, EntityRole::Stalker));
+
+        assert!(manager.find_by_story_id(100).is_none());
+        assert_eq!(manager.find_by_story_id(200).map(|entity| entity.id), Some(42));
+        assert_eq!(manager.host_actor_id, None);
+    }
+
+    #[test]
+    fn duplicate_story_id_does_not_redirect_existing_story_lookup() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(51, 700, EntityRole::Stalker));
+        manager.insert_entity(test_entity(52, 700, EntityRole::Trader));
+
+        assert_eq!(manager.find_by_story_id(700).map(|entity| entity.id), Some(51));
+        assert!(manager.entity(51).is_some());
+        assert!(manager.entity(52).is_some());
+    }
+
+    #[test]
+    fn removing_entity_cleans_story_and_remote_peer_indexes() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(51, 901, EntityRole::RemotePeerActor {
+            slot: 2,
+            nickname: "peer".to_string(),
+        }));
+        manager.remote_peers.insert(51, RemotePeerAvatar {
+            slot: 2,
+            entity_id: 51,
+            nickname: "peer".to_string(),
+            lan_id: 99,
+            peer_state: ScocPeerState::default(),
+            position: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            velocity: [0.0; 3],
+            health: 1.0,
+            anim_state: 0,
+            weapon_state: 0,
+            last_sync_tick: 0,
+        });
+
+        assert!(manager.remove_entity(51).is_some());
+        assert!(manager.entity(51).is_none());
+        assert!(manager.find_by_story_id(901).is_none());
+        assert!(!manager.remote_peers.contains_key(&51));
+    }
+}
+
+
+#[cfg(test)]
+mod level_spawn_tests {
+    use super::*;
+    use xray_formats::spawns::{
+        AlifeDynamicVisualState, AlifeInventoryItemState, ServerVisualState,
+    };
+
+    #[test]
+    fn seeded_level_spawn_preserves_typed_inventory_entity_on_export() {
+        let alife_state = AlifeObjectState {
+            game_vertex_id: 7,
+            distance: 0.0,
+            direct_control: true,
+            level_vertex_id: 700,
+            flags: alife_object_flags::VISIBLE_FOR_AI,
+            custom_data: String::new(),
+            story_id: 77,
+            spawn_story_id: INVALID_STORY_ID,
+            subclass_payload: Vec::new(),
+        };
+        let typed = ScopAlifeEntity::new(
+            71,
+            "medkit_army",
+            "medkit_world",
+            [1.0, 2.0, 3.0],
+            [0.0; 3],
+            ScopAlifePayload::InventoryItem(AlifeInventoryItemState {
+                base: AlifeDynamicVisualState {
+                    alife: alife_state,
+                    visual: ServerVisualState {
+                        visual_name: "items\\medkit.ogf".to_string(),
+                        flags: 0,
+                    },
+                    trailing: Vec::new(),
+                },
+                condition: 0.75,
+                upgrades: vec!["upgrade_test".to_string()],
+                trailing: Vec::new(),
+            }),
+        );
+
+        let spawn = LevelSpawnData { spawns: vec![typed.spawn] };
+        let mut manager = AlifeManager::default();
+        manager.seed_from_level_spawn("l01_escape", &spawn);
+
+        let seeded = manager.entity(71).expect("spawned entity");
+        assert_eq!(seeded.kind, ScopAlifeKind::InventoryItem);
+        assert!(seeded.source_scop.is_some());
+
+        let exported = manager.export_to_scop(None);
+        let saved = exported.entities.iter().find(|entity| entity.id() == 71).unwrap();
+        assert!(matches!(&saved.payload, ScopAlifePayload::InventoryItem(_)));
+        if let ScopAlifePayload::InventoryItem(item) = &saved.payload {
+            assert_eq!(item.condition, 0.75);
+            assert_eq!(item.upgrades, vec!["upgrade_test".to_string()]);
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod entity_id_allocator_tests {
+    use super::*;
+
+    fn allocator_test_entity(id: u16) -> LiveAlifeEntity {
+        LiveAlifeEntity {
+            id,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: INVALID_STORY_ID,
+            name: format!("entity_{id}"),
+            section: "test_entity".to_string(),
+            role: EntityRole::Stalker,
+            kind: ScopAlifeKind::DynamicObject,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        }
+    }
+
+    #[test]
+    fn exhausted_entity_id_space_returns_none_without_looping() {
+        let mut manager = AlifeManager::default();
+        manager.entities.extend(
+            (1..INVALID_OBJECT_ID).map(|id| {
+                (id, allocator_test_entity(id))
+            }),
+        );
+        manager.next_dynamic_id = INVALID_OBJECT_ID - 1;
+
+        assert_eq!(manager.allocate_entity_id(), None);
+    }
+
+    #[test]
+    fn allocator_wraps_to_first_free_id() {
+        let mut manager = AlifeManager::default();
+        manager.next_dynamic_id = INVALID_OBJECT_ID - 1;
+        manager.insert_entity(allocator_test_entity(INVALID_OBJECT_ID - 1));
+
+        assert_eq!(manager.allocate_entity_id(), Some(1));
+        assert_eq!(manager.allocate_entity_id(), Some(2));
+    }
+}
+
+
+#[cfg(test)]
+mod time_factor_runtime_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_runtime_time_factor_does_not_corrupt_game_clock() {
+        let mut manager = AlifeManager::default();
+        manager.time_factor = f32::NAN;
+        manager.step(1.0 / 60.0);
+        assert_eq!(manager.game_time_ms, 0);
+
+        manager.time_factor = f32::INFINITY;
+        manager.step(1.0 / 60.0);
+        assert_eq!(manager.game_time_ms, 0);
+
+        manager.time_factor = 10.0;
+        manager.step(1.0 / 60.0);
+        assert!(manager.game_time_ms > 0);
+    }
+}
+
+
+#[cfg(test)]
+mod transform_validation_tests {
+    use super::*;
+
+    fn actor_entity() -> LiveAlifeEntity {
+        LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [1.0, 2.0, 3.0],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_network_delta_without_mutating_entity() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(actor_entity());
+        let delta = EntityDelta {
+            tick: 1,
+            entity_id: 0,
+            pos: [f32::NAN, 0.0, 0.0],
+            yaw: 0.0,
+            pitch: 0.0,
+            vel: [0.0; 3],
+            anim_state: 0,
+            weapon_state: 0,
+            health: 1.0,
+        };
+
+        assert!(!manager.apply_network_delta(&delta));
+        assert_eq!(manager.entity(0).unwrap().position, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn rejects_non_finite_host_camera_transform() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(actor_entity());
+        manager.set_host_camera_transform([f32::INFINITY, 0.0, 0.0], 0.0, 0.0, [0.0; 3]);
+
+        assert_eq!(manager.actor_stats.position, [0.0; 3]);
+        assert_eq!(manager.entity(0).unwrap().position, [1.0, 2.0, 3.0]);
     }
 }

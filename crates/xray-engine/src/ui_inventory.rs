@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::alife_manager::{AlifeManager, EntityRole};
-use crate::hud_weapon::{HudWeaponController, WeaponFireMode, WeaponSpec};
+use crate::hud_weapon::{HudWeaponController, WeaponFireMode, WeaponSpec, WeaponState};
 use crate::input::{EngineInput, MouseButton};
 use xray_audio::AudioManager;
 use xray_core::ltx_loader::OwnedLtxDocument;
@@ -394,6 +394,15 @@ fn classify_section_meta(section: &str) -> SectionItemMeta {
     }
 }
 
+#[inline]
+fn sanitize_condition(condition: f32) -> f32 {
+    if condition.is_finite() {
+        condition.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
 fn inventory_picker_enabled(script: &str) -> bool {
     script.lines().find_map(|line| {
         let line = line.split("--").next()?;
@@ -463,7 +472,7 @@ impl InventoryItem {
         }
         Self {
             uid,
-            source_id: Some(uid as i64),
+            source_id: None,
             section: section_str,
             display_name: meta.display_name,
             category: meta.category,
@@ -508,19 +517,22 @@ impl InventoryItem {
         });
         Self {
             uid,
-            source_id: scoc.id.or(Some(uid as i64)),
+            source_id: scoc.id.filter(|id| *id >= 0),
             section: scoc.section.clone(),
             display_name: meta.display_name,
             category: meta.category,
             grid_size: meta.grid_size,
             grid_pos: None,
             equipped_slot,
-            condition: (scoc.condition as f32).clamp(0.0, 1.0),
+            condition: sanitize_condition(scoc.condition as f32),
             has_upgrades: false,
-            remaining_uses: resolved_uses,
-            quantity: scoc.quantity.unwrap_or(1).max(1) as u32,
-            ammo_elapsed: scoc.ammo_elapsed,
-            ammo_type: scoc.ammo_type,
+            remaining_uses: resolved_uses.map(|uses| uses.max(0)),
+            quantity: scoc.quantity
+                .and_then(|quantity| u32::try_from(quantity).ok())
+                .unwrap_or(1)
+                .max(1),
+            ammo_elapsed: scoc.ammo_elapsed.map(|rounds| rounds.max(0)),
+            ammo_type: scoc.ammo_type.map(|ammo_type| ammo_type.max(0)),
             ammo_section: scoc.ammo_section.clone(),
             weight_kg: meta.weight_kg,
             source_scoc: Some(scoc.clone()),
@@ -534,7 +546,7 @@ impl InventoryItem {
             .unwrap_or_else(|| ScocInventoryItem::new(self.section.clone(), f64::from(self.condition)));
         out.id = self.source_id.or(Some(self.uid as i64));
         out.section = self.section.clone();
-        out.condition = f64::from(self.condition.clamp(0.0, 1.0));
+        out.condition = f64::from(sanitize_condition(self.condition));
         out.remaining_uses = self.remaining_uses;
         out.quantity = Some(i64::from(self.quantity));
         out.ammo_elapsed = self.ammo_elapsed;
@@ -1369,7 +1381,8 @@ impl InventoryManager {
 
         mgr.add_item("ammo_5.45x39_fmj");
         mgr.add_item("medkit_army");
-        mgr.hud_sync_dirty = false;
+        // The HUD must rebuild from the actual starter inventory, not its template ammo defaults.
+        mgr.hud_sync_dirty = true;
         mgr
     }
 
@@ -1407,10 +1420,17 @@ impl InventoryManager {
             (!text.is_empty()).then(|| text.to_owned())
         }).unwrap_or_else(|| "RU".to_owned());
         if let Some(settings) = &self.item_settings {
-            self.max_carry_weight_kg = settings.read_f32("inventory", "max_weight", self.max_carry_weight_kg);
-            for item in &mut self.items {
-                item.weight_kg = settings.read_f32(&item.section, "inv_weight", item.weight_kg);
+            let max_weight = settings.read_f32("inventory", "max_weight", self.max_carry_weight_kg);
+            if max_weight.is_finite() && max_weight > 0.0 {
+                self.max_carry_weight_kg = max_weight;
             }
+            for item in &mut self.items {
+                let configured_weight = settings.read_f32(&item.section, "inv_weight", item.weight_kg);
+                if configured_weight.is_finite() && configured_weight >= 0.0 {
+                    item.weight_kg = configured_weight;
+                }
+            }
+            self.hud_sync_dirty = true;
         }
         self.actor_profiles.clear();
         if let Ok(doc) = load_xml_from_vfs(vfs, "configs/gameplay/character_desc_general_actor.xml") {
@@ -1436,7 +1456,10 @@ impl InventoryManager {
 
     fn apply_item_metadata(&self, item: &mut InventoryItem) {
         if let Some(settings) = &self.item_settings {
-            item.weight_kg = settings.read_f32(&item.section, "inv_weight", item.weight_kg);
+            let configured_weight = settings.read_f32(&item.section, "inv_weight", item.weight_kg);
+            if configured_weight.is_finite() && configured_weight >= 0.0 {
+                item.weight_kg = configured_weight;
+            }
         }
         if item.source_scoc.is_none() && let Some(max_uses) = self.configured_max_uses(&item.section) {
             item.remaining_uses = Some(max_uses);
@@ -1710,6 +1733,12 @@ impl InventoryManager {
         grid_index: Option<&ItemGridIndex>,
     ) {
         self.native_inventory = None;
+        self.items.clear();
+        self.stack_picker = None;
+        self.drag = None;
+        self.selected_uid = None;
+        self.grid_scroll_row = 0;
+        self.hud_sync_dirty = true;
         if let Some(actor) = alife.host_actor().and_then(|actor| actor.source_scop.as_ref())
             && self.hydrate_native_inventory(actor, alife.entities.values().filter_map(|entity| entity.source_scop.as_ref()), grid_index)
         {
@@ -1746,14 +1775,32 @@ impl InventoryManager {
             item.source_id = Some(ent.id as i64);
             self.apply_item_metadata(&mut item);
             if let Some(source) = &ent.source_scop {
+                if let Some(uses) = source.eatable_item_remaining_uses() {
+                    item.remaining_uses = Some(i64::from(uses));
+                }
                 match &source.payload {
-                    ScopAlifePayload::InventoryItem(saved) => item.condition = saved.condition.clamp(0.0, 1.0),
+                    ScopAlifePayload::InventoryItem(saved) => {
+                        item.condition = sanitize_condition(saved.condition);
+                        item.has_upgrades = !saved.upgrades.is_empty();
+                    }
                     ScopAlifePayload::Weapon(saved) => {
-                        item.condition = saved.item.condition.clamp(0.0, 1.0);
+                        item.condition = sanitize_condition(saved.item.condition);
+                        item.has_upgrades = !saved.item.upgrades.is_empty();
                         item.ammo_elapsed = Some(i64::from(saved.ammo_elapsed));
                         item.ammo_type = Some(i64::from(saved.ammo_type));
                     }
                     _ => {}
+                }
+                if item.category == ItemCategory::Ammo
+                    && let Ok(ammo) = AlifeItemAmmoState::parse(source.spawn.version, &source.spawn.state_payload)
+                {
+                    item.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                    if let Some(settings) = &self.item_settings {
+                        let box_size = settings.read_f32(&item.section, "box_size", 0.0);
+                        if box_size.is_finite() && box_size > 0.0 {
+                            item.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
+                        }
+                    }
                 }
             }
 
@@ -1847,8 +1894,8 @@ impl InventoryManager {
                 item.ammo_elapsed = Some(i64::from(ammo.ammo_left));
                 if let Some(settings) = &self.item_settings {
                     let box_size = settings.read_f32(&item.section, "box_size", 0.0);
-                    if box_size > 0.0 {
-                        item.weight_kg *= f32::from(ammo.ammo_left) / box_size;
+                    if box_size.is_finite() && box_size > 0.0 {
+                        item.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
                     }
                 }
             }
@@ -1864,7 +1911,7 @@ impl InventoryManager {
                     _ => None,
                 };
             } else if let ScopAlifePayload::InventoryItem(saved) = &entity.payload {
-                item.condition = saved.condition.clamp(0.0, 1.0);
+                item.condition = sanitize_condition(saved.condition);
             }
             items.push(item);
         }
@@ -1917,6 +1964,12 @@ impl InventoryManager {
     pub fn load_from_scop(&mut self, scop: &ScopSaveFile) {
         self.actor_stats = scop.header.actor_stats.clone();
         self.native_inventory = None;
+        self.items.clear();
+        self.stack_picker = None;
+        self.drag = None;
+        self.selected_uid = None;
+        self.grid_scroll_row = 0;
+        self.hud_sync_dirty = true;
         let grid_index = self.grid_index.clone();
         if let Some(actor) = scop.entities.iter().find(|entity| entity.kind() == ScopAlifeKind::Actor)
             && self.hydrate_native_inventory(actor, scop.entities.iter(), grid_index.as_deref())
@@ -1948,6 +2001,36 @@ impl InventoryManager {
                 let mut item = InventoryItem::from_section(uid, ent.section().to_string());
                 item.source_id = Some(i64::from(ent.id()));
                 self.apply_item_metadata(&mut item);
+                if let Some((_, condition)) = ent.inventory_item_client_state() {
+                    item.condition = condition;
+                }
+                if let Some(uses) = ent.eatable_item_remaining_uses() {
+                    item.remaining_uses = Some(i64::from(uses));
+                }
+                match &ent.payload {
+                    ScopAlifePayload::Weapon(weapon) => {
+                        item.condition = sanitize_condition(weapon.item.condition);
+                        item.has_upgrades = !weapon.item.upgrades.is_empty();
+                        item.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
+                        item.ammo_type = Some(i64::from(weapon.ammo_type));
+                    }
+                    ScopAlifePayload::InventoryItem(saved) => {
+                        item.condition = sanitize_condition(saved.condition);
+                        item.has_upgrades = !saved.upgrades.is_empty();
+                    }
+                    _ => {}
+                }
+                if item.category == ItemCategory::Ammo
+                    && let Ok(ammo) = AlifeItemAmmoState::parse(ent.spawn.version, &ent.spawn.state_payload)
+                {
+                    item.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                    if let Some(settings) = &self.item_settings {
+                        let box_size = settings.read_f32(&item.section, "box_size", 0.0);
+                        if box_size.is_finite() && box_size > 0.0 {
+                            item.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
+                        }
+                    }
+                }
                 item.grid_pos = self.place_in_bag(&item);
                 self.items.push(item);
             }
@@ -1956,9 +2039,17 @@ impl InventoryManager {
     }
 
     fn allocate_uid(&mut self) -> u64 {
-        let id = self.next_uid;
-        self.next_uid = self.next_uid.saturating_add(1);
-        id
+        let mut candidate = self.next_uid.clamp(1, i64::MAX as u64);
+        loop {
+            let source_collision = self.items.iter()
+                .any(|item| item.source_id == Some(candidate as i64));
+            let uid_collision = self.items.iter().any(|item| item.uid == candidate);
+            if !source_collision && !uid_collision {
+                self.next_uid = if candidate == i64::MAX as u64 { 1 } else { candidate + 1 };
+                return candidate;
+            }
+            candidate = if candidate == i64::MAX as u64 { 1 } else { candidate + 1 };
+        }
     }
 
     /// Add an item by section name into the first free 2D grid cell.
@@ -1967,6 +2058,9 @@ impl InventoryManager {
         let mut item = InventoryItem::from_section(uid, section);
         self.apply_item_metadata(&mut item);
         item.grid_pos = self.place_in_bag(&item);
+        if item.category == ItemCategory::Ammo {
+            self.hud_sync_dirty = true;
+        }
         self.items.push(item);
         uid
     }
@@ -2362,6 +2456,7 @@ impl InventoryManager {
             if let Some(item) = self.item_in_slot(eq_slot).cloned() {
                 let mut spec = build_weapon_spec_for_section(hud_idx as u8, &item.section, item.ammo_elapsed);
                 spec.bullet_material = self.configured_bullet_material(&item);
+                spec.reserve_ammo = self.reserve_ammo_for_weapon(&item);
                 hw.slots[slot_arr_idx] = spec;
             } else {
                 // Slot unequipped: mark section empty / cleared clip so HUD knows slot is vacant
@@ -2377,6 +2472,234 @@ impl InventoryManager {
             }
         }
         self.hud_sync_dirty = false;
+    }
+
+    /// Persist live HUD magazine counts back into inventory and typed ALife weapon records.
+    pub fn sync_weapon_ammo_from_hud(
+        &mut self,
+        hw: &HudWeaponController,
+        mut alife: Option<&mut AlifeManager>,
+    ) {
+        let mappings = [
+            (EquipmentSlot::NativeSlot(1), 0usize),
+            (EquipmentSlot::Pistol, 1usize),
+            (EquipmentSlot::PrimaryWeapon, 2usize),
+            (EquipmentSlot::SecondaryWeapon, 3usize),
+        ];
+        for (equipment_slot, hud_index) in mappings {
+            let Some(weapon_item) = self.item_in_slot(equipment_slot).cloned() else {
+                continue;
+            };
+            if !matches!(hw.state, WeaponState::Reloading)
+                && let Some(ammo_section) = self.weapon_ammo_section(&weapon_item)
+            {
+                let inventory_reserve = self.reserve_ammo_for_weapon(&weapon_item);
+                let hud_reserve = hw.slots[hud_index].reserve_ammo;
+                if inventory_reserve > hud_reserve {
+                    self.consume_ammo_from_section(
+                        &ammo_section,
+                        inventory_reserve - hud_reserve,
+                        alife.as_deref_mut(),
+                    );
+                    if self.reserve_ammo_for_weapon(&weapon_item) < inventory_reserve {
+                        // Other equipped weapons may share this ammo class; refresh every HUD reserve next frame.
+                        self.hud_sync_dirty = true;
+                    }
+                }
+            }
+            let uid = weapon_item.uid;
+            let ammo = i64::from(hw.slots[hud_index].ammo_in_clip);
+            let source_id = if let Some(item) = self.item_mut(uid) {
+                item.ammo_elapsed = Some(ammo);
+                item.source_id
+            } else {
+                None
+            };
+            if weapon_item.source_scoc.is_none()
+                && let Some(mgr) = alife.as_deref_mut()
+                && let Some(entity_id) = source_id.and_then(|id| u16::try_from(id).ok())
+                && let Some(entity) = mgr.entities.get_mut(&entity_id)
+                && entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+                && entity.section == weapon_item.section
+                && entity.kind == ScopAlifeKind::Weapon
+                && let Some(source) = entity.source_scop.as_mut()
+                && let ScopAlifePayload::Weapon(weapon) = &mut source.payload
+            {
+                weapon.ammo_elapsed = ammo.clamp(0, i64::from(u16::MAX)) as u16;
+                entity.dirty_net_sync = true;
+            }
+        }
+    }
+
+    fn weapon_ammo_section(&self, weapon: &InventoryItem) -> Option<String> {
+        if let Some(section) = weapon.ammo_section.as_deref()
+            && !section.trim().is_empty()
+        {
+            return Some(section.trim().to_owned());
+        }
+        let settings = self.item_settings.as_ref()?;
+        let ammo_type = usize::try_from(weapon.ammo_type.unwrap_or_default()).ok()?;
+        settings.read_str(&weapon.section, "ammo_class")?
+            .split(',')
+            .nth(ammo_type)
+            .map(str::trim)
+            .filter(|section| !section.is_empty())
+            .map(str::to_owned)
+    }
+
+    fn ammo_box_size(&self, section: &str) -> Option<u32> {
+        let size = self.item_settings.as_ref()?.read_f32(section, "box_size", 0.0);
+        (size.is_finite() && size > 0.0)
+            .then(|| size.round().clamp(1.0, f32::from(u16::MAX)) as u32)
+    }
+
+    fn reserve_ammo_for_weapon(&self, weapon: &InventoryItem) -> u32 {
+        let Some(section) = self.weapon_ammo_section(weapon) else { return 0 };
+        let box_size = self.ammo_box_size(&section);
+        self.items.iter()
+            .filter(|item| self.counts_rounds(item) && item.section.eq_ignore_ascii_case(&section))
+            .map(|item| {
+                let rounds_per_box = match item.ammo_elapsed {
+                    Some(rounds) => u32::try_from(rounds).unwrap_or(0),
+                    None => box_size.unwrap_or(0),
+                };
+                let rounds_per_box = box_size.map_or(rounds_per_box, |size| rounds_per_box.min(size))
+                    .min(u32::from(u16::MAX));
+                rounds_per_box.saturating_mul(item.quantity.max(1))
+            })
+            .fold(0u32, u32::saturating_add)
+    }
+
+    fn update_alife_ammo_box(
+        &self,
+        item: &InventoryItem,
+        ammo_left: u16,
+        mut alife: Option<&mut AlifeManager>,
+    ) {
+        if item.source_scoc.is_some() { return; }
+        let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok()) else { return };
+        let Some(manager) = alife.as_deref_mut() else { return };
+        let actor_id = manager.host_actor_id.unwrap_or(0);
+        let Some(entity) = manager.entities.get_mut(&entity_id) else { return };
+        if entity.parent_id != actor_id
+            || entity.section != item.section
+            || entity.kind != ScopAlifeKind::InventoryItem
+        {
+            return;
+        }
+        let Some(source) = entity.source_scop.as_mut() else { return };
+        let Ok(mut ammo) = AlifeItemAmmoState::parse(source.spawn.version, &source.spawn.state_payload) else {
+            return;
+        };
+        ammo.ammo_left = ammo_left;
+        if let ScopAlifePayload::InventoryItem(saved) = &mut source.payload {
+            saved.trailing = ammo.ammo_left.to_le_bytes().into_iter()
+                .chain(ammo.trailing)
+                .collect();
+            source.sync_state_payload();
+            entity.dirty_net_sync = true;
+        }
+    }
+
+    fn consume_ammo_from_section(
+        &mut self,
+        ammo_section: &str,
+        rounds: u32,
+        mut alife: Option<&mut AlifeManager>,
+    ) {
+        // Without a configured box size, only consume boxes whose remaining rounds are explicit.
+        if self.ammo_box_size(ammo_section).is_none()
+            && !self.items.iter().any(|item| {
+                item.section.eq_ignore_ascii_case(ammo_section) && item.ammo_elapsed.is_some()
+            })
+        {
+            return;
+        }
+        let candidates: Vec<u64> = self.items.iter()
+            .filter(|item| self.counts_rounds(item) && item.section.eq_ignore_ascii_case(ammo_section))
+            .map(|item| item.uid)
+            .collect();
+        let mut remaining = rounds;
+        for uid in candidates {
+            if remaining == 0 { break; }
+            let Some(snapshot) = self.item(uid).cloned() else { continue };
+            let configured_box_size = self.ammo_box_size(ammo_section);
+            let per_box = match snapshot.ammo_elapsed {
+                Some(value) => u32::try_from(value).unwrap_or(0),
+                None => configured_box_size.unwrap_or(0),
+            };
+            let per_box = configured_box_size.map_or(per_box, |size| per_box.min(size))
+                .min(u32::from(u16::MAX));
+            if per_box == 0 { continue; }
+            let quantity = snapshot.quantity.max(1);
+            let available = per_box.saturating_mul(quantity);
+            let consumed = remaining.min(available);
+            remaining -= consumed;
+            let full_boxes = consumed / per_box;
+            let partial_rounds = consumed % per_box;
+
+            if partial_rounds == 0 {
+                let remaining_quantity = quantity.saturating_sub(full_boxes);
+                if remaining_quantity == 0 {
+                    self.items.retain(|item| item.uid != uid);
+                    if self.selected_uid == Some(uid) { self.selected_uid = None; }
+                    if snapshot.source_scoc.is_none()
+                        && let Some(manager) = alife.as_deref_mut()
+                        && let Some(entity_id) = snapshot.source_id.and_then(|id| u16::try_from(id).ok())
+                        && manager.entity(entity_id).is_some_and(|entity| {
+                            entity.parent_id == manager.host_actor_id.unwrap_or(0)
+                                && entity.section == snapshot.section
+                                && entity.kind == ScopAlifeKind::InventoryItem
+                        })
+                    {
+                        let _ = manager.remove_entity(entity_id);
+                    }
+                } else if let Some(item) = self.item_mut(uid) {
+                    item.quantity = remaining_quantity;
+                }
+                continue;
+            }
+
+            let partial_left = per_box - partial_rounds;
+            let remaining_full_boxes = quantity.saturating_sub(full_boxes).saturating_sub(1);
+            let full_weight = if let Some(size) = configured_box_size {
+                self.item_settings.as_ref()
+                    .map(|settings| settings.read_f32(
+                        ammo_section,
+                        "inv_weight",
+                        classify_section_meta(ammo_section).weight_kg,
+                    ))
+                    .filter(|weight| weight.is_finite() && *weight >= 0.0)
+                    .unwrap_or(snapshot.weight_kg * size as f32 / per_box as f32)
+            } else {
+                snapshot.weight_kg
+            };
+            let partial_weight = if let Some(size) = configured_box_size {
+                full_weight * partial_left as f32 / size as f32
+            } else {
+                full_weight * partial_left as f32 / per_box as f32
+            };
+            if let Some(item) = self.item_mut(uid) {
+                item.quantity = 1;
+                item.ammo_elapsed = Some(i64::from(partial_left));
+                item.weight_kg = partial_weight;
+            }
+            self.update_alife_ammo_box(&snapshot, partial_left.min(u32::from(u16::MAX)) as u16, alife.as_deref_mut());
+
+            if remaining_full_boxes > 0 {
+                let mut full_stack = snapshot;
+                full_stack.uid = self.allocate_uid();
+                full_stack.source_id = None;
+                full_stack.source_scoc = None;
+                full_stack.quantity = remaining_full_boxes;
+                full_stack.ammo_elapsed = Some(i64::from(per_box));
+                full_stack.weight_kg = full_weight;
+                full_stack.grid_pos = None;
+                full_stack.equipped_slot = None;
+                full_stack.grid_pos = self.place_in_bag(&full_stack);
+                self.items.push(full_stack);
+            }
+        }
     }
 
     fn configured_bullet_material(&self, weapon: &InventoryItem) -> Option<String> {
@@ -2396,7 +2719,7 @@ impl InventoryManager {
         &mut self,
         uid: u64,
         hud_weapon: Option<&mut HudWeaponController>,
-        alife: Option<&mut AlifeManager>,
+        mut alife: Option<&mut AlifeManager>,
         audio: Option<&mut AudioManager>,
     ) -> Option<ItemUseEffect> {
         let item = self.item(uid)?.clone();
@@ -2452,7 +2775,7 @@ impl InventoryManager {
         self.actor_stats.radiation =
             (self.actor_stats.radiation + effect.radiation_delta).clamp(0.0, 1.0);
 
-        if let Some(mgr) = alife {
+        if let Some(mgr) = alife.as_deref_mut() {
             mgr.actor_stats.health = self.actor_stats.health;
             mgr.actor_stats.stamina = self.actor_stats.stamina;
             mgr.actor_stats.bleeding = self.actor_stats.bleeding;
@@ -2469,7 +2792,11 @@ impl InventoryManager {
             aud.play_item_use(&item.section);
         }
 
-        // Decrement remaining uses / quantity / remove when depleted
+        // Each unit in a stack has its own configured number of uses.
+        let max_uses = self.configured_max_uses(&item.section)
+            .or_else(|| classify_section_meta(&item.section).default_uses)
+            .unwrap_or(1)
+            .max(1);
         let mut remove_item = false;
         if let Some(it) = self.item_mut(uid) {
             if let Some(uses) = it.remaining_uses {
@@ -2477,7 +2804,7 @@ impl InventoryManager {
                     it.remaining_uses = Some(uses - 1);
                 } else if it.quantity > 1 {
                     it.quantity -= 1;
-                    it.remaining_uses = Some(1);
+                    it.remaining_uses = Some(max_uses);
                 } else {
                     remove_item = true;
                 }
@@ -2487,8 +2814,34 @@ impl InventoryManager {
                 remove_item = true;
             }
         }
+        if item.source_scoc.is_none()
+            && let Some(mgr) = alife.as_deref_mut()
+            && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
+            && let Some(entity) = mgr.entities.get_mut(&entity_id)
+            && entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+            && entity.section == item.section
+            && matches!(entity.kind, ScopAlifeKind::Weapon | ScopAlifeKind::InventoryItem)
+            && let Some(source) = entity.source_scop.as_mut()
+            && let Some(uses) = self.item(uid).and_then(|it| it.remaining_uses)
+            && let Some(saved_uses) = source.spawn.client_data.get_mut(8)
+        {
+            *saved_uses = uses.clamp(0, i64::from(u8::MAX)) as u8;
+            entity.dirty_net_sync = true;
+        }
+
         if remove_item {
             self.items.retain(|it| it.uid != uid);
+            if item.source_scoc.is_none()
+                && let Some(mgr) = alife.as_deref_mut()
+                && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
+                && mgr.entity(entity_id).is_some_and(|entity| {
+                    entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+                        && entity.section == item.section
+                        && matches!(entity.kind, ScopAlifeKind::Weapon | ScopAlifeKind::InventoryItem)
+                })
+            {
+                let _ = mgr.remove_entity(entity_id);
+            }
             if self.selected_uid == Some(uid) {
                 self.selected_uid = None;
             }
@@ -2534,6 +2887,22 @@ impl InventoryManager {
         alife: Option<&AlifeManager>,
     ) -> Option<UseTarget> {
         let mgr = alife?;
+        if cam_pos.iter().any(|value| !value.is_finite())
+            || cam_forward.iter().any(|value| !value.is_finite())
+        {
+            self.hover_target = None;
+            return None;
+        }
+        let forward_length = cam_forward[0].hypot(cam_forward[1]).hypot(cam_forward[2]);
+        if !forward_length.is_finite() || forward_length <= 1.0e-6 {
+            self.hover_target = None;
+            return None;
+        }
+        let forward = [
+            cam_forward[0] / forward_length,
+            cam_forward[1] / forward_length,
+            cam_forward[2] / forward_length,
+        ];
         let max_range = 3.2f32;
         let min_dot = 0.80f32;
         let mut best: Option<(f32, UseTarget)> = None;
@@ -2547,6 +2916,9 @@ impl InventoryManager {
                 continue;
             }
 
+            if ent.position.iter().any(|value| !value.is_finite()) {
+                continue;
+            }
             let target_center = match ent.role {
                 EntityRole::Stalker | EntityRole::Trader | EntityRole::RemotePeerActor { .. } => {
                     [ent.position[0], ent.position[1] + 1.35, ent.position[2]]
@@ -2556,16 +2928,21 @@ impl InventoryManager {
                 }
                 _ => continue,
             };
+            if target_center.iter().any(|value| !value.is_finite()) {
+                continue;
+            }
 
             let dx = target_center[0] - cam_pos[0];
             let dy = target_center[1] - cam_pos[1];
             let dz = target_center[2] - cam_pos[2];
-            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-            if dist > max_range || dist < 1e-4 {
+            let dist = dx.hypot(dy).hypot(dz);
+            if !dist.is_finite() || dist > max_range || dist < 1e-4 {
                 continue;
             }
-            let dot = (dx * cam_forward[0] + dy * cam_forward[1] + dz * cam_forward[2]) / dist;
-            if dot < min_dot {
+            let dot = (dx / dist) * forward[0]
+                + (dy / dist) * forward[1]
+                + (dz / dist) * forward[2];
+            if !dot.is_finite() || dot < min_dot {
                 continue;
             }
 
@@ -2611,7 +2988,7 @@ impl InventoryManager {
     /// Execute `Action::Use` (`E`): close/advance dialogue, open NPC/Trader dialogue, or pick up item.
     pub fn interact_with_target(
         &mut self,
-        alife: Option<&mut AlifeManager>,
+        mut alife: Option<&mut AlifeManager>,
         mut audio: Option<&mut AudioManager>,
     ) -> bool {
         if self.dialogue.is_some() {
@@ -2640,7 +3017,7 @@ impl InventoryManager {
                 };
                 let options = if is_trader {
                     vec![
-                        "1. Restock Medkit (+1 Medkit)".to_string(),
+                        "1. Trading is not available yet.".to_string(),
                         "2. What's the news around Cordon?".to_string(),
                         "3. Catch you later.".to_string(),
                     ]
@@ -2669,7 +3046,11 @@ impl InventoryManager {
                 section,
                 ..
             } => {
-                if let Some(mgr) = alife
+                let source_entity = alife
+                    .as_deref()
+                    .and_then(|mgr| mgr.entity(entity_id))
+                    .cloned();
+                if let Some(mgr) = alife.as_deref_mut()
                     && let Some(ent) = mgr.entities.get_mut(&entity_id)
                 {
                     ent.online = false;
@@ -2679,6 +3060,43 @@ impl InventoryManager {
                 let uid = self.add_item(section);
                 if let Some(it) = self.item_mut(uid) {
                     it.source_id = Some(i64::from(entity_id));
+                    if let Some(entity) = &source_entity {
+                        if let Some(source) = &entity.source_scop {
+                            if let Some((_, condition)) = source.inventory_item_client_state() {
+                                it.condition = condition;
+                            }
+                            if let Some(uses) = source.eatable_item_remaining_uses() {
+                                it.remaining_uses = Some(i64::from(uses));
+                            }
+                            match &source.payload {
+                                ScopAlifePayload::Weapon(weapon) => {
+                                    it.condition = sanitize_condition(weapon.item.condition);
+                                    it.has_upgrades = !weapon.item.upgrades.is_empty();
+                                    it.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
+                                    it.ammo_type = Some(i64::from(weapon.ammo_type));
+                                }
+                                ScopAlifePayload::InventoryItem(saved) => {
+                                    it.condition = sanitize_condition(saved.condition);
+                                    it.has_upgrades = !saved.upgrades.is_empty();
+                                }
+                                _ => {}
+                            }
+                            if it.category == ItemCategory::Ammo
+                                && let Ok(ammo) = AlifeItemAmmoState::parse(
+                                    source.spawn.version,
+                                    &source.spawn.state_payload,
+                                )
+                            {
+                                it.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                                if let Some(settings) = &self.item_settings {
+                                    let box_size = settings.read_f32(&it.section, "box_size", 0.0);
+                                    if box_size.is_finite() && box_size > 0.0 {
+                                        it.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 self.hover_target = None;
                 if let Some(aud) = audio {
@@ -2716,11 +3134,7 @@ impl InventoryManager {
                         if is_last {
                             close_dialogue = true;
                         } else if dlg.is_trader && idx == 0 {
-                            self.add_item("medkit");
-                            if let Some(aud) = audio.as_deref_mut() {
-                                aud.play_item_pickup();
-                            }
-                            dlg.status_line = "Received Medkit from trader.".to_string();
+                            dlg.status_line = "Trading is not implemented yet; no money or items were exchanged.".to_string();
                         } else {
                             dlg.status_line =
                                 "Artifact signals spotted north near the old factory.".to_string();
@@ -3503,6 +3917,102 @@ mod tests {
     use super::*;
     use xray_formats::scoc::{ScocTable, ScocValue};
 
+    fn inventory_scop_entity(id: u16, condition: f32, uses: u8) -> ScopAlifeEntity {
+        let alife = xray_formats::spawns::AlifeObjectState {
+            game_vertex_id: 0,
+            distance: 0.0,
+            direct_control: true,
+            level_vertex_id: 0,
+            flags: 0,
+            custom_data: String::new(),
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            spawn_story_id: xray_formats::spawns::INVALID_STORY_ID,
+            subclass_payload: Vec::new(),
+        };
+        let mut entity = ScopAlifeEntity::new(
+            id,
+            "medkit_army",
+            "medkit",
+            [0.0; 3],
+            [0.0; 3],
+            ScopAlifePayload::InventoryItem(xray_formats::spawns::AlifeInventoryItemState {
+                base: xray_formats::spawns::AlifeDynamicVisualState {
+                    alife,
+                    visual: xray_formats::spawns::ServerVisualState::default(),
+                    trailing: Vec::new(),
+                },
+                condition,
+                upgrades: vec!["upgrade_test".to_string()],
+                trailing: Vec::new(),
+            }),
+        );
+        entity.spawn.client_data = vec![0, 0, 0];
+        entity.spawn.client_data.extend_from_slice(&condition.to_le_bytes());
+        entity.spawn.client_data.push(0);
+        entity.spawn.client_data.push(uses);
+        entity
+    }
+
+    fn live_target_entity(id: u16, role: EntityRole, position: [f32; 3]) -> crate::alife_manager::LiveAlifeEntity {
+        crate::alife_manager::LiveAlifeEntity {
+            id,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: format!("entity_{id}"),
+            section: "test_entity".to_string(),
+            role,
+            kind: ScopAlifeKind::DynamicObject,
+            position,
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        }
+    }
+
+    #[test]
+    fn use_target_scan_rejects_non_finite_transforms_and_normalizes_forward() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(live_target_entity(
+            10,
+            EntityRole::InventoryItem,
+            [0.0, 0.0, 2.0],
+        ));
+        manager.insert_entity(live_target_entity(
+            11,
+            EntityRole::InventoryItem,
+            [f32::NAN, 0.0, 1.0],
+        ));
+        manager.insert_entity(live_target_entity(
+            12,
+            EntityRole::InventoryItem,
+            [0.0, f32::INFINITY, 1.0],
+        ));
+
+        let mut inventory = InventoryManager::new();
+        let target = inventory.scan_use_target([0.0; 3], [0.0, 0.0, 8.0], Some(&manager));
+        assert!(matches!(target, Some(UseTarget::Pickup { entity_id: 10, .. })));
+
+        assert!(inventory.scan_use_target(
+            [f32::NAN, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            Some(&manager),
+        ).is_none());
+        assert!(inventory.scan_use_target(
+            [0.0; 3],
+            [0.0, 0.0, 0.0],
+            Some(&manager),
+        ).is_none());
+        assert!(inventory.hover_target.is_none());
+    }
+
     #[test]
     fn test_inventory_grid_placement_drag_and_equip_sync() {
         let mut inv = InventoryManager::new();
@@ -3585,4 +4095,609 @@ mod tests {
         let peer = exported.extract_peer_state();
         assert_eq!(peer.item_remaining_uses.get(&4001), Some(&2));
     }
+
+    #[test]
+    fn local_inventory_uid_skips_existing_scoc_source_ids() {
+        let mut inventory = InventoryManager::new();
+        let mut source_item = InventoryItem::from_section(1, "medkit_army");
+        source_item.source_id = Some(2);
+        inventory.items.push(source_item);
+        inventory.next_uid = 2;
+
+        let allocated = inventory.allocate_uid();
+        assert_ne!(allocated, 2);
+        assert!(inventory.items.iter().all(|item| item.uid != allocated));
+        assert!(inventory.items.iter().all(|item| item.source_id != Some(allocated as i64)));
+    }
+
+    #[test]
+    fn reload_reserve_comes_from_ammo_boxes_and_consumes_partial_boxes() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "weapons.ltx".to_owned(),
+            depth: 0,
+            text: "[wpn_ak74]\nammo_class = ammo_545x39_fmj\n[ammo_545x39_fmj]\nclass = AMMO\nbox_size = 30\ninv_weight = 0.6\n".to_owned(),
+        }])));
+        let weapon_uid = inventory.add_item("wpn_ak74");
+        let mut hud = HudWeaponController::default();
+        assert!(inventory.equip_item(
+            weapon_uid,
+            EquipmentSlot::PrimaryWeapon,
+            Some(&mut hud),
+            None,
+        ));
+        assert_eq!(hud.slots[2].reserve_ammo, 0);
+
+        let ammo_uid = inventory.add_item("ammo_545x39_fmj");
+        inventory.item_mut(ammo_uid).unwrap().quantity = 2;
+        inventory.sync_hud_weapon(&mut hud);
+        assert_eq!(hud.slots[2].reserve_ammo, 60);
+
+        // A 25-round reload leaves five rounds in one box and one untouched box.
+        hud.slots[2].ammo_in_clip = 30;
+        hud.slots[2].reserve_ammo = 35;
+        hud.state = WeaponState::Idle;
+        inventory.sync_weapon_ammo_from_hud(&hud, None);
+
+        assert_eq!(inventory.reserve_ammo_for_weapon(inventory.item(weapon_uid).unwrap()), 35);
+        let ammo_items: Vec<_> = inventory.items.iter()
+            .filter(|item| item.section == "ammo_545x39_fmj")
+            .collect();
+        assert_eq!(ammo_items.len(), 2);
+        assert!(ammo_items.iter().any(|item| item.ammo_elapsed == Some(5) && item.quantity == 1));
+        assert!(ammo_items.iter().any(|item| item.ammo_elapsed == Some(30) && item.quantity == 1));
+
+        // A further 35-round reload empties both boxes completely.
+        hud.slots[2].reserve_ammo = 0;
+        inventory.sync_weapon_ammo_from_hud(&hud, None);
+        assert_eq!(inventory.reserve_ammo_for_weapon(inventory.item(weapon_uid).unwrap()), 0);
+        assert!(!inventory.items.iter().any(|item| item.section == "ammo_545x39_fmj"));
+    }
+
+    #[test]
+    fn partial_reload_updates_alife_ammo_box_save_payload() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut saved = inventory_scop_entity(78, 1.0, 0);
+        saved.spawn.parent_id = 0;
+        saved.spawn.section = "ammo_545x39_fmj".to_string();
+        let item_state = match &saved.payload {
+            ScopAlifePayload::InventoryItem(state) => state.clone(),
+            _ => unreachable!(),
+        };
+        saved.spawn.state_payload = AlifeItemAmmoState {
+            item: item_state,
+            ammo_left: 30,
+            trailing: Vec::new(),
+        }.to_bytes();
+
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "weapons.ltx".to_owned(),
+            depth: 0,
+            text: "[wpn_ak74]\nammo_class = ammo_545x39_fmj\n[ammo_545x39_fmj]\nclass = AMMO\nbox_size = 30\ninv_weight = 0.6\n".to_owned(),
+        }])));
+        inventory.hydrate_from_alife(&alife, None);
+        let weapon_uid = inventory.add_item("wpn_ak74");
+
+        let mut hud = HudWeaponController::default();
+        assert!(inventory.equip_item(
+            weapon_uid,
+            EquipmentSlot::PrimaryWeapon,
+            Some(&mut hud),
+            None,
+        ));
+        assert_eq!(hud.slots[2].reserve_ammo, 30);
+
+        hud.slots[2].reserve_ammo = 10;
+        hud.state = WeaponState::Idle;
+        inventory.sync_weapon_ammo_from_hud(&hud, Some(&mut alife));
+
+        let exported = alife.export_to_scop(None);
+        let ammo_entity = exported.entities.iter().find(|entity| entity.id() == 78).unwrap();
+        let ammo_state = AlifeItemAmmoState::parse(
+            ammo_entity.spawn.version,
+            &ammo_entity.spawn.state_payload,
+        ).unwrap();
+        assert_eq!(ammo_state.ammo_left, 10);
+        assert!(alife.entity(78).unwrap().dirty_net_sync);
+    }
+
+    #[test]
+    fn hud_magazine_ammo_is_written_back_to_inventory() {
+        let mut inv = InventoryManager::new();
+        let uid = inv.add_item("wpn_ak74");
+        let mut hw = HudWeaponController::default();
+        assert!(inv.equip_item(uid, EquipmentSlot::PrimaryWeapon, Some(&mut hw), None));
+        hw.slots[2].ammo_in_clip = 7;
+
+        inv.sync_weapon_ammo_from_hud(&hw, None);
+
+        assert_eq!(inv.item(uid).unwrap().ammo_elapsed, Some(7));
+        let peer = inv.export_to_scoc().extract_peer_state();
+        assert_eq!(peer.inventory[0].ammo_elapsed, Some(7));
+    }
+
+    #[test]
+    fn malformed_scoc_item_counts_and_ids_are_sanitized() {
+        let mut raw = ScocInventoryItem::new("ammo_9x39_pab9", 1.0);
+        raw.id = Some(-7);
+        raw.quantity = Some(-4);
+        raw.remaining_uses = Some(-2);
+        raw.ammo_elapsed = Some(-30);
+        raw.ammo_type = Some(-1);
+
+        let item = InventoryItem::from_scoc_item(10, &raw, &BTreeMap::new());
+        assert_eq!(item.source_id, None);
+        assert_eq!(item.quantity, 1);
+        assert_eq!(item.remaining_uses, Some(0));
+        assert_eq!(item.ammo_elapsed, Some(0));
+        assert_eq!(item.ammo_type, Some(0));
+    }
+
+    #[test]
+    fn non_finite_saved_conditions_are_sanitized_before_use_and_export() {
+        let mut raw = ScocInventoryItem::new("medkit_army", f64::NAN);
+        raw.remaining_uses = Some(2);
+        let item = InventoryItem::from_scoc_item(1, &raw, &BTreeMap::new());
+        assert_eq!(item.condition, 1.0);
+        assert_eq!(item.to_scoc_item().condition, 1.0);
+
+        let mut saved = inventory_scop_entity(57, f32::NAN, 2);
+        if let ScopAlifePayload::InventoryItem(state) = &mut saved.payload {
+            state.condition = f32::NAN;
+        }
+        saved.spawn.parent_id = 0;
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+        let mut inventory = InventoryManager::new();
+        inventory.hydrate_from_alife(&alife, None);
+        let item = inventory.items.iter().find(|item| item.source_id == Some(57)).unwrap();
+        assert_eq!(item.condition, 1.0);
+    }
+
+    #[test]
+    fn non_finite_or_negative_item_weight_uses_safe_default() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "items.ltx".to_owned(),
+            depth: 0,
+            text: "[medkit_army]\ninv_weight = NaN\n".to_owned(),
+        }])));
+        let uid = inventory.add_item("medkit_army");
+
+        assert!((inventory.item(uid).unwrap().weight_kg - 0.3).abs() < 0.001);
+        assert!(inventory.total_weight_kg().is_finite());
+    }
+
+    #[test]
+    fn trader_placeholder_does_not_grant_free_inventory_items() {
+        let mut inventory = InventoryManager::new();
+        inventory.dialogue = Some(DialoguePromptState {
+            speaker_id: 7,
+            speaker_name: "Trader".to_string(),
+            is_trader: true,
+            greeting: "Trader".to_string(),
+            selected_option: 0,
+            options: vec![
+                "Trading is not available yet.".to_string(),
+                "News".to_string(),
+                "Leave".to_string(),
+            ],
+            status_line: String::new(),
+        });
+        let layout = inventory.layout(1280, 720);
+        let rect = layout.dialogue_option_rects[0];
+        let mut input = EngineInput::new();
+        input.on_mouse_move(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+        input.on_mouse_down(MouseButton::Left);
+
+        inventory.handle_input(&input, 1280, 720, None, None, None);
+
+        assert!(inventory.items.is_empty());
+        assert_eq!(
+            inventory.dialogue.as_ref().unwrap().status_line,
+            "Trading is not implemented yet; no money or items were exchanged."
+        );
+    }
+
+    #[test]
+    fn stacked_consumables_reset_uses_for_each_new_unit() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "items.ltx".to_owned(),
+            depth: 0,
+            text: "[medkit_army]\nmax_uses = 3\n".to_owned(),
+        }])));
+        let uid = inventory.add_item("medkit_army");
+        {
+            let item = inventory.item_mut(uid).unwrap();
+            item.quantity = 2;
+            item.remaining_uses = Some(2);
+        }
+
+        assert!(inventory.use_item(uid, None, None, None).is_some());
+        assert_eq!(inventory.item(uid).unwrap().quantity, 2);
+        assert_eq!(inventory.item(uid).unwrap().remaining_uses, Some(1));
+
+        assert!(inventory.use_item(uid, None, None, None).is_some());
+        assert_eq!(inventory.item(uid).unwrap().quantity, 1);
+        assert_eq!(inventory.item(uid).unwrap().remaining_uses, Some(3));
+    }
+
+    #[test]
+    fn consuming_partial_uses_updates_owned_scop_client_state() {
+        let mut inventory = InventoryManager::new();
+        let uid = inventory.add_item("medkit_army");
+        inventory.item_mut(uid).unwrap().remaining_uses = Some(3);
+        inventory.item_mut(uid).unwrap().source_id = Some(5);
+
+        let mut saved = inventory_scop_entity(5, 0.85, 3);
+        saved.spawn.parent_id = 0;
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        assert!(inventory.use_item(uid, None, Some(&mut alife), None).is_some());
+        let entity = alife.entity(5).unwrap();
+        assert_eq!(entity.source_scop.as_ref().unwrap().spawn.client_data[8], 2);
+        assert!(entity.dirty_net_sync);
+        assert_eq!(inventory.item(uid).unwrap().remaining_uses, Some(2));
+    }
+
+    #[test]
+    fn pickup_preserves_condition_upgrades_and_remaining_uses() {
+        let mut saved = inventory_scop_entity(5, 0.42, 4);
+        saved.spawn.parent_id = INVALID_OBJECT_ID;
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        let mut inventory = InventoryManager::new();
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 5,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit Army".to_string(),
+            distance_m: 1.0,
+        });
+
+        assert!(inventory.interact_with_target(Some(&mut alife), None));
+        let item = inventory.items.iter().find(|item| item.source_id == Some(5)).unwrap();
+        assert!((item.condition - 0.42).abs() < 0.001);
+        assert!(item.has_upgrades);
+        assert_eq!(item.remaining_uses, Some(4));
+        let entity = alife.entity(5).unwrap();
+        assert_eq!(entity.parent_id, 0);
+        assert!(!entity.online);
+        assert!(entity.source_scop.is_some());
+    }
+
+    #[test]
+    fn alife_hydration_preserves_ammo_box_rounds_and_partial_weight() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut saved = inventory_scop_entity(56, 1.0, 0);
+        saved.spawn.parent_id = 0;
+        saved.spawn.section = "ammo_9x39_pab9".to_string();
+        let item_state = match &saved.payload {
+            ScopAlifePayload::InventoryItem(state) => state.clone(),
+            _ => unreachable!(),
+        };
+        saved.spawn.state_payload = xray_formats::spawns::AlifeItemAmmoState {
+            item: item_state,
+            ammo_left: 17,
+            trailing: Vec::new(),
+        }.to_bytes();
+
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "items.ltx".to_owned(),
+            depth: 0,
+            text: "[ammo_9x39_pab9]\ninv_weight = 0.6\nbox_size = 30\n".to_owned(),
+        }])));
+        inventory.hydrate_from_alife(&alife, None);
+
+        let item = inventory.items.iter().find(|item| item.source_id == Some(56)).unwrap();
+        assert_eq!(item.ammo_elapsed, Some(17));
+        assert!((item.weight_kg - 0.34).abs() < 0.001);
+    }
+
+    #[test]
+    fn alife_hydration_preserves_consumable_uses_and_upgrades() {
+        let mut saved = inventory_scop_entity(55, 0.67, 4);
+        saved.spawn.parent_id = 0;
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        let mut inventory = InventoryManager::new();
+        inventory.hydrate_from_alife(&alife, None);
+
+        let item = inventory.items.iter().find(|item| item.source_id == Some(55)).unwrap();
+        assert!((item.condition - 0.67).abs() < 0.001);
+        assert!(item.has_upgrades);
+        assert_eq!(item.remaining_uses, Some(4));
+    }
+
+    #[test]
+    fn fallback_scop_inventory_load_preserves_condition_and_upgrades() {
+        let alife_state = xray_formats::spawns::AlifeObjectState {
+            game_vertex_id: 0,
+            distance: 0.0,
+            direct_control: true,
+            level_vertex_id: 0,
+            flags: 0,
+            custom_data: String::new(),
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            spawn_story_id: xray_formats::spawns::INVALID_STORY_ID,
+            subclass_payload: Vec::new(),
+        };
+        let mut item_entity = ScopAlifeEntity::new(
+            52,
+            "medkit_army",
+            "medkit_world",
+            [0.0; 3],
+            [0.0; 3],
+            ScopAlifePayload::InventoryItem(xray_formats::spawns::AlifeInventoryItemState {
+                base: xray_formats::spawns::AlifeDynamicVisualState {
+                    alife: alife_state,
+                    visual: xray_formats::spawns::ServerVisualState::default(),
+                    trailing: Vec::new(),
+                },
+                condition: 0.42,
+                upgrades: vec!["upgrade_saved".to_string()],
+                trailing: Vec::new(),
+            }),
+        );
+        item_entity.spawn.parent_id = 0;
+        let mut save = ScopSaveFile::default();
+        save.entities.push(item_entity);
+
+        let mut inv = InventoryManager::new();
+        inv.load_from_scop(&save);
+
+        assert_eq!(inv.items.len(), 1);
+        assert!((inv.items[0].condition - 0.42).abs() < 0.001);
+        assert!(inv.items[0].has_upgrades);
+    }
+
+    #[test]
+    fn scoc_item_id_collision_does_not_remove_host_alife_item() {
+        let mut raw = ScocInventoryItem::new("medkit_army", 1.0);
+        raw.id = Some(5);
+        let item = InventoryItem::from_scoc_item(100, &raw, &BTreeMap::new());
+        let uid = item.uid;
+        let mut inventory = InventoryManager::new();
+        inventory.items.push(item);
+
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 5,
+            parent_id: 0,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "different_medkit".to_string(),
+            section: "medkit_army".to_string(),
+            role: EntityRole::InventoryItem,
+            kind: ScopAlifeKind::InventoryItem,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: false,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+
+        assert!(inventory.use_item(uid, None, Some(&mut alife), None).is_some());
+        assert!(inventory.item(uid).is_none());
+        assert!(alife.entity(5).is_some());
+    }
+
+    #[test]
+    fn consuming_last_use_removes_owned_alife_item() {
+        let mut inv = InventoryManager::new();
+        let uid = inv.add_item("medkit_army");
+        inv.item_mut(uid).unwrap().source_id = Some(5);
+
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 5,
+            parent_id: 0,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "medkit".to_string(),
+            section: "medkit_army".to_string(),
+            role: EntityRole::InventoryItem,
+            kind: ScopAlifeKind::InventoryItem,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: false,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+
+        assert!(inv.use_item(uid, None, Some(&mut alife), None).is_some());
+        assert!(inv.item(uid).is_none());
+        assert!(alife.entity(5).is_none());
+    }
+}
+
+
+#[cfg(test)]
+#[test]
+fn loading_empty_scop_clears_previous_inventory() {
+    let mut inventory = InventoryManager::new();
+    inventory.add_item("medkit_army");
+    assert_eq!(inventory.items.len(), 1);
+
+    inventory.load_from_scop(&ScopSaveFile::default());
+
+    assert!(inventory.items.is_empty());
+    assert!(inventory.selected_uid.is_none());
+    assert!(inventory.drag.is_none());
+    assert!(inventory.native_inventory.is_none());
+    assert!(inventory.hud_sync_dirty);
+}
+
+
+#[cfg(test)]
+#[test]
+fn hydrating_empty_alife_world_clears_previous_inventory() {
+    let mut inventory = InventoryManager::new();
+    inventory.add_item("medkit_army");
+    assert_eq!(inventory.items.len(), 1);
+
+    inventory.hydrate_from_alife(&AlifeManager::default(), None);
+
+    assert!(inventory.items.is_empty());
+    assert!(inventory.selected_uid.is_none());
+    assert!(inventory.drag.is_none());
+    assert!(inventory.native_inventory.is_none());
+    assert!(inventory.hud_sync_dirty);
 }

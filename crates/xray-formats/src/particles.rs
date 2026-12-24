@@ -181,7 +181,7 @@ impl ParticleDomain {
     /// Read a 68-byte compiled `pDomain` struct from `ByteCursor`.
     pub fn read_binary(cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
         let dtype = ParticleDomainType::from_u32(cur.read_u32()?)?;
-        Ok(Self {
+        let domain = Self {
             domain_type: dtype,
             p1: cur.read_f32_3()?,
             p2: cur.read_f32_3()?,
@@ -191,7 +191,19 @@ impl ParticleDomain {
             radius2: cur.read_f32()?,
             radius1_sqr: cur.read_f32()?,
             radius2_sqr: cur.read_f32()?,
-        })
+        };
+        if !domain.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "PAPI particle domain contains a non-finite value",
+            ));
+        }
+        Ok(domain)
+    }
+
+    fn is_finite(&self) -> bool {
+        self.p1.iter().chain(self.p2.iter()).chain(self.u.iter()).chain(self.v.iter())
+            .chain([&self.radius1, &self.radius2, &self.radius1_sqr, &self.radius2_sqr])
+            .all(|value| value.is_finite())
     }
 
     pub fn write_binary(&self, out: &mut Vec<u8>) {
@@ -788,6 +800,66 @@ impl CompiledParticleAction {
     }
 }
 
+impl ParticleActionKind {
+    fn validate_numeric(&self) -> Result<(), FormatError> {
+        let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
+        let valid_domain = |domain: &ParticleDomain| domain.is_finite();
+        let valid = match self {
+            Self::Avoid { position, look_ahead, magnitude, epsilon } =>
+                valid_domain(position) && finite(&[*look_ahead, *magnitude, *epsilon]),
+            Self::Bounce { position, one_minus_friction, resilience, cutoff_sqr } =>
+                valid_domain(position) && finite(&[*one_minus_friction, *resilience, *cutoff_sqr]),
+            Self::CopyVertexB { .. } | Self::Move => true,
+            Self::Damping { damping, v_low_sqr, v_high_sqr } =>
+                finite(damping) && finite(&[*v_low_sqr, *v_high_sqr]),
+            Self::Explosion { center, velocity, magnitude, stdev, age, epsilon } =>
+                finite(center) && finite(&[*velocity, *magnitude, *stdev, *age, *epsilon]),
+            Self::Follow { magnitude, epsilon, max_radius }
+            | Self::Gravitate { magnitude, epsilon, max_radius }
+            | Self::MatchVelocity { magnitude, epsilon, max_radius }
+                => finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Gravity { direction } => finite(direction),
+            Self::Jet { center, acc, magnitude, epsilon, max_radius } =>
+                finite(center) && valid_domain(acc) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::KillOld { age_limit, .. } | Self::Restore { time_left: age_limit } =>
+                finite(&[*age_limit]),
+            Self::OrbitLine { p, axis, magnitude, epsilon, max_radius } =>
+                finite(p) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::OrbitPoint { center, magnitude, epsilon, max_radius } =>
+                finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Vortex { center, axis, magnitude, epsilon, max_radius } =>
+                finite(center) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Scatter { center, magnitude, epsilon, max_radius } =>
+                finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::RandomAccel { gen_acc } => valid_domain(gen_acc),
+            Self::RandomDisplace { gen_disp } => valid_domain(gen_disp),
+            Self::RandomVelocity { gen_vel } => valid_domain(gen_vel),
+            Self::Sink { position, .. } => valid_domain(position),
+            Self::SinkVelocity { velocity, .. } => valid_domain(velocity),
+            Self::Source { position, velocity, rot, size, color, alpha, particle_rate, age, age_sigma, parent_vel, parent_motion } =>
+                valid_domain(position) && valid_domain(velocity) && valid_domain(rot)
+                    && valid_domain(size) && valid_domain(color)
+                    && finite(&[*alpha, *particle_rate, *age, *age_sigma, *parent_motion])
+                    && finite(parent_vel),
+            Self::SpeedLimit { min_speed, max_speed } => finite(&[*min_speed, *max_speed]),
+            Self::TargetColor { color, alpha, scale, time_from, time_to } =>
+                finite(color) && finite(&[*alpha, *scale, *time_from, *time_to]),
+            Self::TargetSize { size, scale } => finite(size) && finite(scale),
+            Self::TargetRotate { rot, scale, .. } => finite(rot) && finite(&[*scale]),
+            Self::TargetVelocity { velocity, scale, .. } => finite(velocity) && finite(&[*scale]),
+            Self::Turbulence { frequency, magnitude, epsilon, offset, .. } =>
+                finite(&[*frequency, *magnitude, *epsilon]) && finite(offset),
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(FormatError::InvalidValue(
+                "PAPI particle action contains a non-finite parameter",
+            ))
+        }
+    }
+}
+
 /// Parse `PED_CHUNK_ACTIONLIST` (`CParticleManager::LoadActions`).
 pub fn parse_compiled_action_list(bytes: &[u8]) -> Result<Vec<CompiledParticleAction>, FormatError> {
     if bytes.is_empty() {
@@ -959,6 +1031,7 @@ pub fn parse_compiled_action_list(bytes: &[u8]) -> Result<Vec<CompiledParticleAc
                 ));
             }
         };
+        kind.validate_numeric()?;
         actions.push(CompiledParticleAction {
             outer_type,
             flags,
@@ -1003,13 +1076,23 @@ impl Default for ParticleSpriteFrame {
 
 impl ParticleSpriteFrame {
     pub fn read_binary(cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
-        Ok(Self {
+        let frame = Self {
             tex_size: cur.read_f32_2()?,
             reserved: cur.read_f32_2()?,
             frame_dim_x: cur.read_i32()?,
             frame_count: cur.read_i32()?,
             speed: cur.read_f32()?,
-        })
+        };
+        if frame.tex_size.into_iter().chain(frame.reserved).chain([frame.speed])
+            .any(|value| !value.is_finite())
+            || frame.frame_dim_x <= 0
+            || frame.frame_count <= 0
+        {
+            return Err(FormatError::InvalidValue(
+                "particle sprite frame contains invalid dimensions or numeric values",
+            ));
+        }
+        Ok(frame)
     }
 
     pub fn to_bytes(&self) -> [u8; 28] {
@@ -3830,5 +3913,44 @@ blood_drop_size = 0.1
             .unwrap();
         assert!(expired.is_empty());
         assert_eq!(pool.len(), 0);
+    }
+}
+
+
+#[cfg(test)]
+mod particle_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_domains_and_compiled_action_parameters() {
+        let mut domain_bytes = Vec::new();
+        domain_bytes.extend_from_slice(&(ParticleDomainType::Point as u32).to_le_bytes());
+        domain_bytes.extend_from_slice(&f32::NAN.to_le_bytes());
+        for _ in 0..15 {
+            domain_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        assert!(ParticleDomain::read_binary(&mut ByteCursor::new(&domain_bytes)).is_err());
+
+        let mut action_bytes = Vec::new();
+        action_bytes.extend_from_slice(&1u32.to_le_bytes());
+        action_bytes.extend_from_slice(&4u32.to_le_bytes()); // Damping
+        action_bytes.extend_from_slice(&0u32.to_le_bytes());
+        action_bytes.extend_from_slice(&0u32.to_le_bytes());
+        action_bytes.extend_from_slice(&f32::INFINITY.to_le_bytes());
+        action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        action_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        assert!(parse_compiled_action_list(&action_bytes).is_err());
+
+        let mut frame_bytes = Vec::new();
+        frame_bytes.extend_from_slice(&f32::NAN.to_le_bytes());
+        frame_bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        frame_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        frame_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        frame_bytes.extend_from_slice(&8i32.to_le_bytes());
+        frame_bytes.extend_from_slice(&16i32.to_le_bytes());
+        frame_bytes.extend_from_slice(&24.0f32.to_le_bytes());
+        assert!(ParticleSpriteFrame::read_binary(&mut ByteCursor::new(&frame_bytes)).is_err());
     }
 }

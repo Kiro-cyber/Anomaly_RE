@@ -257,6 +257,26 @@ pub fn normalize_vec3(v: [f32; 3]) -> [f32; 3] {
 }
 
 #[inline]
+fn validate_skin_vec3(value: [f32; 3]) -> Result<(), FormatError> {
+    if value.into_iter().any(|component| !component.is_finite()) {
+        return Err(FormatError::InvalidValue(
+            "skinned vertex contains a non-finite vector component",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_skin_weights(weights: &[f32]) -> Result<(), FormatError> {
+    if weights.iter().any(|weight| !weight.is_finite() || *weight < 0.0)
+        || weights.iter().sum::<f32>() > 1.0 + 1.0e-4
+    {
+        return Err(FormatError::InvalidValue(
+            "skinned vertex weights must be finite, non-negative and sum to at most one",
+        ));
+    }
+    Ok(())
+}
+
 fn add_weighted_vec3(acc: &mut [f32; 3], v: [f32; 3], weight: f32) {
     acc[0] += v[0] * weight;
     acc[1] += v[1] * weight;
@@ -293,6 +313,13 @@ fn skin_vertices_with_basis(
                 // Static FVF streams have no exported tangent frame.
                 out.resize(static_verts.len(), [0.0; 3]);
             }
+            for vertex in static_verts {
+                validate_skin_vec3(vertex.position)?;
+                validate_skin_vec3(vertex.normal)?;
+                if vertex.uv0.iter().any(|value| !value.is_finite()) {
+                    return Err(FormatError::InvalidValue("static vertex contains a non-finite UV"));
+                }
+            }
             Ok(static_verts.iter().map(|v| SkinnedVertex {
                 position: v.position,
                 normal: v.normal,
@@ -303,6 +330,13 @@ fn skin_vertices_with_basis(
         OgfVertices::Skinned1W(verts) => {
             let mut out = Vec::with_capacity(verts.len());
             for v in verts {
+                validate_skin_vec3(v.position)?;
+                validate_skin_vec3(v.normal)?;
+                validate_skin_vec3(v.tangent)?;
+                validate_skin_vec3(v.binormal)?;
+                if !v.u.is_finite() || !v.v.is_finite() {
+                    return Err(FormatError::InvalidValue("skinned vertex contains a non-finite UV"));
+                }
                 let m = get_mat(v.matrix as usize)?;
                 if let Some(out) = &mut bitangents {
                     out.push(matrix_transform_dir(m, v.binormal));
@@ -319,6 +353,14 @@ fn skin_vertices_with_basis(
         OgfVertices::Skinned2W(verts) => {
             let mut out = Vec::with_capacity(verts.len());
             for v in verts {
+                validate_skin_vec3(v.position)?;
+                validate_skin_vec3(v.normal)?;
+                validate_skin_vec3(v.tangent)?;
+                validate_skin_vec3(v.binormal)?;
+                if !v.u.is_finite() || !v.v.is_finite() {
+                    return Err(FormatError::InvalidValue("skinned vertex contains a non-finite UV"));
+                }
+                validate_skin_weights(&[1.0 - v.weight, v.weight])?;
                 let m0 = get_mat(v.matrix0 as usize)?;
                 let m1 = get_mat(v.matrix1 as usize)?;
                 let w1 = v.weight;
@@ -364,8 +406,16 @@ fn skin_vertices_with_basis(
         OgfVertices::Skinned3W(verts) => {
             let mut out = Vec::with_capacity(verts.len());
             for v in verts {
+                validate_skin_vec3(v.position)?;
+                validate_skin_vec3(v.normal)?;
+                validate_skin_vec3(v.tangent)?;
+                validate_skin_vec3(v.binormal)?;
+                if !v.u.is_finite() || !v.v.is_finite() {
+                    return Err(FormatError::InvalidValue("skinned vertex contains a non-finite UV"));
+                }
                 let w2 = 1.0 - v.weights[0] - v.weights[1];
                 let weights = [v.weights[0], v.weights[1], w2];
+                validate_skin_weights(&weights)?;
                 let mut pos = [0.0f32; 3];
                 let mut norm = [0.0f32; 3];
                 let mut tang = [0.0f32; 3];
@@ -396,8 +446,16 @@ fn skin_vertices_with_basis(
         OgfVertices::Skinned4W(verts) => {
             let mut out = Vec::with_capacity(verts.len());
             for v in verts {
+                validate_skin_vec3(v.position)?;
+                validate_skin_vec3(v.normal)?;
+                validate_skin_vec3(v.tangent)?;
+                validate_skin_vec3(v.binormal)?;
+                if !v.u.is_finite() || !v.v.is_finite() {
+                    return Err(FormatError::InvalidValue("skinned vertex contains a non-finite UV"));
+                }
                 let w3 = 1.0 - v.weights[0] - v.weights[1] - v.weights[2];
                 let weights = [v.weights[0], v.weights[1], v.weights[2], w3];
+                validate_skin_weights(&weights)?;
                 let mut pos = [0.0f32; 3];
                 let mut norm = [0.0f32; 3];
                 let mut tang = [0.0f32; 3];
@@ -611,6 +669,19 @@ pub fn skin_position_with_links(
     weights: [f32; 3],
     render_transforms: &[XRayMatrix],
 ) -> Result<[f32; 3], FormatError> {
+    validate_skin_vec3(position)?;
+    match link_count {
+        2 => validate_skin_weights(&[1.0 - weights[0], weights[0]])?,
+        3 => validate_skin_weights(&[weights[0], weights[1], 1.0 - weights[0] - weights[1]])?,
+        4 => validate_skin_weights(&[
+            weights[0],
+            weights[1],
+            weights[2],
+            1.0 - weights[0] - weights[1] - weights[2],
+        ])?,
+        0 | 1 => {}
+        _ => return Err(FormatError::InvalidValue("invalid skeletal skinning link count")),
+    }
     let get_mat = |bone_id: u16| -> Result<&XRayMatrix, FormatError> {
         render_transforms
             .get(bone_id as usize)
@@ -2612,5 +2683,50 @@ mod tests {
         let custom_mixer = AnimatedBlendMixer::new(&skel, &slots, Some(&parts)).unwrap();
         assert_eq!(custom_mixer.partitions[0], vec![0]);
         assert!(!custom_mixer.active_parts[1]);
+    }
+}
+
+
+#[cfg(test)]
+mod wallmark_skin_weight_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_weights_in_wallmark_position_skinning() {
+        assert!(skin_position_with_links(
+            [0.0; 3],
+            2,
+            [0; 4],
+            [f32::NAN, 0.0, 0.0],
+            &[],
+        ).is_err());
+        assert!(skin_position_with_links(
+            [0.0; 3],
+            3,
+            [0; 4],
+            [-0.1, 0.5, 0.0],
+            &[],
+        ).is_err());
+        assert!(skin_position_with_links(
+            [0.0; 3],
+            4,
+            [0; 4],
+            [0.6, 0.6, 0.0],
+            &[],
+        ).is_err());
+    }
+}
+
+#[cfg(test)]
+mod skin_weight_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_negative_and_overfull_skin_weights() {
+        assert!(validate_skin_weights(&[0.4, 0.3, 0.3]).is_ok());
+        assert!(validate_skin_weights(&[f32::NAN, 0.0]).is_err());
+        assert!(validate_skin_weights(&[-0.1, 0.5]).is_err());
+        assert!(validate_skin_weights(&[0.7, 0.6]).is_err());
+        assert!(validate_skin_weights(&[0.2, f32::INFINITY]).is_err());
     }
 }

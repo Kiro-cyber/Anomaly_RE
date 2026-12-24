@@ -202,11 +202,19 @@ impl LevelGraph {
         if cell_size <= 0.0 || !cell_size.is_finite() {
             return Err(FormatError::InvalidValue("invalid level.ai cell_size"));
         }
+        if !factor_y.is_finite() {
+            return Err(FormatError::InvalidValue("invalid level.ai factor_y"));
+        }
 
         let box_aabb = OgfBBox {
             min: cur.read_f32_3()?,
             max: cur.read_f32_3()?,
         };
+        if box_aabb.min.into_iter().chain(box_aabb.max).any(|value| !value.is_finite())
+            || (0..3).any(|axis| box_aabb.min[axis] > box_aabb.max[axis])
+        {
+            return Err(FormatError::InvalidValue("invalid level.ai bounding box"));
+        }
         let guid = [cur.read_u64()?, cur.read_u64()?];
 
         let row_length = (((box_aabb.max[2] - box_aabb.min[2]) / cell_size) + EPS_L + 1.5)
@@ -2122,6 +2130,9 @@ impl GameGraph {
         for _ in 0..level_count {
             let name = cur.read_zstring()?;
             let offset = cur.read_f32_3()?;
+            if offset.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("game.graph level offset is not finite"));
+            }
             let id = cur.read_u8()?;
             let section = cur.read_zstring()?;
             let lvl_guid = [cur.read_u64()?, cur.read_u64()?];
@@ -2152,6 +2163,9 @@ impl GameGraph {
             let mut vc = ByteCursor::new(rec);
             let local_point = vc.read_f32_3()?;
             let global_point = vc.read_f32_3()?;
+            if local_point.into_iter().chain(global_point).any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("game.graph vertex contains a non-finite position"));
+            }
             let packed = vc.read_u32()?;
             let level_id = (packed & 0xFF) as u8;
             let level_vertex_id = packed >> 8;
@@ -2180,9 +2194,15 @@ impl GameGraph {
         let raw_edges = cur.read_bytes(edge_bytes)?;
         let mut edges = Vec::with_capacity(edge_count as usize);
         for rec in raw_edges.as_chunks::<6>().0 {
+            let distance = f32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]);
+            if !distance.is_finite() || distance < 0.0 {
+                return Err(FormatError::InvalidValue(
+                    "game.graph edge distance must be finite and non-negative",
+                ));
+            }
             edges.push(GameEdge {
                 target_vertex_id: u16::from_le_bytes([rec[0], rec[1]]),
-                distance: f32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]),
+                distance,
             });
         }
 
@@ -2196,6 +2216,14 @@ impl GameGraph {
             let point = dc.read_f32_3()?;
             let level_vertex_id = dc.read_u32()?;
             let distance = dc.read_f32()?;
+            if point.into_iter().any(|value| !value.is_finite())
+                || !distance.is_finite()
+                || distance < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "game.graph death point contains invalid floating-point values",
+                ));
+            }
             death_points.push(GameDeathPoint {
                 point,
                 level_vertex_id,
@@ -2991,5 +3019,62 @@ mod tests {
         let (p_all, d_all) = gg.find_game_path_filtered(0, 2, &[[255, 255, 255, 255]]).unwrap();
         assert_eq!(p_all, vec![0, 1, 2]);
         assert!((d_all - 4.0).abs() < 1e-5);
+    }
+}
+
+
+#[cfg(test)]
+mod graph_numeric_validation_tests {
+    use super::*;
+
+    fn game_graph_header(vertex_count: u16, edge_count: u32, death_point_count: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8];
+        bytes.extend_from_slice(&vertex_count.to_le_bytes());
+        bytes.extend_from_slice(&edge_count.to_le_bytes());
+        bytes.extend_from_slice(&death_point_count.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.push(0); // level count
+        bytes
+    }
+
+    #[test]
+    fn rejects_non_finite_level_ai_and_game_graph_values() {
+        let mut level_ai = Vec::new();
+        level_ai.extend_from_slice(&XRAI_CURRENT_VERSION.to_le_bytes());
+        level_ai.extend_from_slice(&0u32.to_le_bytes());
+        level_ai.extend_from_slice(&1.0f32.to_le_bytes());
+        level_ai.extend_from_slice(&f32::NAN.to_le_bytes());
+        for value in [0.0f32; 6] {
+            level_ai.extend_from_slice(&value.to_le_bytes());
+        }
+        level_ai.extend_from_slice(&0u64.to_le_bytes());
+        level_ai.extend_from_slice(&0u64.to_le_bytes());
+        assert!(LevelGraph::parse(&level_ai).is_err());
+
+        let mut vertex_graph = game_graph_header(1, 0, 0);
+        vertex_graph.extend_from_slice(&f32::INFINITY.to_le_bytes());
+        for value in [0.0f32; 5] {
+            vertex_graph.extend_from_slice(&value.to_le_bytes());
+        }
+        vertex_graph.extend_from_slice(&0u32.to_le_bytes());
+        vertex_graph.extend_from_slice(&[0u8; 4]);
+        vertex_graph.extend_from_slice(&0u32.to_le_bytes());
+        vertex_graph.extend_from_slice(&0u32.to_le_bytes());
+        vertex_graph.extend_from_slice(&[0u8; 2]);
+        assert!(GameGraph::parse(&vertex_graph).is_err());
+
+        let mut edge_graph = game_graph_header(1, 1, 0);
+        for value in [0.0f32; 6] {
+            edge_graph.extend_from_slice(&value.to_le_bytes());
+        }
+        edge_graph.extend_from_slice(&0u32.to_le_bytes());
+        edge_graph.extend_from_slice(&[0u8; 4]);
+        edge_graph.extend_from_slice(&0u32.to_le_bytes());
+        edge_graph.extend_from_slice(&0u32.to_le_bytes());
+        edge_graph.extend_from_slice(&[0u8; 2]);
+        edge_graph.extend_from_slice(&0u16.to_le_bytes());
+        edge_graph.extend_from_slice(&f32::NAN.to_le_bytes());
+        assert!(GameGraph::parse(&edge_graph).is_err());
     }
 }

@@ -24,7 +24,7 @@ use xray_vfs::{normalize_virtual_path, VfsError, VirtualFileSystem};
 use crate::mixer::SoundClip;
 
 fn ensure_ogg_extension(trimmed: &str) -> String {
-    if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".ogg") {
+    if trimmed.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("ogg")) {
         trimmed.to_string()
     } else {
         format!("{trimmed}.ogg")
@@ -2587,5 +2587,18 @@ mod tests {
         assert_eq!(decoded.samples.len(), 64);
         let energy: f32 = decoded.samples.iter().map(|x| x * x).sum();
         assert!(energy > 1.0, "expected audible decoded PCM energy, got {energy}");
+    }
+}
+
+
+#[cfg(test)]
+mod ogg_extension_utf8_tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_ogg_extension_after_multibyte_path_components() {
+        assert_eq!(ensure_ogg_extension("путь/звук.ogg"), "путь/звук.ogg");
+        assert_eq!(ensure_ogg_extension("путь/звук"), "путь/звук.ogg");
+        assert_eq!(ensure_ogg_extension("audio.OGG"), "audio.OGG");
     }
 }

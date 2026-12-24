@@ -184,6 +184,9 @@ impl PatrolPath {
         let mut points = Vec::with_capacity(pcount);
         for idx in 0..pcount {
             let pos = pcur.read_f32_3()?;
+            if pos.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("patrol point contains a non-finite position"));
+            }
             let flags = pcur.read_u32()?;
             let pt_name = pcur.read_zstring()?;
             points.push(PatrolPoint {
@@ -204,6 +207,9 @@ impl PatrolPath {
             let from = u32::from(lcur.read_u16()?);
             let to = u32::from(lcur.read_u16()?);
             let probability = lcur.read_f32()?;
+            if !probability.is_finite() || probability < 0.0 {
+                return Err(FormatError::InvalidValue("patrol edge probability must be finite and non-negative"));
+            }
             edges.push(PatrolEdge {
                 from,
                 to,
@@ -278,6 +284,9 @@ impl PatrolPath {
             let mut pcur = ByteCursor::new(&pt_bytes);
             let pt_name = pcur.read_zstring()?;
             let pos = pcur.read_f32_3()?;
+            if pos.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("patrol point contains a non-finite position"));
+            }
             let flags = pcur.read_u32()?;
             let level_vertex_id = pcur.read_u32()?;
             let game_vertex_id = pcur.read_u16()?;
@@ -301,6 +310,9 @@ impl PatrolPath {
                 for _ in 0..n {
                     let to = ecur.read_u32()?;
                     let probability = ecur.read_f32()?;
+                    if !probability.is_finite() || probability < 0.0 {
+                        return Err(FormatError::InvalidValue("patrol edge probability must be finite and non-negative"));
+                    }
                     edges.push(PatrolEdge {
                         from,
                         to,
@@ -656,6 +668,9 @@ impl AlifeObjectState {
             }
             game_vertex_id = cur.read_u16()?;
             distance = cur.read_f32()?;
+            if !distance.is_finite() {
+                return Err(FormatError::InvalidValue("ALife object distance is not finite"));
+            }
         }
 
         if version >= 4 {
@@ -802,6 +817,11 @@ impl SpawnPacket {
         let rp = cur.read_u8()?;
         let position = cur.read_f32_3()?;
         let angle = cur.read_f32_3()?;
+        if position.into_iter().chain(angle).any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "M_SPAWN transform contains a non-finite value",
+            ));
+        }
         let respawn_time = cur.read_u16()?;
         let id = cur.read_u16()?;
         let parent_id = cur.read_u16()?;
@@ -1125,6 +1145,9 @@ impl AlifeSpawnArchive {
                 for _ in 0..n {
                     let to = ecur.read_u16()?;
                     let weight = ecur.read_f32()?;
+                    if !weight.is_finite() || weight < 0.0 {
+                        return Err(FormatError::InvalidValue("spawn edge weight must be finite and non-negative"));
+                    }
                     edges.push(SpawnEdge { from, to, weight });
                 }
             }
@@ -1139,10 +1162,21 @@ impl AlifeSpawnArchive {
         let mut artefact_spawn_positions = Vec::with_capacity(art_count);
         for rec in raw_art.as_chunks::<20>().0 {
             let mut dc = ByteCursor::new(rec);
+            let point = dc.read_f32_3()?;
+            let level_vertex_id = dc.read_u32()?;
+            let distance = dc.read_f32()?;
+            if point.into_iter().any(|value| !value.is_finite())
+                || !distance.is_finite()
+                || distance < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "artifact spawn point contains invalid floating-point values",
+                ));
+            }
             artefact_spawn_positions.push(GameDeathPoint {
-                point: dc.read_f32_3()?,
-                level_vertex_id: dc.read_u32()?,
-                distance: dc.read_f32()?,
+                point,
+                level_vertex_id,
+                distance,
             });
         }
 
@@ -1344,12 +1378,25 @@ impl ServerShapeDef {
                 0 => {
                     let center = cur.read_f32_3()?;
                     let radius = cur.read_f32()?;
+                    if center.into_iter().any(|value| !value.is_finite())
+                        || !radius.is_finite()
+                        || radius < 0.0
+                    {
+                        return Err(FormatError::InvalidValue(
+                            "CSE_Shape sphere contains invalid floating-point values",
+                        ));
+                    }
                     shapes.push(Self::Sphere { center, radius });
                 }
                 1 => {
                     let mut m = [0.0f32; 12];
                     for slot in &mut m {
                         *slot = cur.read_f32()?;
+                    }
+                    if m.iter().any(|value| !value.is_finite()) {
+                        return Err(FormatError::InvalidValue(
+                            "CSE_Shape box contains a non-finite transform value",
+                        ));
                     }
                     shapes.push(Self::Box(m));
                 }
@@ -1525,6 +1572,11 @@ impl AlifeLevelChangerState {
             (gvid, lvid, pos, ang)
         };
 
+        if next_position.into_iter().chain(next_angles).any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "ALife level-changer transform contains a non-finite value",
+            ));
+        }
         let level_to_change = cur.read_zstring()?;
         let level_point_to_change = cur.read_zstring()?;
         let silent_mode = if version > 116 {
@@ -1584,6 +1636,11 @@ impl AlifeInventoryItemState {
     pub fn parse_from_cursor(version: u16, cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
         let base = AlifeDynamicVisualState::parse_from_cursor(version, cur)?;
         let condition = if version > 52 { cur.read_f32()? } else { 1.0 };
+        if !condition.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "ALife inventory item condition is not finite",
+            ));
+        }
         let mut upgrades = Vec::new();
         if version > 123 {
             let count = cur.read_u32()? as usize;
@@ -1919,6 +1976,13 @@ impl ServerPhBonesData {
         let root_bone = cur.read_u16()?;
         let min = cur.read_f32_3()?;
         let max = cur.read_f32_3()?;
+        if min.into_iter().chain(max).any(|value| !value.is_finite())
+            || (0..3).any(|axis| min[axis] > max[axis])
+        {
+            return Err(FormatError::InvalidValue(
+                "physics bone bounds must be finite and ordered",
+            ));
+        }
         let count = usize::from(cur.read_u16()?);
         let mut bones = Vec::with_capacity(count.min(4096));
         for _ in 0..count {
@@ -2019,6 +2083,9 @@ impl AlifeCustomZoneState {
     pub fn parse_from_cursor(version: u16, cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
         let restrictor = AlifeSpaceRestrictorState::parse_from_cursor(version, cur)?;
         let max_power = cur.read_f32()?;
+        if !max_power.is_finite() {
+            return Err(FormatError::InvalidValue("ALife custom zone max power is not finite"));
+        }
         if version < 113 {
             let _ = cur.read_f32()?;
             let _ = cur.read_u32()?;
@@ -2087,6 +2154,11 @@ impl AlifeAnomalousZoneState {
         let zone = AlifeCustomZoneState::parse_from_cursor(version, cur)?;
         let offline_interactive_radius = if version > 21 {
             let r = cur.read_f32()?;
+            if !r.is_finite() || r < 0.0 {
+                return Err(FormatError::InvalidValue(
+                    "ALife anomalous zone radius must be finite and non-negative",
+                ));
+            }
             if version < 113 {
                 let _ = cur.read_f32()?;
                 let n = cur.read_u16()?;
@@ -2301,6 +2373,11 @@ impl AlifeObjectPhysicState {
 
         let physic_type = cur.read_u32()?;
         let mass = cur.read_f32()?;
+        if !mass.is_finite() || mass < 0.0 {
+            return Err(FormatError::InvalidValue(
+                "ALife physics object mass must be finite and non-negative",
+            ));
+        }
         let fixed_bones = if version > 9 {
             cur.read_zstring()?
         } else {
@@ -2540,6 +2617,11 @@ impl AlifeCreatureAbstractState {
         let mut health = if version > 18 { cur.read_f32()? } else { 1.0 };
         if version < 115 {
             health /= 100.0;
+        }
+        if !health.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "ALife creature health is not finite",
+            ));
         }
         if version < 32 {
             base.visual = ServerVisualState::parse_from_cursor(version, cur)?;
@@ -3103,6 +3185,24 @@ impl AlifeObjectHangingLampState {
             out.volumetric_distance = cur.read_f32()?;
         }
 
+        let numeric = [
+            out.range,
+            out.brightness,
+            out.health,
+            out.virtual_size,
+            out.ambient_radius,
+            out.ambient_power,
+            out.spot_cone_angle,
+            out.glow_radius,
+            out.volumetric_quality,
+            out.volumetric_intensity,
+            out.volumetric_distance,
+        ];
+        if numeric.iter().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "ALife hanging-lamp state contains a non-finite value",
+            ));
+        }
         out.trailing = state_bytes[cur.position()..].to_vec();
         Ok(out)
     }
@@ -3285,6 +3385,11 @@ impl AlifeObjectBreakableState {
         let mut cur = ByteCursor::new(state_bytes);
         let base = AlifeDynamicVisualState::parse_from_cursor(version, &mut cur)?;
         let health = cur.read_f32()?;
+        if !health.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "ALife breakable object health is not finite",
+            ));
+        }
         let trailing = state_bytes[cur.position()..].to_vec();
         Ok(Self {
             base,
@@ -3428,6 +3533,9 @@ impl AlifeCarState {
         if health > 1.0 {
             health /= 100.0;
         }
+        if !health.is_finite() {
+            return Err(FormatError::InvalidValue("ALife car health is not finite"));
+        }
         let trailing = state_bytes[cur.position()..].to_vec();
         Ok(Self {
             base,
@@ -3569,6 +3677,14 @@ impl AlifeSmartCoverState {
         } else {
             false
         };
+        if !hold_position_time.is_finite()
+            || !enter_min_enemy_distance.is_finite()
+            || !exit_min_enemy_distance.is_finite()
+        {
+            return Err(FormatError::InvalidValue(
+                "ALife smart-cover timing and distances must be finite",
+            ));
+        }
         let trailing = state_bytes[cur.position()..].to_vec();
         Ok(Self {
             alife,
@@ -4525,5 +4641,344 @@ p1:position = 4, 2, 6
             trailing: Vec::new(),
         }.to_bytes()).unwrap();
         assert_eq!(torch.condition, 1.0);
+    }
+}
+
+
+#[cfg(test)]
+mod inventory_item_state_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_inventory_item_condition() {
+        let state = AlifeInventoryItemState {
+            base: AlifeDynamicVisualState {
+                alife: AlifeObjectState {
+                    game_vertex_id: 0,
+                    distance: 0.0,
+                    direct_control: true,
+                    level_vertex_id: 0,
+                    flags: 0,
+                    custom_data: String::new(),
+                    story_id: INVALID_STORY_ID,
+                    spawn_story_id: INVALID_SPAWN_STORY_ID,
+                    subclass_payload: Vec::new(),
+                },
+                visual: ServerVisualState::default(),
+                trailing: Vec::new(),
+            },
+            condition: f32::NAN,
+            upgrades: Vec::new(),
+            trailing: Vec::new(),
+        };
+
+        assert!(AlifeInventoryItemState::parse(128, &state.to_bytes()).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod alife_health_validation_tests {
+    use super::*;
+
+    fn empty_dynamic_visual() -> AlifeDynamicVisualState {
+        AlifeDynamicVisualState {
+            alife: AlifeObjectState {
+                game_vertex_id: 0,
+                distance: 0.0,
+                direct_control: true,
+                level_vertex_id: 0,
+                flags: 0,
+                custom_data: String::new(),
+                story_id: INVALID_STORY_ID,
+                spawn_story_id: INVALID_SPAWN_STORY_ID,
+                subclass_payload: Vec::new(),
+            },
+            visual: ServerVisualState::default(),
+            trailing: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_creature_and_breakable_health() {
+        let creature = AlifeCreatureAbstractState {
+            base: empty_dynamic_visual(),
+            team: 0,
+            squad: 0,
+            group: 0,
+            health: f32::NAN,
+            dynamic_out_restrictions: Vec::new(),
+            dynamic_in_restrictions: Vec::new(),
+            killer_id: INVALID_OBJECT_ID,
+            game_death_time: 0,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeCreatureAbstractState::parse(128, &creature.to_bytes()).is_err());
+
+        let breakable = AlifeObjectBreakableState {
+            base: empty_dynamic_visual(),
+            health: f32::INFINITY,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeObjectBreakableState::parse(128, &breakable.to_bytes()).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod alife_environment_validation_tests {
+    use super::*;
+
+    fn base_alife() -> AlifeObjectState {
+        AlifeObjectState {
+            game_vertex_id: 0,
+            distance: 0.0,
+            direct_control: true,
+            level_vertex_id: 0,
+            flags: 0,
+            custom_data: String::new(),
+            story_id: INVALID_STORY_ID,
+            spawn_story_id: INVALID_SPAWN_STORY_ID,
+            subclass_payload: Vec::new(),
+        }
+    }
+
+    fn dynamic_visual() -> AlifeDynamicVisualState {
+        AlifeDynamicVisualState {
+            alife: base_alife(),
+            visual: ServerVisualState::default(),
+            trailing: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_zone_level_changer_and_physics_values() {
+        let restrictor = AlifeSpaceRestrictorState {
+            alife: base_alife(),
+            shapes: Vec::new(),
+            restrictor_type: 0,
+            trailing: Vec::new(),
+        };
+        let custom_zone = AlifeCustomZoneState {
+            restrictor: restrictor.clone(),
+            max_power: f32::NAN,
+            owner_id: INVALID_OBJECT_ID.into(),
+            enabled_time: 0,
+            disabled_time: 0,
+            start_time_shift: 0,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeCustomZoneState::parse(128, &custom_zone.to_bytes()).is_err());
+
+        let anomalous_zone = AlifeAnomalousZoneState {
+            zone: AlifeCustomZoneState {
+                max_power: 1.0,
+                ..custom_zone.clone()
+            },
+            offline_interactive_radius: f32::INFINITY,
+            artefact_spawn_count: 0,
+            artefact_position_offset: 0,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeAnomalousZoneState::parse(128, &anomalous_zone.to_bytes()).is_err());
+
+        let level_changer = AlifeLevelChangerState {
+            restrictor,
+            next_graph_vertex: 0,
+            next_level_vertex: 0,
+            next_position: [f32::NAN, 0.0, 0.0],
+            next_angles: [0.0; 3],
+            level_to_change: "l02_garbage".to_string(),
+            level_point_to_change: "start".to_string(),
+            silent_mode: false,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeLevelChangerState::parse(128, &level_changer.to_bytes()).is_err());
+
+        let physic = AlifeObjectPhysicState {
+            base: dynamic_visual(),
+            skeleton: ServerPhSkeletonState::default(),
+            physic_type: 0,
+            mass: f32::NAN,
+            fixed_bones: String::new(),
+            trailing: Vec::new(),
+        };
+        assert!(AlifeObjectPhysicState::parse(128, &physic.to_bytes()).is_err());
+    }
+
+    #[test]
+    fn rejects_non_finite_smart_cover_and_hanging_lamp_values() {
+        let smart_cover = AlifeSmartCoverState {
+            alife: base_alife(),
+            shapes: Vec::new(),
+            description: String::new(),
+            hold_position_time: f32::NAN,
+            enter_min_enemy_distance: 0.0,
+            exit_min_enemy_distance: 0.0,
+            is_combat_cover: false,
+            can_fire: false,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeSmartCoverState::parse(128, &smart_cover.to_bytes()).is_err());
+
+        let mut lamp = AlifeObjectHangingLampState::default();
+        lamp.brightness = f32::INFINITY;
+        assert!(AlifeObjectHangingLampState::parse(128, &lamp.to_bytes()).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod server_shape_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_shape_transforms_and_invalid_sphere_radii() {
+        let mut bytes = Vec::new();
+        ServerShapeDef::encode_cform_shapes(
+            &[ServerShapeDef::Sphere {
+                center: [f32::NAN, 0.0, 0.0],
+                radius: 1.0,
+            }],
+            &mut bytes,
+        );
+        assert!(ServerShapeDef::parse_cform_shapes(&mut ByteCursor::new(&bytes)).is_err());
+
+        bytes.clear();
+        ServerShapeDef::encode_cform_shapes(
+            &[ServerShapeDef::Sphere {
+                center: [0.0; 3],
+                radius: -1.0,
+            }],
+            &mut bytes,
+        );
+        assert!(ServerShapeDef::parse_cform_shapes(&mut ByteCursor::new(&bytes)).is_err());
+
+        bytes.clear();
+        let mut matrix = [0.0; 12];
+        matrix[4] = f32::INFINITY;
+        ServerShapeDef::encode_cform_shapes(&[ServerShapeDef::Box(matrix)], &mut bytes);
+        assert!(ServerShapeDef::parse_cform_shapes(&mut ByteCursor::new(&bytes)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod physics_bone_bounds_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_or_inverted_physics_bone_bounds() {
+        let mut bones = ServerPhBonesData::default();
+        bones.min[0] = f32::NAN;
+        let mut bytes = Vec::new();
+        bones.write_to(&mut bytes);
+        assert!(ServerPhBonesData::parse_from_cursor(&mut ByteCursor::new(&bytes)).is_err());
+
+        bones.min = [0.0; 3];
+        bones.max[1] = -1.0;
+        bytes.clear();
+        bones.write_to(&mut bytes);
+        assert!(ServerPhBonesData::parse_from_cursor(&mut ByteCursor::new(&bytes)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod alife_object_distance_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_alife_object_distance() {
+        let mut state = AlifeObjectState {
+            game_vertex_id: 0,
+            distance: f32::NAN,
+            direct_control: true,
+            level_vertex_id: 0,
+            flags: 0,
+            custom_data: String::new(),
+            story_id: INVALID_STORY_ID,
+            spawn_story_id: INVALID_SPAWN_STORY_ID,
+            subclass_payload: Vec::new(),
+        };
+        assert!(AlifeObjectState::parse(128, &state.to_bytes()).is_err());
+
+        state.distance = -1.0;
+        assert!(AlifeObjectState::parse(128, &state.to_bytes()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod patrol_numeric_validation_tests {
+    use super::*;
+
+    fn path_with_values(position: [f32; 3], probability: f32) -> PatrolPath {
+        PatrolPath {
+            name: "test_path".to_string(),
+            level_override: None,
+            way_type: 0,
+            points: vec![PatrolPoint {
+                vertex_id: 0,
+                name: "point".to_string(),
+                pos: position,
+                flags: 0,
+                level_vertex_id: INVALID_AI_VERTEX,
+                game_vertex_id: INVALID_GAME_VERTEX,
+            }],
+            edges: vec![PatrolEdge {
+                from: 0,
+                to: 0,
+                probability,
+            }],
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_patrol_positions_and_invalid_edge_probabilities() {
+        let non_finite_position = path_with_values([f32::NAN, 0.0, 0.0], 1.0);
+        assert!(PatrolPath::from_raw_chunk(&non_finite_position.to_raw_chunk()).is_err());
+        assert!(PatrolPath::from_serialized_chunks(
+            "test_path".to_string(),
+            &non_finite_position.to_serialized_chunks(),
+        ).is_err());
+
+        let negative_probability = path_with_values([0.0; 3], -0.5);
+        assert!(PatrolPath::from_raw_chunk(&negative_probability.to_raw_chunk()).is_err());
+        assert!(PatrolPath::from_serialized_chunks(
+            "test_path".to_string(),
+            &negative_probability.to_serialized_chunks(),
+        ).is_err());
+    }
+}
+
+#[cfg(test)]
+mod spawn_transform_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_spawn_positions_and_angles() {
+        let mut packet = SpawnPacket {
+            section: "test_entity".to_string(),
+            name_replace: "test".to_string(),
+            game_id_legacy: 0,
+            rp: 0,
+            position: [f32::NAN, 0.0, 0.0],
+            angle: [0.0; 3],
+            respawn_time: 0,
+            id: 1,
+            parent_id: INVALID_OBJECT_ID,
+            phantom_id: INVALID_OBJECT_ID,
+            flags: m_spawn_flags::OBJECT_LOCAL,
+            version: SPAWN_VERSION,
+            game_type: u16::MAX,
+            script_version: 10,
+            client_data: Vec::new(),
+            spawn_id: INVALID_OBJECT_ID,
+            state_payload: Vec::new(),
+            trailing_update_payload: Vec::new(),
+        };
+        assert!(SpawnPacket::parse(&packet.to_bytes()).is_err());
+
+        packet.position = [0.0; 3];
+        packet.angle[2] = f32::INFINITY;
+        assert!(SpawnPacket::parse(&packet.to_bytes()).is_err());
     }
 }

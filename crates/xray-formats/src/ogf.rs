@@ -272,8 +272,16 @@ impl StaticVertexLayout {
             }
         }
 
+        let position = [px, py, pz];
+        if position.into_iter().chain(normal).chain(uv0).chain(uv1)
+            .any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue(
+                "OGF static vertex contains a non-finite attribute",
+            ));
+        }
         Ok(StaticVertex {
-            position: [px, py, pz],
+            position,
             normal,
             diffuse,
             specular,
@@ -2261,6 +2269,13 @@ fn parse_loddef2(data: &[u8], header: &OgfHeader) -> Result<OgfLodDef, FormatErr
         for _ in 0..4 {
             let position = cur.read_f32_3()?;
             let uv = cur.read_f32_2()?;
+            if position.into_iter().any(|value| !value.is_finite())
+                || uv.into_iter().any(|value| !value.is_finite())
+            {
+                return Err(FormatError::InvalidValue(
+                    "OGF LOD facet contains a non-finite vertex attribute",
+                ));
+            }
             let rgb_hemi = cur.read_u32()?;
             let sun = cur.read_u8()?;
             let _pad = cur.read_bytes(3)?;
@@ -2339,6 +2354,17 @@ fn parse_treedef2(data: &[u8]) -> Result<OgfTreeDef, FormatError> {
         hemi: cur.read_f32()? * 0.5,
         sun: cur.read_f32()? * 0.5,
     };
+    if xform.iter().flatten().any(|value| !value.is_finite())
+        || c_scale.rgb.iter().chain(c_bias.rgb.iter()).any(|value| !value.is_finite())
+        || !c_scale.hemi.is_finite()
+        || !c_scale.sun.is_finite()
+        || !c_bias.hemi.is_finite()
+        || !c_bias.sun.is_finite()
+    {
+        return Err(FormatError::InvalidValue(
+            "OGF tree definition contains a non-finite value",
+        ));
+    }
     Ok(OgfTreeDef {
         xform,
         c_scale,
@@ -2362,6 +2388,16 @@ fn parse_header(data: &[u8]) -> Result<OgfHeader, FormatError> {
         center: cur.read_f32_3()?,
         radius: cur.read_f32()?,
     };
+    if bbox.min.into_iter().chain(bbox.max).chain(bsphere.center)
+        .any(|value| !value.is_finite())
+        || (0..3).any(|axis| bbox.min[axis] > bbox.max[axis])
+        || !bsphere.radius.is_finite()
+        || bsphere.radius < 0.0
+    {
+        return Err(FormatError::InvalidValue(
+            "OGF header contains invalid bounds or bounding sphere",
+        ));
+    }
     Ok(OgfHeader {
         format_version,
         visual_type,
@@ -2585,6 +2621,14 @@ fn read_obb(cur: &mut ByteCursor<'_>) -> Result<OgfObb, FormatError> {
     let r2 = cur.read_f32_3()?;
     let translate = cur.read_f32_3()?;
     let halfsize = cur.read_f32_3()?;
+    if r0.into_iter().chain(r1).chain(r2).chain(translate).chain(halfsize)
+        .any(|value| !value.is_finite())
+        || halfsize.into_iter().any(|value| value < 0.0)
+    {
+        return Err(FormatError::InvalidValue(
+            "OGF bone OBB contains invalid transform or extent values",
+        ));
+    }
     Ok(OgfObb {
         rotate: [r0, r1, r2],
         translate,
@@ -2602,6 +2646,17 @@ fn read_bone_shape(cur: &mut ByteCursor<'_>) -> Result<BoneShape, FormatError> {
     let cylinder_direction = cur.read_f32_3()?;
     let cylinder_height = cur.read_f32()?;
     let cylinder_radius = cur.read_f32()?;
+    if sphere_center.into_iter().chain(cylinder_center).chain(cylinder_direction)
+        .chain([sphere_radius, cylinder_height, cylinder_radius])
+        .any(|value| !value.is_finite())
+        || sphere_radius < 0.0
+        || cylinder_height < 0.0
+        || cylinder_radius < 0.0
+    {
+        return Err(FormatError::InvalidValue(
+            "OGF bone collision shape contains invalid dimensions",
+        ));
+    }
     Ok(BoneShape {
         shape_type,
         flags,
@@ -2615,6 +2670,32 @@ fn read_bone_shape(cur: &mut ByteCursor<'_>) -> Result<BoneShape, FormatError> {
     })
 }
 
+fn validate_bone_hierarchy(bones: &[OgfBone]) -> Result<(), FormatError> {
+    let mut state = vec![0u8; bones.len()];
+    for start in 0..bones.len() {
+        let mut path = Vec::new();
+        let mut current = Some(start);
+        while let Some(index) = current {
+            if index >= bones.len() {
+                return Err(FormatError::InvalidValue("OGF bone parent index is out of range"));
+            }
+            match state[index] {
+                1 => return Err(FormatError::InvalidValue("OGF skeleton contains a bone-parent cycle")),
+                2 => break,
+                _ => {
+                    state[index] = 1;
+                    path.push(index);
+                    current = bones[index].parent_id.map(usize::from);
+                }
+            }
+        }
+        for index in path {
+            state[index] = 2;
+        }
+    }
+    Ok(())
+}
+
 fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkeleton>, FormatError> {
     use ogf_chunks::*;
     let Some(bones_bytes) = reader.open_chunk(OGF_S_BONE_NAMES)? else {
@@ -2623,6 +2704,11 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
 
     let mut cur = ByteCursor::new(&bones_bytes);
     let count = cur.read_u32()? as usize;
+    if count > usize::from(u16::MAX) + 1 {
+        return Err(FormatError::InvalidValue(
+            "OGF skeleton bone count exceeds the u16 index space",
+        ));
+    }
     let mut bones = Vec::with_capacity(count);
     for id in 0..count {
         let name = cur.read_zstring()?.to_ascii_lowercase();
@@ -2685,6 +2771,26 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
             let bind_translation = ikc.read_f32_3()?;
             let mass = ikc.read_f32()?;
             let center_of_mass = ikc.read_f32_3()?;
+            let invalid_limit = limits.iter().any(|limit| {
+                limit.limit.iter()
+                    .chain([&limit.spring_factor, &limit.damping_factor])
+                    .any(|value| !value.is_finite())
+            });
+            if invalid_limit
+                || !spring_factor.is_finite()
+                || !damping_factor.is_finite()
+                || !break_force.is_finite()
+                || !break_torque.is_finite()
+                || !friction.is_finite()
+                || bind_rotation_xyz.into_iter().chain(bind_translation).chain(center_of_mass)
+                    .any(|value| !value.is_finite())
+                || !mass.is_finite()
+                || mass < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "OGF bone IK data contains invalid floating-point values",
+                ));
+            }
 
             bone.ik = Some(BoneIkSection {
                 game_mtl_name,
@@ -2707,6 +2813,8 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
             });
         }
     }
+
+    validate_bone_hierarchy(&bones)?;
 
     let user_data = match reader.open_chunk(OGF_S_USERDATA)? {
         Some(bytes) => {
@@ -4399,5 +4507,127 @@ mod tests {
         assert!((custom_p[2][2] - expected_m22).abs() < 1e-5);
         assert_eq!(custom_p[2][3], 1.0);
         assert!((custom_p[3][2] + crate::weather::R_VIEWPORT_NEAR * expected_m22).abs() < 1e-5);
+    }
+}
+
+
+#[cfg(test)]
+mod ogf_bone_hierarchy_validation_tests {
+    use super::*;
+
+    fn bone(id: u16, parent_id: Option<u16>) -> OgfBone {
+        OgfBone {
+            id,
+            name: format!("bone_{id}"),
+            parent_name: String::new(),
+            parent_id,
+            children: Vec::new(),
+            obb: OgfObb {
+                rotate: [[1.0, 0.0, 0.0]; 3],
+                translate: [0.0; 3],
+                halfsize: [1.0; 3],
+            },
+            ik: None,
+        }
+    }
+
+    #[test]
+    fn rejects_bone_parent_cycles_and_out_of_range_links() {
+        assert!(validate_bone_hierarchy(&[bone(0, Some(1)), bone(1, Some(0))]).is_err());
+        assert!(validate_bone_hierarchy(&[bone(0, Some(2))]).is_err());
+        assert!(validate_bone_hierarchy(&[bone(0, None), bone(1, Some(0))]).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod ogf_bone_geometry_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_obb_and_invalid_bone_shape_dimensions() {
+        let mut obb_bytes = Vec::new();
+        for index in 0..15 {
+            let value = if index == 0 { f32::NAN } else { 0.0 };
+            obb_bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(read_obb(&mut ByteCursor::new(&obb_bytes)).is_err());
+
+        let mut shape_bytes = Vec::new();
+        shape_bytes.extend_from_slice(&0u16.to_le_bytes());
+        shape_bytes.extend_from_slice(&0u16.to_le_bytes());
+        for _ in 0..15 {
+            shape_bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        for value in [0.0f32, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+            shape_bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(read_bone_shape(&mut ByteCursor::new(&shape_bytes)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod ogf_tree_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_tree_transform_and_lighting() {
+        let mut bytes = vec![0u8; OGF_TREEDEF2_SIZE];
+        bytes[..4].copy_from_slice(&f32::INFINITY.to_le_bytes());
+        assert!(parse_treedef2(&bytes).is_err());
+    }
+}
+
+#[cfg(test)]
+mod ogf_lod_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_lod_facet_attributes() {
+        let header = OgfHeader {
+            format_version: OGF_FORMAT_VERSION,
+            visual_type: OgfVisualType::Normal,
+            shader_id: 0,
+            bbox: OgfBBox { min: [0.0; 3], max: [1.0; 3] },
+            bsphere: OgfBSphere { center: [0.0; 3], radius: 1.0 },
+        };
+        let mut bytes = vec![0u8; OGF_LODDEF2_SIZE];
+        bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(parse_loddef2(&bytes, &header).is_err());
+    }
+}
+
+#[cfg(test)]
+mod ogf_header_numeric_validation_tests {
+    use super::*;
+
+    fn header_bytes(min: [f32; 3], max: [f32; 3], center: [f32; 3], radius: f32) -> Vec<u8> {
+        let mut bytes = vec![OGF_FORMAT_VERSION, OgfVisualType::Normal as u8];
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        for value in min.into_iter().chain(max).chain(center).chain([radius]) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn rejects_non_finite_and_inverted_ogf_bounds() {
+        assert!(parse_header(&header_bytes(
+            [f32::NAN, 0.0, 0.0],
+            [1.0; 3],
+            [0.0; 3],
+            1.0,
+        )).is_err());
+        assert!(parse_header(&header_bytes(
+            [0.0; 3],
+            [1.0; 3],
+            [0.0; 3],
+            f32::INFINITY,
+        )).is_err());
+        assert!(parse_header(&header_bytes(
+            [2.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [0.0; 3],
+            1.0,
+        )).is_err());
     }
 }

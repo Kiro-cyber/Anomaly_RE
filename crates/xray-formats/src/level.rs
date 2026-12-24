@@ -702,11 +702,18 @@ impl LevelGlow {
         let mut out = Vec::with_capacity(bytes.len() / LEVEL_GLOW_RECORD_SIZE);
         for rec in bytes.as_chunks::<LEVEL_GLOW_RECORD_SIZE>().0 {
             let mut c = ByteCursor::new(rec);
-            out.push(Self {
-                position: c.read_f32_3()?,
-                radius: c.read_f32()?,
-                shader_id: c.read_u16()?,
-            });
+            let position = c.read_f32_3()?;
+            let radius = c.read_f32()?;
+            let shader_id = c.read_u16()?;
+            if position.into_iter().any(|value| !value.is_finite())
+                || !radius.is_finite()
+                || radius < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "level glow contains invalid floating-point values",
+                ));
+            }
+            out.push(Self { position, radius, shader_id });
         }
         Ok(out)
     }
@@ -959,7 +966,7 @@ impl BuildLights {
         let mut out = Vec::with_capacity(bytes.len() / BUILD_LIGHT_RECORD_SIZE);
         for rec in bytes.as_chunks::<BUILD_LIGHT_RECORD_SIZE>().0 {
             let mut c = ByteCursor::new(rec);
-            out.push(BuildLightRecord {
+            let record = BuildLightRecord {
                 type_id: c.read_u16()?,
                 gi_level: c.read_u16()?,
                 diffuse: c.read_f32_3()?,
@@ -971,7 +978,20 @@ impl BuildLights {
                 attenuation: c.read_f32_3()?,
                 energy: c.read_f32()?,
                 tri: [c.read_f32_3()?, c.read_f32_3()?, c.read_f32_3()?],
-            });
+            };
+            let numeric = record.diffuse.iter()
+                .chain(record.position.iter())
+                .chain(record.direction.iter())
+                .chain(record.attenuation.iter())
+                .chain(record.tri.iter().flatten())
+                .copied()
+                .chain([record.range, record.range_sq, record.falloff, record.energy]);
+            if numeric.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue(
+                    "build.lights record contains a non-finite value",
+                ));
+            }
+            out.push(record);
         }
         Ok(out)
     }
@@ -1042,7 +1062,9 @@ fn parse_ltx_fcolor(raw: Option<&str>, default: [f32; 4]) -> [f32; 4] {
     };
     let mut out = default;
     for (idx, tok) in raw.split(',').take(4).enumerate() {
-        if let Ok(val) = tok.trim().parse::<f32>() {
+        if let Ok(val) = tok.trim().parse::<f32>()
+            && val.is_finite()
+        {
             out[idx] = val;
         }
     }
@@ -1079,7 +1101,7 @@ impl TorchLightConfig {
             "omni_range"
         };
         let def = Self::default();
-        Ok(Self {
+        let config = Self {
             section: section.to_string(),
             light_type: doc.read_i32(section, "type", def.light_type as i32).max(0) as u32,
             omni_type: doc
@@ -1115,7 +1137,24 @@ impl TorchLightConfig {
             volumetric_quality: doc.read_f32(section, "volumetric_quality", 1.0),
             volumetric_intensity: doc.read_f32(section, "volumetric_intensity", 1.0),
             volumetric_distance: doc.read_f32(section, "volumetric_distance", 1.0),
-        })
+        };
+        let numeric = [
+            config.range,
+            config.omni_range,
+            config.spot_angle_deg,
+            config.glow_radius,
+            config.volumetric_quality,
+            config.volumetric_intensity,
+            config.volumetric_distance,
+        ];
+        if numeric.iter().any(|value| !value.is_finite())
+            || config.color.iter().chain(config.omni_color.iter()).any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue(
+                "torch light configuration contains a non-finite value",
+            ));
+        }
+        Ok(config)
     }
 
     /// Build `(primary_spot_or_point, secondary_omni)` [`LevelLight`] instances at `position` & `direction`.
@@ -1271,6 +1310,11 @@ impl LevelData {
                             "level portal vertex count exceeds 6",
                         ));
                     }
+                    if verts[..count].iter().flatten().any(|value| !value.is_finite()) {
+                        return Err(FormatError::InvalidValue(
+                            "level portal contains a non-finite vertex",
+                        ));
+                    }
                     out.push(LevelPortal {
                         sector_front,
                         sector_back,
@@ -1342,6 +1386,19 @@ impl LevelData {
                     let attenuation = [lc.read_f32()?, lc.read_f32()?, lc.read_f32()?];
                     let theta = lc.read_f32()?;
                     let phi = lc.read_f32()?;
+                    let numeric = diffuse.iter()
+                        .chain(specular.iter())
+                        .chain(ambient.iter())
+                        .chain(position.iter())
+                        .chain(direction.iter())
+                        .chain(attenuation.iter())
+                        .copied()
+                        .chain([range, falloff, theta, phi]);
+                    if numeric.into_iter().any(|value| !value.is_finite()) {
+                        return Err(FormatError::InvalidValue(
+                            "dynamic level light contains a non-finite value",
+                        ));
+                    }
                     out.push(LevelLight {
                         controller_id,
                         light_type,
@@ -1994,68 +2051,80 @@ impl LevelData {
 fn decode_vec3_attr(decl_type: u8, attr: &[u8]) -> Result<[f32; 3], FormatError> {
     use d3d_decl_type::*;
     let mut c = ByteCursor::new(attr);
-    match decl_type {
-        FLOAT3 | FLOAT4 => c.read_f32_3(),
-        FLOAT16_4 => Ok([
+    let value = match decl_type {
+        FLOAT3 | FLOAT4 => c.read_f32_3()?,
+        FLOAT16_4 => [
             f16_to_f32(c.read_u16()?),
             f16_to_f32(c.read_u16()?),
             f16_to_f32(c.read_u16()?),
-        ]),
-        SHORT4 => Ok([
+        ],
+        SHORT4 => [
             f32::from(c.read_i16()?),
             f32::from(c.read_i16()?),
             f32::from(c.read_i16()?),
-        ]),
-        _ => Err(FormatError::InvalidValue("unsupported POSITION D3DDECLTYPE")),
+        ],
+        _ => return Err(FormatError::InvalidValue("unsupported POSITION D3DDECLTYPE")),
+    };
+    if value.iter().any(|component| !component.is_finite()) {
+        return Err(FormatError::InvalidValue("level vertex position contains a non-finite value"));
     }
+    Ok(value)
 }
 
 fn decode_normal_attr(decl_type: u8, attr: &[u8]) -> Result<[f32; 3], FormatError> {
     use d3d_decl_type::*;
     let mut c = ByteCursor::new(attr);
-    match decl_type {
-        FLOAT3 | FLOAT4 => c.read_f32_3(),
+    let value = match decl_type {
+        FLOAT3 | FLOAT4 => c.read_f32_3()?,
         // D3DCOLOR memory layout on little-endian is [B, G, R, A] -> (.zyx - 0.5) * 2.0
         D3DCOLOR => {
             let bz = f32::from(attr[0]) / 255.0 * 2.0 - 1.0;
             let gy = f32::from(attr[1]) / 255.0 * 2.0 - 1.0;
             let rx = f32::from(attr[2]) / 255.0 * 2.0 - 1.0;
-            Ok([rx, gy, bz])
+            [rx, gy, bz]
         }
-        UBYTE4N => Ok([
+        UBYTE4N => [
             f32::from(attr[0]) / 255.0 * 2.0 - 1.0,
             f32::from(attr[1]) / 255.0 * 2.0 - 1.0,
             f32::from(attr[2]) / 255.0 * 2.0 - 1.0,
-        ]),
-        SHORT4N => Ok([
+        ],
+        SHORT4N => [
             f32::from(c.read_i16()?) / 32767.0,
             f32::from(c.read_i16()?) / 32767.0,
             f32::from(c.read_i16()?) / 32767.0,
-        ]),
-        _ => Ok([0.0, 1.0, 0.0]),
+        ],
+        _ => [0.0, 1.0, 0.0],
+    };
+    if value.iter().any(|component| !component.is_finite()) {
+        return Err(FormatError::InvalidValue("level vertex normal contains a non-finite value"));
     }
+    Ok(value)
 }
 
 fn decode_uv_attr(decl_type: u8, attr: &[u8], short_scale: f32) -> Result<[f32; 2], FormatError> {
     use d3d_decl_type::*;
     let mut c = ByteCursor::new(attr);
-    match decl_type {
-        FLOAT2 | FLOAT3 | FLOAT4 => c.read_f32_2(),
-        FLOAT16_2 | FLOAT16_4 => Ok([f16_to_f32(c.read_u16()?), f16_to_f32(c.read_u16()?)]),
-        SHORT2 | SHORT4 => Ok([
+    let value = match decl_type {
+        FLOAT2 | FLOAT3 | FLOAT4 => c.read_f32_2()?,
+        FLOAT16_2 | FLOAT16_4 => [f16_to_f32(c.read_u16()?), f16_to_f32(c.read_u16()?)],
+        SHORT2 | SHORT4 => [
             f32::from(c.read_i16()?) * short_scale,
             f32::from(c.read_i16()?) * short_scale,
-        ]),
-        SHORT2N | SHORT4N => Ok([
+        ],
+        SHORT2N | SHORT4N => [
             f32::from(c.read_i16()?) / 32767.0,
             f32::from(c.read_i16()?) / 32767.0,
-        ]),
-        USHORT2N | USHORT4N => Ok([
+        ],
+        USHORT2N | USHORT4N => [
             f32::from(c.read_u16()?) / 65535.0,
             f32::from(c.read_u16()?) / 65535.0,
-        ]),
-        _ => Ok([0.0, 0.0]),
+        ],
+        _ => [0.0, 0.0],
+    };
+    if value.iter().any(|component| !component.is_finite()) {
+        return Err(FormatError::InvalidValue("level vertex UV contains a non-finite value"));
     }
+    Ok(value)
 }
 
 /// IEEE-754 half-precision float (`binary16`) to `f32`.
@@ -2708,5 +2777,72 @@ volumetric_intensity = 0.25
         assert_eq!(trav_fade.fade_portals.len(), 2);
         assert!(trav_fade.fade_portals[0].distance_sq >= trav_fade.fade_portals[1].distance_sq);
         assert!(trav_fade.fade_portals.iter().any(|f| f.alpha_u8 == 255));
+    }
+}
+
+
+#[cfg(test)]
+mod level_light_numeric_validation_tests {
+    use super::*;
+    use xray_core::ltx_loader::LoadedLtxSource;
+
+    #[test]
+    fn rejects_non_finite_level_glow_and_build_light_values() {
+        let mut glow = Vec::new();
+        for value in [f32::NAN, 0.0, 0.0, 1.0] {
+            glow.extend_from_slice(&value.to_le_bytes());
+        }
+        glow.extend_from_slice(&0u16.to_le_bytes());
+        assert!(LevelGlow::parse_list(&glow).is_err());
+
+        let mut record = Vec::new();
+        record.extend_from_slice(&0u16.to_le_bytes());
+        record.extend_from_slice(&0u16.to_le_bytes());
+        for index in 0..25 {
+            let value = if index == 0 { f32::INFINITY } else { 0.0 };
+            record.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(BuildLights::parse_records(&record).is_err());
+    }
+
+    #[test]
+    fn torch_ltx_light_config_rejects_non_finite_ranges_and_ignores_bad_color_channels() {
+        let invalid = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "lights.ltx".to_owned(),
+            depth: 0,
+            text: "[torch_definition]\nrange = NaN\n".to_owned(),
+        }]);
+        assert!(TorchLightConfig::from_ltx(&invalid, "torch_definition", false).is_err());
+
+        let color = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "lights.ltx".to_owned(),
+            depth: 0,
+            text: "[torch_definition]\ncolor = NaN, 1, 1, 1\n".to_owned(),
+        }]);
+        let config = TorchLightConfig::from_ltx(&color, "torch_definition", false).unwrap();
+        assert_eq!(config.color[0], TorchLightConfig::default().color[0]);
+        assert!(config.color.iter().all(|value| value.is_finite()));
+    }
+}
+
+
+#[cfg(test)]
+mod level_vertex_numeric_validation_tests {
+    use super::*;
+    use d3d_decl_type::{FLOAT16_2, FLOAT3};
+
+    #[test]
+    fn rejects_non_finite_level_vertex_positions_normals_and_uvs() {
+        let mut position = Vec::new();
+        for value in [f32::NAN, 0.0, 0.0] {
+            position.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(decode_vec3_attr(FLOAT3, &position).is_err());
+        assert!(decode_normal_attr(FLOAT3, &position).is_err());
+
+        let mut uv = Vec::new();
+        uv.extend_from_slice(&0x7c00u16.to_le_bytes());
+        uv.extend_from_slice(&0u16.to_le_bytes());
+        assert!(decode_uv_attr(FLOAT16_2, &uv, 1.0).is_err());
     }
 }

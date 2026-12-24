@@ -126,6 +126,13 @@ impl EnvelopeKey {
         let continuity = cur.read_f32()?;
         let bias = cur.read_f32()?;
         let param = cur.read_f32_4()?;
+        if [value, time, tension, continuity, bias]
+            .into_iter()
+            .chain(param)
+            .any(|component| !component.is_finite())
+        {
+            return Err(FormatError::InvalidValue("envelope key contains a non-finite value"));
+        }
         Ok(Self {
             value,
             time,
@@ -141,6 +148,9 @@ impl EnvelopeKey {
     pub fn read_load2(cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
         let value = cur.read_f32()?;
         let time = cur.read_f32()?;
+        if !value.is_finite() || !time.is_finite() {
+            return Err(FormatError::InvalidValue("envelope key contains a non-finite value"));
+        }
         let shape = EnvelopeShape::from_u8(cur.read_u8()?)?;
         if shape != EnvelopeShape::Step {
             let tension = decode_q16(cur.read_u16()?, Q16_MIN, Q16_MAX);
@@ -273,10 +283,14 @@ impl Envelope {
                 .trim();
             let nums: Vec<f32> = rest
                 .split_whitespace()
-                .filter_map(|p| p.parse::<f32>().ok())
-                .collect();
+                .map(|part| part.parse::<f32>()
+                    .map_err(|_| FormatError::InvalidValue("invalid float in ASCII envelope Key")))
+                .collect::<Result<_, _>>()?;
             if nums.len() < 9 {
                 return Err(FormatError::InvalidValue("expected 9 floats in ASCII Key"));
+            }
+            if nums.iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("ASCII envelope Key contains a non-finite value"));
             }
             let shape = EnvelopeShape::from_u8(nums[2] as u8)?;
             let mut key = EnvelopeKey {
@@ -1482,5 +1496,32 @@ mod tests {
         assert_eq!(gpu.color0_argb >> 24, 255);
         let (right_uv, left_uv) = st.duality_uv_rects(100, 100, 100);
         assert!((left_uv[0] - right_uv[0] - 0.005).abs() < 1e-5);
+    }
+}
+
+
+#[cfg(test)]
+mod envelope_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_binary_and_ascii_envelope_keys() {
+        let mut load1 = Vec::new();
+        load1.extend_from_slice(&f32::NAN.to_le_bytes());
+        load1.extend_from_slice(&0.0f32.to_le_bytes());
+        load1.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..7 {
+            load1.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        assert!(EnvelopeKey::read_load1(&mut ByteCursor::new(&load1)).is_err());
+
+        let mut load2 = Vec::new();
+        load2.extend_from_slice(&f32::INFINITY.to_le_bytes());
+        load2.extend_from_slice(&0.0f32.to_le_bytes());
+        load2.push(0);
+        assert!(EnvelopeKey::read_load2(&mut ByteCursor::new(&load2)).is_err());
+
+        let ascii = "{ Envelope\n1\nKey NaN 0 0 0 0 0 0 0 0\nBehaviors 0 0\n}\n";
+        assert!(Envelope::parse_ascii(ascii).is_err());
     }
 }

@@ -503,33 +503,26 @@ impl EnvGlobalParams {
         if !doc.sections.contains_key("environment") {
             return def;
         }
+        let read_finite = |key: &str, fallback: f32| {
+            let value = doc.read_f32("environment", key, fallback);
+            if value.is_finite() { value } else { fallback }
+        };
+        let second_probability = read_finite(
+            "second_propability",
+            read_finite("second_probability", def.second_probability),
+        );
         Self {
-            altitude_rad: doc
-                .read_f32("environment", "altitude", def.altitude_rad.to_degrees())
-                .to_radians(),
-            delta_longitude_rad: doc
-                .read_f32(
-                    "environment",
-                    "delta_longitude",
-                    def.delta_longitude_rad.to_degrees(),
-                )
-                .to_radians(),
-            min_dist_factor: doc
-                .read_f32("environment", "min_dist_factor", def.min_dist_factor)
-                .min(0.95),
-            tilt_rad: doc
-                .read_f32("environment", "tilt", def.tilt_rad.to_degrees())
-                .to_radians(),
-            second_probability: doc
-                .read_f32(
-                    "environment",
-                    "second_propability",
-                    doc.read_f32("environment", "second_probability", def.second_probability),
-                )
-                .clamp(0.0, 1.0),
-            sky_color: doc.read_f32("environment", "sky_color", def.sky_color),
-            sun_color: doc.read_f32("environment", "sun_color", def.sun_color),
-            fog_color: doc.read_f32("environment", "fog_color", def.fog_color),
+            altitude_rad: read_finite("altitude", def.altitude_rad.to_degrees()).to_radians(),
+            delta_longitude_rad: read_finite(
+                "delta_longitude",
+                def.delta_longitude_rad.to_degrees(),
+            ).to_radians(),
+            min_dist_factor: read_finite("min_dist_factor", def.min_dist_factor).min(0.95),
+            tilt_rad: read_finite("tilt", def.tilt_rad.to_degrees()).to_radians(),
+            second_probability: second_probability.clamp(0.0, 1.0),
+            sky_color: read_finite("sky_color", def.sky_color),
+            sun_color: read_finite("sun_color", def.sun_color),
+            fog_color: read_finite("fog_color", def.fog_color),
         }
     }
 }
@@ -734,40 +727,33 @@ pub fn parse_hhmmss_seconds(ident: &str) -> Result<f32, FormatError> {
     Ok((h as f32) * 3600.0 + (m as f32) * 60.0 + (s as f32))
 }
 
-fn parse_f32_2(raw: Option<&str>, default: [f32; 2]) -> [f32; 2] {
-    let Some(s) = raw else {
+fn parse_f32_array<const N: usize>(raw: Option<&str>, default: [f32; N]) -> [f32; N] {
+    let Some(raw) = raw else { return default };
+    let parts: Vec<_> = raw.split(',').map(str::trim).collect();
+    if parts.len() != N {
         return default;
-    };
-    let mut it = s.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
-    [
-        it.next().unwrap_or(default[0]),
-        it.next().unwrap_or(default[1]),
-    ]
+    }
+    let mut values = default;
+    for (index, part) in parts.iter().enumerate() {
+        let Ok(value) = part.parse::<f32>() else { return default };
+        if !value.is_finite() {
+            return default;
+        }
+        values[index] = value;
+    }
+    values
+}
+
+fn parse_f32_2(raw: Option<&str>, default: [f32; 2]) -> [f32; 2] {
+    parse_f32_array(raw, default)
 }
 
 fn parse_f32_3(raw: Option<&str>, default: [f32; 3]) -> [f32; 3] {
-    let Some(s) = raw else {
-        return default;
-    };
-    let mut it = s.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
-    [
-        it.next().unwrap_or(default[0]),
-        it.next().unwrap_or(default[1]),
-        it.next().unwrap_or(default[2]),
-    ]
+    parse_f32_array(raw, default)
 }
 
 fn parse_f32_4(raw: Option<&str>, default: [f32; 4]) -> [f32; 4] {
-    let Some(s) = raw else {
-        return default;
-    };
-    let mut it = s.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
-    [
-        it.next().unwrap_or(default[0]),
-        it.next().unwrap_or(default[1]),
-        it.next().unwrap_or(default[2]),
-        it.next().unwrap_or(default[3]),
-    ]
+    parse_f32_array(raw, default)
 }
 
 fn parse_csv_strings(raw: Option<&str>) -> Vec<String> {
@@ -1232,8 +1218,10 @@ impl EnvDescriptor {
         let clouds_color = if let Some(raw) = doc.read_str(identifier, "clouds_color") {
             let mut vals = [1.0, 1.0, 1.0, 1.0, 2.0];
             for (i, tok) in raw.split(',').take(5).enumerate() {
-                if let Ok(v) = tok.trim().parse::<f32>() {
-                    vals[i] = v;
+                if let Ok(value) = tok.trim().parse::<f32>()
+                    && value.is_finite()
+                {
+                    vals[i] = value;
                 }
             }
             let mult = 0.5 * vals[4];
@@ -1256,7 +1244,7 @@ impl EnvDescriptor {
             (0.0, 0.0)
         };
 
-        Ok(Self {
+        let descriptor = Self {
             identifier: identifier.to_string(),
             exec_time,
             exec_time_loaded: exec_time,
@@ -1302,7 +1290,47 @@ impl EnvDescriptor {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
-        })
+        };
+        let numeric = [
+            descriptor.exec_time,
+            descriptor.exec_time_loaded,
+            descriptor.sky_rotation,
+            descriptor.far_plane,
+            descriptor.fog_density,
+            descriptor.fog_distance,
+            descriptor.rain_density,
+            descriptor.bolt_period,
+            descriptor.bolt_duration,
+            descriptor.wind_velocity,
+            descriptor.wind_direction,
+            descriptor.volumetric_intensity_factor,
+            descriptor.volumetric_distance_factor,
+            descriptor.sun_shafts_intensity,
+            descriptor.water_intensity,
+            descriptor.hemi_vibrance,
+            descriptor.hemi_contrast,
+            descriptor.wet_surfaces,
+            descriptor.tree_amplitude_intensity,
+            descriptor.bloom_threshold,
+            descriptor.bloom_exposure,
+            descriptor.bloom_sky_intensity,
+        ];
+        let colors = descriptor.clouds_color.iter()
+            .chain(descriptor.sky_color.iter())
+            .chain(descriptor.fog_color.iter())
+            .chain(descriptor.rain_color.iter())
+            .chain(descriptor.ambient_color.iter())
+            .chain(descriptor.hemi_color.iter())
+            .chain(descriptor.sun_color.iter())
+            .chain(descriptor.sun_dir.iter());
+        if numeric.iter().any(|value| !value.is_finite())
+            || colors.any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue(
+                "weather descriptor contains a non-finite value",
+            ));
+        }
+        Ok(descriptor)
     }
 }
 
@@ -4724,5 +4752,46 @@ sun = sun_clear
         assert_eq!(cmap.set_textures("fx\\cmap_day", "fx\\cmap_night"), [false, true]);
         assert_eq!(cmap.set_textures("", "fx\\cmap_night"), [true, false]);
         assert_eq!(cmap.slot_names(), ["", "fx\\cmap_night"]);
+    }
+}
+
+
+#[cfg(test)]
+mod environment_global_numeric_tests {
+    use super::*;
+    use xray_core::ltx_loader::LoadedLtxSource;
+
+    #[test]
+    fn non_finite_global_environment_values_fall_back_to_defaults() {
+        let doc = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "environment.ltx".to_owned(),
+            depth: 0,
+            text: "[environment]\naltitude = NaN\nmin_dist_factor = inf\nsecond_propability = NaN\nsky_color = -inf\n".to_owned(),
+        }]);
+        let actual = EnvGlobalParams::from_ltx(&doc);
+        let default = EnvGlobalParams::default();
+        assert_eq!(actual.altitude_rad, default.altitude_rad);
+        assert_eq!(actual.min_dist_factor, default.min_dist_factor);
+        assert_eq!(actual.second_probability, default.second_probability);
+        assert_eq!(actual.sky_color, default.sky_color);
+    }
+}
+
+#[cfg(test)]
+mod weather_numeric_validation_tests {
+    use super::*;
+    use xray_core::ltx_loader::LoadedLtxSource;
+
+    #[test]
+    fn rejects_non_finite_weather_descriptor_and_uses_safe_color_defaults() {
+        let invalid = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "weather.ltx".to_owned(),
+            depth: 0,
+            text: "[01:00:00]\nfog_density = NaN\n".to_owned(),
+        }]);
+        assert!(EnvDescriptor::from_ltx(&invalid, "01:00:00").is_err());
+
+        assert_eq!(parse_f32_3(Some("1, NaN, 3"), [0.0; 3]), [0.0; 3]);
+        assert_eq!(parse_f32_4(Some("1, 2, inf, 4"), [1.0; 4]), [1.0; 4]);
     }
 }

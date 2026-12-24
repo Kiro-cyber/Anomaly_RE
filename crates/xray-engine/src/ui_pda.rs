@@ -103,13 +103,14 @@ impl PdaLayout {
         let fw = width.max(320) as f32;
         let fh = height.max(240) as f32;
 
-        let frame_w = (fw * 0.84).clamp(300.0, fw - 36.0);
-        let frame_h = (fh * 0.82).clamp(220.0, fh - 36.0);
+        let frame_w = (fw * 0.84).max(300.0).min((fw - 36.0).max(1.0));
+        let frame_h = (fh * 0.82).max(220.0).min((fh - 36.0).max(1.0));
         let fx = (fw - frame_w) * 0.5;
         let fy = (fh - frame_h) * 0.5;
         let frame_rect = [fx, fy, frame_w, frame_h];
 
-        let tab_w = 104.0;
+        // Keep all three tabs clear of the close button even on the minimum supported viewport.
+        let tab_w = ((frame_w - 74.0) / 3.0).clamp(48.0, 104.0);
         let tab_h = 26.0;
         let tab_rects = [
             (PdaTab::Map, [fx + 16.0, fy + 8.0, tab_w, tab_h]),
@@ -121,10 +122,11 @@ impl PdaLayout {
         ];
         let close_rect = [fx + frame_w - 38.0, fy + 8.0, 26.0, 24.0];
 
-        let sidebar_w = (frame_w * 0.31).clamp(180.0, 320.0);
+        let sidebar_w = (frame_w * 0.31).clamp(120.0, 320.0)
+            .min((frame_w - 160.0).max(80.0));
         let content_y = fy + 44.0;
         let content_h = (frame_h - 58.0).max(80.0);
-        let map_w = (frame_w - sidebar_w - 42.0).max(120.0);
+        let map_w = (frame_w - sidebar_w - 42.0).max(80.0);
 
         let map_rect = [fx + 16.0, content_y, map_w, content_h];
         let sidebar_rect = [fx + 16.0 + map_w + 12.0, content_y, sidebar_w, content_h];
@@ -772,5 +774,43 @@ bound_rect = -200.0, -200.0, 200.0, 200.0
         assert!(pda.select_active_quest("esc_nimble", Some(&mut alife), Some(&mut audio)));
         assert_eq!(alife.graph_and_quests.active_quest_id, "esc_nimble");
         assert_eq!(audio.stats().ui_sounds_triggered, 2);
+    }
+}
+
+
+#[cfg(test)]
+mod small_viewport_layout_tests {
+    use super::*;
+
+    #[test]
+    fn pda_layout_fits_minimum_supported_viewport_without_panicking() {
+        let layout = PdaLayout::compute(320, 240);
+        let [fx, fy, fw, fh] = layout.frame_rect;
+        assert!(fx >= 0.0 && fy >= 0.0);
+        assert!(fx + fw <= 320.0);
+        assert!(fy + fh <= 240.0);
+
+        for (_, [x, y, w, h]) in layout.tab_rects {
+            assert!(x >= fx && y >= fy);
+            assert!(x + w <= fx + fw);
+            assert!(y + h <= fy + fh);
+        }
+        let [mx, my, mw, mh] = layout.map_rect;
+        let [sx, sy, sw, sh] = layout.sidebar_rect;
+        assert!(mx + mw <= sx);
+        assert!(sx + sw <= fx + fw);
+        assert!(my >= fy && sy >= fy);
+        assert!(my + mh <= fy + fh);
+        assert!(sy + sh <= fy + fh);
+    }
+
+    #[test]
+    fn pda_tabs_do_not_overlap_close_button_at_small_widths() {
+        for width in [320, 336, 400, 640] {
+            let layout = PdaLayout::compute(width, 480);
+            let close = layout.close_rect;
+            let (_, last_tab) = layout.tab_rects[2];
+            assert!(last_tab[0] + last_tab[2] <= close[0]);
+        }
     }
 }

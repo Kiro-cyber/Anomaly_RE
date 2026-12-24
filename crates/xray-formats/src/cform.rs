@@ -94,6 +94,11 @@ impl CformModel {
             min: cur.read_f32_3()?,
             max: cur.read_f32_3()?,
         };
+        if aabb.min.into_iter().chain(aabb.max).any(|value| !value.is_finite())
+            || (0..3).any(|axis| aabb.min[axis] > aabb.max[axis])
+        {
+            return Err(FormatError::InvalidValue("level.cform contains invalid bounds"));
+        }
 
         let vert_bytes = (vert_count as usize)
             .checked_mul(12)
@@ -107,7 +112,13 @@ impl CformModel {
         let mut vertices = Vec::with_capacity(vert_count as usize);
         for rec in raw_verts.as_chunks::<12>().0 {
             let mut vc = ByteCursor::new(rec);
-            vertices.push(vc.read_f32_3()?);
+            let vertex = vc.read_f32_3()?;
+            if vertex.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue(
+                    "level.cform vertex contains a non-finite position",
+                ));
+            }
+            vertices.push(vertex);
         }
 
         let mut triangles = Vec::with_capacity(face_count as usize);
@@ -1333,3 +1344,23 @@ mod tests {
         assert!(triangle_aabb_overlap([2.0, 2.0, 0.2], [0.5, 0.5, 0.5], p0, p1, p2));
     }
 }
+#[cfg(test)]
+mod cform_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_collision_bounds_and_vertices() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&CFORM_CURRENT_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        for value in [0.0f32; 6] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&f32::NAN.to_le_bytes());
+        bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        assert!(CformModel::parse(&bytes).is_err());
+    }
+}
+

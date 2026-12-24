@@ -170,14 +170,16 @@ pub fn unescape_custom_data(source: &str) -> String {
 }
 
 fn parse_vec3_str(text: &str) -> Option<[f32; 3]> {
-    let mut it = text.split(',').map(str::trim).filter(|s| !s.is_empty());
-    let x = it.next()?.parse::<f32>().ok()?;
-    let y = it.next()?.parse::<f32>().ok()?;
-    let z = it.next()?.parse::<f32>().ok()?;
-    if it.next().is_some() {
+    let parts: Vec<_> = text.split(',').map(str::trim).collect();
+    if parts.len() != 3 {
         return None;
     }
-    Some([x, y, z])
+    let values = [
+        parts[0].parse::<f32>().ok()?,
+        parts[1].parse::<f32>().ok()?,
+        parts[2].parse::<f32>().ok()?,
+    ];
+    values.iter().all(|value| value.is_finite()).then_some(values)
 }
 
 fn parse_object_flags_str(text: &str) -> Option<u32> {
@@ -294,7 +296,11 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
             .filter(|s| !s.is_empty())
             && let Ok(tol) = v.parse::<f32>()
         {
-            cfg.link_tolerance = tol;
+            if tol.is_finite() && tol >= 0.0 {
+                cfg.link_tolerance = tol;
+            } else {
+                cfg.diagnostics.push("[settings] link_tolerance must be finite and non-negative".to_string());
+            }
         }
     }
 
@@ -343,8 +349,11 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
     for (k, v) in view.sorted_entries("spawn_remove") {
         let match_position = if v.trim().is_empty() {
             None
+        } else if let Some(position) = parse_vec3_str(v) {
+            Some(position)
         } else {
-            parse_vec3_str(v)
+            cfg.diagnostics.push(format!("[spawn_remove] {k}: invalid match position"));
+            continue;
         };
         cfg.spawn_removes.push(OverlayObjectSelector {
             name: k.to_string(),
@@ -355,8 +364,11 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
     for (k, v) in view.sorted_entries("spawn_replace") {
         let match_position = if v.trim().is_empty() {
             None
+        } else if let Some(position) = parse_vec3_str(v) {
+            Some(position)
         } else {
-            parse_vec3_str(v)
+            cfg.diagnostics.push(format!("[spawn_replace] {k}: invalid match position"));
+            continue;
         };
         cfg.spawn_replaces.push(OverlayObjectSelector {
             name: k.to_string(),
@@ -388,6 +400,7 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
             target_name: target_name.to_string(),
             ..Default::default()
         };
+        let mut invalid_match_position = false;
         for (k, v) in view.sorted_entries(sec) {
             let v_trim = v.trim();
             if v_trim.is_empty() {
@@ -396,10 +409,26 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
                 continue;
             }
             match k {
-                "match_position" => patch.match_position = parse_vec3_str(v_trim),
+                "match_position" => {
+                    patch.match_position = parse_vec3_str(v_trim);
+                    if patch.match_position.is_none() {
+                        invalid_match_position = true;
+                        cfg.diagnostics.push(format!("[{sec}] match_position: invalid vector"));
+                    }
+                }
                 "level" => patch.level = Some(v_trim.to_string()),
-                "position" => patch.position = parse_vec3_str(v_trim),
-                "direction" => patch.direction = parse_vec3_str(v_trim),
+                "position" => {
+                    patch.position = parse_vec3_str(v_trim);
+                    if patch.position.is_none() {
+                        cfg.diagnostics.push(format!("[{sec}] position: invalid vector"));
+                    }
+                }
+                "direction" => {
+                    patch.direction = parse_vec3_str(v_trim);
+                    if patch.direction.is_none() {
+                        cfg.diagnostics.push(format!("[{sec}] direction: invalid vector"));
+                    }
+                }
                 "custom_data" => patch.custom_data = Some(unescape_custom_data(v_trim)),
                 "custom_data_cfg" => {
                     patch.custom_data = Some(format!("[logic]\ncfg = {v_trim}"));
@@ -420,7 +449,9 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
                     .push(format!("[{sec}] {other}: unknown key")),
             }
         }
-        cfg.spawn_patches.push(patch);
+        if !invalid_match_position {
+            cfg.spawn_patches.push(patch);
+        }
     }
 
     cfg
@@ -1175,5 +1206,30 @@ object_flags = 0x201
         assert!(archive.find_spawn_by_name("shared_box").is_some());
         assert_eq!(archive.patrol_paths.len(), 1);
         assert_eq!(archive.patrol_paths[0].name, "esc_patrol");
+    }
+}
+
+
+#[cfg(test)]
+mod spawn_overlay_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_spawn_vectors_and_link_tolerances() {
+        assert!(parse_vec3_str("NaN, 0, 0").is_none());
+        assert!(parse_vec3_str("0, inf, 0").is_none());
+        assert!(parse_vec3_str("0, 0, 0, 1").is_none());
+
+        let cfg = SpawnOverlaysConfig::from_ltx_str(
+            "[settings]\nlink_tolerance = NaN\n[spawn_remove]\nshared_box = 0, inf, 0\n[spawn_patch@test]\nposition = 0, inf, 0\n[spawn_patch@bad_match]\nmatch_position = 0, inf, 0\n",
+        );
+        assert_eq!(cfg.link_tolerance, DEFAULT_LINK_TOLERANCE);
+        assert!(cfg.diagnostics.iter().any(|message| message.contains("link_tolerance")));
+        assert!(cfg.spawn_removes.is_empty());
+        assert!(cfg.diagnostics.iter().any(|message| message.contains("spawn_remove")));
+        assert_eq!(cfg.spawn_patches.len(), 1);
+        assert!(cfg.spawn_patches[0].position.is_none());
+        assert!(cfg.diagnostics.iter().any(|message| message.contains("position")));
+        assert!(cfg.diagnostics.iter().any(|message| message.contains("match_position")));
     }
 }
