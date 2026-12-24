@@ -2487,8 +2487,7 @@ impl InventoryManager {
             let Some(weapon_item) = self.item_in_slot(equipment_slot).cloned() else {
                 continue;
             };
-            if weapon_item.source_scoc.is_none()
-                && !matches!(hw.state, WeaponState::Reloading)
+            if !matches!(hw.state, WeaponState::Reloading)
                 && let Some(ammo_section) = self.weapon_ammo_section(&weapon_item)
             {
                 let inventory_reserve = self.reserve_ammo_for_weapon(&weapon_item);
