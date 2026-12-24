@@ -149,6 +149,12 @@ pub fn load_ogf_from_vfs(
     Ok(OgfModel::parse(&bytes)?)
 }
 
+fn strip_extension_ci<'a>(path: &'a str, extension: &str) -> Option<&'a str> {
+    let start = path.len().checked_sub(extension.len())?;
+    let suffix = path.get(start..)?;
+    suffix.eq_ignore_ascii_case(extension).then(|| &path[..start])
+}
+
 /// Stream a standalone `.omf` clip library from `VirtualFileSystem`.
 ///
 /// Accepts either a full VFS path (`$game_meshes$/actors/stalker_animation.omf`) or an
@@ -158,8 +164,7 @@ pub fn load_omf_from_vfs(
     reference_or_path: &str,
 ) -> Result<OmfMotions, AssetLoadError> {
     let trimmed = reference_or_path.trim();
-    let has_omf_ext = trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".omf");
-    let with_ext = if has_omf_ext {
+    let with_ext = if strip_extension_ci(trimmed, ".omf").is_some() {
         trimmed.to_string()
     } else {
         format!("{trimmed}.omf")
@@ -475,9 +480,7 @@ pub fn load_fog_volumes_from_vfs(
 }
 
 fn ensure_extension_ci(trimmed: &str, ext: &[u8]) -> String {
-    if trimmed.len() >= ext.len()
-        && trimmed.as_bytes()[trimmed.len() - ext.len()..].eq_ignore_ascii_case(ext)
-    {
+    if trimmed.as_bytes().ends_with(ext) {
         trimmed.to_string()
     } else {
         let ext_str = std::str::from_utf8(ext).unwrap_or("");
@@ -502,12 +505,10 @@ pub fn load_particles_from_vfs(vfs: &VirtualFileSystem) -> Result<ParticlesLibra
 
     for vpath in particle_files {
         let rel = vpath.strip_prefix("particles\\").unwrap_or(&vpath);
-        if rel.len() > 3 && rel.as_bytes()[rel.len() - 3..].eq_ignore_ascii_case(b".pe") {
-            let name = &rel[..rel.len() - 3];
+        if let Some(name) = strip_extension_ci(rel, ".pe") {
             let text = vfs.read_to_string_lossy(&vpath)?;
             loose_effects.push(ParticleEffectDef::from_pe_ltx(name, &text)?);
-        } else if rel.len() > 3 && rel.as_bytes()[rel.len() - 3..].eq_ignore_ascii_case(b".pg") {
-            let name = &rel[..rel.len() - 3];
+        } else if let Some(name) = strip_extension_ci(rel, ".pg") {
             let text = vfs.read_to_string_lossy(&vpath)?;
             loose_groups.push(ParticleGroupDef::from_pg_ltx(name, &text)?);
         }
@@ -723,10 +724,12 @@ fn load_weather_cycles_dir(
     let mut out = Vec::new();
     for vpath in files {
         let rest = vpath.strip_prefix(&norm_prefix).unwrap_or(&vpath);
-        if rest.contains('\\') || rest.len() <= 4 || !rest.as_bytes()[rest.len() - 4..].eq_ignore_ascii_case(b".ltx") {
+        if rest.contains('\\') {
             continue;
         }
-        let stem = &rest[..rest.len() - 4];
+        let Some(stem) = strip_extension_ci(&rest, ".ltx") else {
+            continue;
+        };
         let doc = match load_ltx_tree_from_vfs(vfs, &vpath, &[]) {
             Ok(doc) => doc,
             Err(err) => {
@@ -1042,7 +1045,7 @@ pub fn load_font_atlas_from_vfs(
 ) -> Result<FontAtlas, AssetLoadError> {
     let trimmed = resolved_texture_or_ini.trim();
     let candidate = if trimmed.starts_with('$') {
-        if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".ini") {
+        if strip_extension_ci(trimmed, ".ini").is_some() {
             trimmed.to_string()
         } else {
             let stem = strip_texture_extension(trimmed);
@@ -1202,6 +1205,14 @@ mod tests {
     use crate::thm::{thm_chunks, TextureBumpMode, TextureFormat};
     use std::path::PathBuf;
     use xray_vfs::{compress_lzo1x, compute_crc32};
+
+    #[test]
+    fn extension_matching_and_stripping_are_unicode_safe() {
+        assert_eq!(strip_extension_ci("粒子/火焰.PE", ".pe"), Some("粒子/火焰"));
+        assert_eq!(strip_extension_ci("天气/晴朗.LTX", ".ltx"), Some("天气/晴朗"));
+        assert_eq!(strip_extension_ci("纹理/天空", ".dds"), None);
+        assert_eq!(ensure_extension_ci("纹理/天空", b".dds"), "纹理/天空.dds");
+    }
 
     fn pack_synthetic_db(entries: Vec<(&str, Vec<u8>, Vec<u8>)>) -> Vec<u8> {
         let mut table_len = 0usize;
