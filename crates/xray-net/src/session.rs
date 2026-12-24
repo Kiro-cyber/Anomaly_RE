@@ -151,6 +151,9 @@ impl HostSession {
                     }
                 }
                 PacketType::Heartbeat => {
+                    let Ok(client_heartbeat) = Heartbeat::read_from(payload) else {
+                        continue;
+                    };
                     if let Some(peer) = &mut self.peer {
                         if peer.endpoint == addr {
                             peer.last_seen = Instant::now();
@@ -160,7 +163,7 @@ impl HostSession {
                             // Reply with pong heartbeat
                             let (ack, ack_bits) = peer.reliability.generate_ack();
                             let hb = Heartbeat {
-                                client_time_ms: u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]),
+                                client_time_ms: client_heartbeat.client_time_ms,
                                 server_time_ms: 0,
                             };
                             let hb_hdr = PacketHeader::new(
@@ -440,3 +443,47 @@ impl ClientSession {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod malformed_packet_tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+    use std::thread;
+
+    #[test]
+    fn host_drops_truncated_heartbeat_without_panicking() {
+        let mut host = HostSession::new(0, false).expect("bind host");
+        let host_addr = host.local_addr().expect("host address");
+        let target = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), host_addr.port());
+        let client = UdpSocket::bind("127.0.0.1:0").expect("bind client");
+
+        let request = ConnectRequest {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            lan_id: 7,
+            nickname: "test".to_string(),
+        };
+        let mut connect = Vec::new();
+        PacketHeader::new(PacketType::ConnectRequest, 0, 1, 0, 0).write_to(&mut connect);
+        request.write_to(&mut connect);
+        client.send_to(&connect, target).expect("send connect request");
+
+        for _ in 0..20 {
+            host.update().expect("process connect request");
+            if host.has_peer() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(host.has_peer());
+
+        let mut malformed = Vec::new();
+        PacketHeader::new(PacketType::Heartbeat, 0, 2, 0, 0).write_to(&mut malformed);
+        client.send_to(&malformed, target).expect("send truncated heartbeat");
+
+        for _ in 0..20 {
+            host.update().expect("malformed heartbeat must be ignored");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
