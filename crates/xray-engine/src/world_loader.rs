@@ -51,6 +51,7 @@ pub enum WorldLoadError {
     Asset(AssetLoadError),
     MissingRequiredFile { level_dir: String, file: &'static str },
     InvalidMesh { visual_index: usize, reason: FormatError },
+    DynamicModelCacheInvariant { vpath: String },
 }
 
 impl fmt::Display for WorldLoadError {
@@ -62,6 +63,9 @@ impl fmt::Display for WorldLoadError {
             }
             Self::InvalidMesh { visual_index, reason } => {
                 write!(f, "failed to resolve level visual {visual_index}: {reason:?}")
+            }
+            Self::DynamicModelCacheInvariant { vpath } => {
+                write!(f, "dynamic model cache insertion was not observable for '{vpath}'")
             }
         }
     }
@@ -408,10 +412,11 @@ impl LoadedWorld {
                 },
             );
         }
-        Ok(self
-            .dynamic_models
+        self.dynamic_models
             .get(&canonical_key)
-            .expect("inserted dynamic model must exist"))
+            .ok_or_else(|| WorldLoadError::DynamicModelCacheInvariant {
+                vpath: canonical_key,
+            })
     }
 
     /// Discard heavy CPU-side vertex and index buffers after uploading to GPU,
