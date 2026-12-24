@@ -1858,7 +1858,8 @@ pub fn pack_triangle_vertices(
     tris: &[([f32; 3], [f32; 3], [f32; 3])],
     eps: f32,
 ) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
-    let tol = eps.max(1e-6);
+    // A non-finite tolerance would collapse unrelated vertices into one bucket.
+    let tol = if eps.is_finite() { eps.max(1e-6) } else { 1e-6 };
     let cell_size = tol * 4.0;
     let inv_cell = 1.0 / cell_size;
     let mut grid: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::with_capacity(tris.len() * 2);
@@ -1872,7 +1873,7 @@ pub fn pack_triangle_vertices(
         for dz in -1..=1 {
             for dy in -1..=1 {
                 for dx in -1..=1 {
-                    if let Some(bucket) = grid.get(&(cx + dx, cy + dy, cz + dz)) {
+                    if let Some(bucket) = grid.get(&(cx.saturating_add(dx), cy.saturating_add(dy), cz.saturating_add(dz))) {
                         for &idx in bucket {
                             let q = verts[idx as usize];
                             if (q[0] - p[0]).abs() <= tol
@@ -3494,6 +3495,14 @@ flags = 4
         lib.merge_loose(vec![pe], vec![pg]);
         assert_eq!(lib.find_effect("pfx\\sparks").unwrap().max_particles, 64);
         assert_eq!(lib.find_group("custom\\g").unwrap().effects.len(), 1);
+    }
+
+    #[test]
+    fn triangle_vertex_packing_ignores_non_finite_epsilon() {
+        let triangles = [([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0])];
+        let (vertices, indices) = pack_triangle_vertices(&triangles, f32::INFINITY);
+        assert_eq!(vertices.len(), 3);
+        assert_eq!(indices, vec![[0, 1, 2]]);
     }
 
     #[test]
