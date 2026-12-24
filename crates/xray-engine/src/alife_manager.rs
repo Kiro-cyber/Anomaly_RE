@@ -309,16 +309,36 @@ impl AlifeManager {
 
     /// Insert or replace an entity while maintaining `host_actor_id`, `story_id_index`, and `next_dynamic_id`.
     pub fn insert_entity(&mut self, entity: LiveAlifeEntity) {
-        if matches!(entity.role, EntityRole::LocalHostActor) || entity.id == 0 {
-            self.host_actor_id = Some(entity.id);
+        let entity_id = entity.id;
+        let is_host_actor = matches!(entity.role, EntityRole::LocalHostActor) || entity_id == 0;
+
+        // Remove indexes belonging to the entity being replaced before installing its new state.
+        if let Some(previous) = self.entities.get(&entity_id) {
+            if previous.story_id != INVALID_STORY_ID
+                && self.story_id_index.get(&previous.story_id) == Some(&entity_id)
+            {
+                self.story_id_index.remove(&previous.story_id);
+            }
+        }
+
+        if self.host_actor_id == Some(entity_id) && !is_host_actor {
+            self.host_actor_id = self.entities.iter()
+                .find(|(id, existing)| {
+                    **id != entity_id
+                        && (**id == 0 || matches!(existing.role, EntityRole::LocalHostActor))
+                })
+                .map(|(id, _)| *id);
+        }
+        if is_host_actor {
+            self.host_actor_id = Some(entity_id);
         }
         if entity.story_id != INVALID_STORY_ID {
-            self.story_id_index.insert(entity.story_id, entity.id);
+            self.story_id_index.insert(entity.story_id, entity_id);
         }
-        if entity.id >= self.next_dynamic_id && entity.id < INVALID_OBJECT_ID {
-            self.next_dynamic_id = entity.id.saturating_add(1);
+        if entity_id >= self.next_dynamic_id && entity_id < INVALID_OBJECT_ID {
+            self.next_dynamic_id = entity_id.saturating_add(1);
         }
-        self.entities.insert(entity.id, entity);
+        self.entities.insert(entity_id, entity);
     }
 
     /// Allocate the next free entity ID below [`INVALID_OBJECT_ID`] (`0xFFFF`).
@@ -697,5 +717,49 @@ impl AlifeManager {
     pub fn export_peer_scoc(&self, entity_id: u16) -> Option<ScocFile> {
         let peer = self.remote_peers.get(&entity_id)?;
         Some(ScocFile::from_peer_state(&peer.peer_state))
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_entity(id: u16, story_id: u32, role: EntityRole) -> LiveAlifeEntity {
+        LiveAlifeEntity {
+            id,
+            parent_id: INVALID_OBJECT_ID,
+            story_id,
+            name: format!("entity_{id}"),
+            section: "test_entity".to_string(),
+            role,
+            kind: ScopAlifeKind::DynamicObject,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        }
+    }
+
+    #[test]
+    fn replacing_entity_cleans_story_and_host_actor_indexes() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(42, 100, EntityRole::LocalHostActor));
+        assert_eq!(manager.find_by_story_id(100).map(|entity| entity.id), Some(42));
+        assert_eq!(manager.host_actor_id, Some(42));
+
+        manager.insert_entity(test_entity(42, 200, EntityRole::Stalker));
+
+        assert!(manager.find_by_story_id(100).is_none());
+        assert_eq!(manager.find_by_story_id(200).map(|entity| entity.id), Some(42));
+        assert_eq!(manager.host_actor_id, None);
     }
 }
