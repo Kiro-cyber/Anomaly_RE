@@ -232,11 +232,32 @@ impl EngineRuntime {
         Ok(())
     }
 
+    /// Refresh the namespaced Lua view of live engine state before running script chunks.
+    ///
+    /// The snapshot is intentionally explicit about the currently supported API surface;
+    /// legacy X-Ray globals are added only when their backing services are implemented.
+    fn refresh_script_runtime_snapshot(&mut self) -> Result<(), xray_scripting::ScriptError> {
+        let level_name = self.world.as_ref().map(|world| world.level_dir.clone());
+        let world_loaded = self.world.is_some();
+        let alife_entity_count = self.alife.as_ref().map_or(0, |alife| alife.entities.len());
+        let online_entity_count = self.alife.as_ref().map_or(0, |alife| alife.online_entity_count());
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.register_runtime_snapshot(
+            level_name,
+            world_loaded,
+            alife_entity_count,
+            online_entity_count,
+        )
+    }
+
     /// Execute a previously discovered Anomaly script in the runtime's persistent LuaJIT state.
     ///
     /// Script sources are staged during VFS attachment; execution is explicit so bootstrap
     /// chunks are not run before their engine-facing X-Ray globals and subsystems are ready.
     pub fn execute_script(&mut self, vfs_path: &str) -> Result<(), xray_scripting::ScriptError> {
+        self.refresh_script_runtime_snapshot()?;
         let host = self.script_host.as_mut().ok_or_else(|| {
             xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
         })?;
@@ -245,6 +266,7 @@ impl EngineRuntime {
 
     /// Execute the available core Anomaly bootstrap scripts after native globals are registered.
     pub fn execute_bootstrap_scripts(&mut self) -> Result<usize, xray_scripting::ScriptError> {
+        self.refresh_script_runtime_snapshot()?;
         let host = self.script_host.as_mut().ok_or_else(|| {
             xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
         })?;
