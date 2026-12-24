@@ -78,26 +78,38 @@ impl StringInterner {
 
         // Fast path: optimistic read lock
         {
-            let shard = self.shards[shard_idx].read().expect("lock poisoned");
+            let shard = self.shards[shard_idx].read().unwrap_or_else(|error| error.into_inner());
             if let Some(&sym) = shard.table.get(text) {
                 return sym;
             }
         }
 
         // Slow path: write lock
-        let mut shard = self.shards[shard_idx].write().expect("lock poisoned");
+        let mut shard = self.shards[shard_idx].write().unwrap_or_else(|error| error.into_inner());
         if let Some(&sym) = shard.table.get(text) {
             return sym;
         }
 
-        let index = self.counter.fetch_add(1, Ordering::Relaxed);
-        let sym = Symbol((hash & 0xFFFF_FFFF_0000_0000) | (index as u64));
+        // Keep zero reserved and never wrap the 32-bit symbol index: wrapping would
+        // alias an old symbol and make resolve() return an unrelated string.
+        let index = match self.counter.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |current| current.checked_add(1),
+        ) {
+            Ok(index) => index,
+            Err(_) => return Symbol::NULL,
+        };
+        let sym = Symbol((hash & 0xFFFF_FFFF_0000_0000) | u64::from(index));
 
         let owned = text.to_string();
-        shard.table.insert(owned.clone(), sym);
-
-        let mut sym_vec = self.symbols.write().expect("lock poisoned");
-        sym_vec.push(owned);
+        let mut sym_vec = self.symbols.write().unwrap_or_else(|error| error.into_inner());
+        if sym_vec.len() != index as usize {
+            // Exhaustion or an inconsistent registry must never publish an aliased ID.
+            return Symbol::NULL;
+        }
+        sym_vec.push(owned.clone());
+        shard.table.insert(owned, sym);
 
         sym
     }
@@ -108,7 +120,7 @@ impl StringInterner {
             return Some(String::new());
         }
         let index = (sym.0 & 0x0000_0000_FFFF_FFFF) as usize;
-        let sym_vec = self.symbols.read().expect("lock poisoned");
+        let sym_vec = self.symbols.read().unwrap_or_else(|error| error.into_inner());
         sym_vec.get(index).cloned()
     }
 
@@ -129,6 +141,17 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::thread;
+
+    #[test]
+    fn exhausted_symbol_index_never_wraps_or_aliases() {
+        let interner = StringInterner::new();
+        interner.counter.store(u32::MAX, Ordering::Relaxed);
+        let last = interner.intern("last_available_symbol");
+        assert_eq!(last.id() & 0xFFFF_FFFF, u64::from(u32::MAX));
+        assert_eq!(interner.resolve(last).as_deref(), Some("last_available_symbol"));
+        assert_eq!(interner.intern("must_not_wrap"), Symbol::NULL);
+        assert_eq!(interner.resolve(last).as_deref(), Some("last_available_symbol"));
+    }
 
     #[test]
     fn test_intern_and_resolve() {
