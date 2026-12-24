@@ -2762,3 +2762,47 @@ volumetric_intensity = 0.25
         assert!(trav_fade.fade_portals.iter().any(|f| f.alpha_u8 == 255));
     }
 }
+
+
+#[cfg(test)]
+mod level_light_numeric_validation_tests {
+    use super::*;
+    use xray_core::ltx_loader::LoadedLtxSource;
+
+    #[test]
+    fn rejects_non_finite_level_glow_and_build_light_values() {
+        let mut glow = Vec::new();
+        for value in [f32::NAN, 0.0, 0.0, 1.0] {
+            glow.extend_from_slice(&value.to_le_bytes());
+        }
+        glow.extend_from_slice(&0u16.to_le_bytes());
+        assert!(LevelGlow::parse_list(&glow).is_err());
+
+        let mut record = Vec::new();
+        record.extend_from_slice(&0u16.to_le_bytes());
+        record.extend_from_slice(&0u16.to_le_bytes());
+        for index in 0..25 {
+            let value = if index == 0 { f32::INFINITY } else { 0.0 };
+            record.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(BuildLights::parse_records(&record).is_err());
+    }
+
+    #[test]
+    fn torch_ltx_light_config_rejects_non_finite_ranges_and_ignores_bad_color_channels() {
+        let invalid = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "lights.ltx".to_owned(),
+            depth: 0,
+            text: "[torch_definition]\\nrange = NaN\\n".to_owned(),
+        }]);
+        assert!(TorchLightConfig::from_ltx(&invalid, "torch_definition", false).is_err());
+
+        let color = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "lights.ltx".to_owned(),
+            depth: 0,
+            text: "[torch_definition]\\ncolor = NaN, 1, 1, 1\\n".to_owned(),
+        }]);
+        let config = TorchLightConfig::from_ltx(&color, "torch_definition", false).unwrap();
+        assert_eq!(config.color, TorchLightConfig::default().color);
+    }
+}
