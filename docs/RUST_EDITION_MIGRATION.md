@@ -164,4 +164,4 @@ This list is the compatibility target, not proof that any of these mods currentl
 
 ## Tooling limitation for this audit session
 
-The current execution environment does not have `rustc` or `cargo` installed and is not a Windows/MSVC environment. Source-level changes can be prepared here, but Windows compilation, D3D11 runtime validation and GPU testing must be performed on a Windows development machine. No build or runtime success is claimed in this document.
+The current execution environment does not have `rustc` or `cargo` installed and is not a Windows/MSVC environment. Source-level changes can be prepared here, but Windows compilation, DX12 runtime validation and GPU testing must be performed on a Windows development machine. No build or runtime success is claimed in this document.
