@@ -1199,6 +1199,11 @@ fn parse_sm_params(data: &[u8]) -> Result<(u16, Vec<MotionPartition>, Vec<Motion
         let power = cur.read_f32()?;
         let accrue = cur.read_f32()?;
         let falloff = cur.read_f32()?;
+        if [speed, power, accrue, falloff].iter().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "OMF motion definition contains non-finite parameters",
+            ));
+        }
 
         let mut marks = Vec::new();
         if version >= 4 {
@@ -1215,7 +1220,18 @@ fn parse_sm_params(data: &[u8]) -> Result<(u16, Vec<MotionPartition>, Vec<Motion
                 }
                 let mut intervals = Vec::with_capacity(interval_count);
                 for _ in 0..interval_count {
-                    intervals.push((cur.read_f32()?, cur.read_f32()?));
+                    let start = cur.read_f32()?;
+                    let end = cur.read_f32()?;
+                    if !start.is_finite()
+                        || !end.is_finite()
+                        || start > end
+                        || intervals.last().is_some_and(|(previous, _)| *previous > start)
+                    {
+                        return Err(FormatError::InvalidValue(
+                            "OMF motion mark intervals must be finite, ordered, and non-inverted",
+                        ));
+                    }
+                    intervals.push((start, end));
                 }
                 marks.push(MotionMark {
                     name: mark_name,
@@ -1406,6 +1422,50 @@ pub fn slerp_quat_xyzw(q0: [f32; 4], q1: [f32; 4], tm: f32) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_non_finite_motion_definition_parameters() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // SMParams v0
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // no partitions
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // one motion definition
+        bytes.extend_from_slice(b"idle\\0");
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // flags
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // bone/partition
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // motion
+        bytes.extend_from_slice(&f32::NAN.to_le_bytes()); // speed
+        for value in [1.0f32, 1.0, 1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        assert!(matches!(
+            parse_sm_params(&bytes),
+            Err(FormatError::InvalidValue("OMF motion definition contains non-finite parameters"))
+        ));
+    }
+
+    #[test]
+    fn rejects_inverted_motion_mark_intervals() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&4u16.to_le_bytes()); // SMParams v4
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // no partitions
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // one motion definition
+        bytes.extend_from_slice(b"idle\\0");
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // flags
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // bone/partition
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // motion
+        for value in [1.0f32, 1.0, 1.0, 1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&1u32.to_le_bytes()); // one mark
+        bytes.extend_from_slice(b"foot\\0");
+        bytes.extend_from_slice(&1u32.to_le_bytes()); // one interval
+        bytes.extend_from_slice(&2.0f32.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        assert!(matches!(
+            parse_sm_params(&bytes),
+            Err(FormatError::InvalidValue("OMF motion mark intervals must be finite, ordered, and non-inverted"))
+        ));
+    }
+
     use super::*;
     use crate::chunk::ChunkWriter;
     use crate::ogf::ogf_chunks::{OGF_HEADER, OGF_S_BONE_NAMES, OGF_S_IKDATA};
