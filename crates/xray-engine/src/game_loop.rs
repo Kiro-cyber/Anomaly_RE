@@ -223,9 +223,13 @@ impl EngineRuntime {
     }
 
     /// Attach a shared [`VirtualFileSystem`] for on-demand dynamic model/texture/audio streaming.
-    pub fn attach_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
-        self.attach_title_vfs(Arc::clone(&vfs));
+    pub fn attach_vfs(
+        &mut self,
+        vfs: Arc<VirtualFileSystem>,
+    ) -> Result<(), xray_scripting::ScriptError> {
+        self.attach_title_vfs(Arc::clone(&vfs))?;
         self.load_gameplay_assets(&vfs);
+        Ok(())
     }
 
     /// Execute a previously discovered Anomaly script in the runtime's persistent LuaJIT state.
@@ -263,7 +267,12 @@ impl EngineRuntime {
     }
 
     /// Attach the assets and preferences needed before showing the title menu.
-    pub fn attach_title_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
+    pub fn attach_title_vfs(
+        &mut self,
+        vfs: Arc<VirtualFileSystem>,
+    ) -> Result<(), xray_scripting::ScriptError> {
+        // Fail startup rather than silently running with a partially preloaded script tree.
+        let script_host = crate::script_bootstrap::try_bootstrap_scripts(&vfs)?;
         if self.vfs.as_ref().is_none_or(|mounted| !Arc::ptr_eq(mounted, &vfs)) {
             self.hud_weapon.reset_backpack_assets();
         }
@@ -308,10 +317,10 @@ impl EngineRuntime {
         self.audio.attach_vfs(Arc::clone(&vfs));
         self.pda.invalidate_map_cache();
         self.level_transition.invalidate_vfs_cache();
-        // Bootstrap scripts only after the new VFS is attached, so mod/archive
-        // priority resolution is already in effect when script sources are read.
-        self.script_host = Some(crate::script_bootstrap::bootstrap_scripts(&vfs));
+        // The script host was fully preloaded before mutating runtime state.
+        self.script_host = Some(script_host);
         self.vfs = Some(vfs);
+        Ok(())
     }
 
     fn load_gameplay_assets(&mut self, vfs: &VirtualFileSystem) {
