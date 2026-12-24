@@ -249,21 +249,22 @@ impl XRayArchive {
         let mut table_pos = 0usize;
         let table_len = table_data.len();
 
-        while table_pos + 2 <= table_len {
+        while table_pos < table_len {
+            if table_len - table_pos < 2 {
+                return Err(VfsError::InvalidChunkHeader);
+            }
             let record_size =
                 u16::from_le_bytes(table_data[table_pos..table_pos + 2].try_into().unwrap()) as usize;
             table_pos += 2;
 
-            if table_pos.checked_add(record_size).is_none_or(|end| end > table_len) {
+            if record_size < 16
+                || table_pos.checked_add(record_size).is_none_or(|end| end > table_len)
+            {
                 return Err(VfsError::InvalidChunkHeader);
             }
 
             let record = &table_data[table_pos..table_pos + record_size];
             table_pos += record_size;
-
-            if record.len() < 16 {
-                continue;
-            }
 
             let uncompressed_size = u32::from_le_bytes(record[0..4].try_into().unwrap());
             let compressed_size = u32::from_le_bytes(record[4..8].try_into().unwrap());
@@ -492,6 +493,34 @@ pub fn compute_crc32(data: &[u8]) -> u32 {
 mod tests {
     use super::*;
     use crate::lzhuf::compress_lzhuf;
+
+    #[test]
+    fn rejects_truncated_archive_table_record_headers() {
+        let mut archive = Vec::new();
+        archive.extend_from_slice(&1u32.to_le_bytes());
+        archive.extend_from_slice(&1u32.to_le_bytes());
+        archive.push(0xAA);
+        assert!(matches!(
+            XRayArchive::parse(&archive),
+            Err(VfsError::InvalidChunkHeader)
+        ));
+    }
+
+    #[test]
+    fn rejects_archive_table_records_shorter_than_fixed_header() {
+        let mut table = Vec::new();
+        table.extend_from_slice(&15u16.to_le_bytes());
+        table.extend_from_slice(&[0u8; 15]);
+
+        let mut archive = Vec::new();
+        archive.extend_from_slice(&1u32.to_le_bytes());
+        archive.extend_from_slice(&(table.len() as u32).to_le_bytes());
+        archive.extend_from_slice(&table);
+        assert!(matches!(
+            XRayArchive::parse(&archive),
+            Err(VfsError::InvalidChunkHeader)
+        ));
+    }
 
     #[test]
     fn test_crc32_computation() {
