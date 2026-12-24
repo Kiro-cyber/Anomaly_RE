@@ -1710,6 +1710,12 @@ impl InventoryManager {
         grid_index: Option<&ItemGridIndex>,
     ) {
         self.native_inventory = None;
+        self.items.clear();
+        self.stack_picker = None;
+        self.drag = None;
+        self.selected_uid = None;
+        self.grid_scroll_row = 0;
+        self.hud_sync_dirty = true;
         if let Some(actor) = alife.host_actor().and_then(|actor| actor.source_scop.as_ref())
             && self.hydrate_native_inventory(actor, alife.entities.values().filter_map(|entity| entity.source_scop.as_ref()), grid_index)
         {
