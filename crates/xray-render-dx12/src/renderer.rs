@@ -36,6 +36,11 @@ fn checked_next_counter(value: u64) -> Option<u64> {
 }
 
 #[inline]
+fn normalized_dimensions(width: u32, height: u32) -> (u32, u32) {
+    (width.max(1), height.max(1))
+}
+
+#[inline]
 fn fence_wait_succeeded(result: WAIT_EVENT) -> bool {
     result == WAIT_OBJECT_0
 }
@@ -213,6 +218,7 @@ impl Dx12Renderer {
         if self.in_frame {
             return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
         }
+        let (width, height) = normalized_dimensions(width, height);
         self.wait_for_gpu()?;
         if let Some(sc) = &mut self.swapchain {
             sc.resize(&self.device_ctx.device, width, height)?;
@@ -2156,6 +2162,13 @@ impl Drop for Dx12Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_sized_resize_is_clamped_to_a_valid_surface() {
+        assert_eq!(normalized_dimensions(0, 0), (1, 1));
+        assert_eq!(normalized_dimensions(1920, 0), (1920, 1));
+        assert_eq!(normalized_dimensions(1280, 720), (1280, 720));
+    }
 
     #[test]
     fn gpu_and_frame_counters_never_wrap() {
