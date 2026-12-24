@@ -651,8 +651,11 @@ impl AlifeManager {
             && self.time_factor.is_finite()
             && self.time_factor >= 0.0
         {
-            let delta_game_ms = (fixed_dt * self.time_factor * 1000.0).round().max(0.0) as u64;
-            self.game_time_ms = self.game_time_ms.saturating_add(delta_game_ms);
+            let delta_game_ms = f64::from(fixed_dt) * f64::from(self.time_factor) * 1000.0;
+            if delta_game_ms.is_finite() && delta_game_ms <= u64::MAX as f64 {
+                self.game_time_ms = self.game_time_ms
+                    .saturating_add(delta_game_ms.round().max(0.0) as u64);
+            }
         }
 
         for ent in self.entities.values_mut() {
@@ -869,6 +872,15 @@ mod tests {
         assert!(manager.find_by_story_id(100).is_none());
         assert_eq!(manager.find_by_story_id(200).map(|entity| entity.id), Some(42));
         assert_eq!(manager.host_actor_id, None);
+    }
+
+    #[test]
+    fn extreme_time_step_does_not_saturate_game_clock() {
+        let mut manager = AlifeManager::default();
+        manager.game_time_ms = 12_345;
+        manager.time_factor = f32::MAX;
+        manager.step(f32::MAX);
+        assert_eq!(manager.game_time_ms, 12_345);
     }
 
     #[test]
