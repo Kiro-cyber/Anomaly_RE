@@ -316,7 +316,13 @@ impl AlifeManager {
             return;
         }
         let is_host_actor = matches!(&entity.role, EntityRole::LocalHostActor) || entity_id == 0;
-        if !matches!(&entity.role, EntityRole::RemotePeerActor { .. }) {
+        let peer_slot_matches = match &entity.role {
+            EntityRole::RemotePeerActor { slot, .. } => self.remote_peers
+                .get(&entity_id)
+                .is_none_or(|peer| peer.slot == *slot),
+            _ => false,
+        };
+        if !peer_slot_matches {
             self.remote_peers.remove(&entity_id);
         }
 
@@ -884,6 +890,31 @@ mod tests {
         assert!(manager.find_by_story_id(100).is_none());
         assert_eq!(manager.find_by_story_id(200).map(|entity| entity.id), Some(42));
         assert_eq!(manager.host_actor_id, None);
+    }
+
+    #[test]
+    fn replacing_remote_peer_with_another_slot_clears_stale_avatar() {
+        let mut manager = AlifeManager::default();
+        manager.remote_peers.insert(53, RemotePeerAvatar {
+            slot: 1,
+            entity_id: 53,
+            nickname: "old".to_string(),
+            lan_id: 1,
+            peer_state: ScocPeerState::default(),
+            position: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            velocity: [0.0; 3],
+            health: 1.0,
+            anim_state: 0,
+            weapon_state: 0,
+            last_sync_tick: 0,
+        });
+        manager.insert_entity(test_entity(53, 0, EntityRole::RemotePeerActor {
+            slot: 2,
+            nickname: "new".to_string(),
+        }));
+        assert!(!manager.remote_peers.contains_key(&53));
     }
 
     #[test]
