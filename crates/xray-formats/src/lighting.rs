@@ -3817,6 +3817,21 @@ mod tests {
     use crate::sun::matrix_invert_44;
 
     #[test]
+    fn smap_rect_and_allocator_saturate_unrepresentable_dimensions() {
+        let rect = SmapRect::setup([i32::MAX - 2, i32::MAX - 2], u32::MAX);
+        assert_eq!(rect.max, [i32::MAX, i32::MAX]);
+        assert_eq!(
+            rect.critical_points(),
+            ([i32::MAX, i32::MAX - 2], [i32::MAX - 2, i32::MAX])
+        );
+        assert_eq!(rect.size(), 3);
+
+        let mut allocator = SmapAllocator::new(u32::MAX);
+        assert_eq!(allocator.pool_size(), i32::MAX as u32);
+        assert!(allocator.push(u32::MAX).is_none());
+    }
+
+    #[test]
     fn smap_allocator_and_multipage_packer_never_overlap() {
         let mut alloc = SmapAllocator::new(1024);
         let r0 = alloc.push(512).unwrap();
