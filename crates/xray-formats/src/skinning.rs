@@ -669,6 +669,19 @@ pub fn skin_position_with_links(
     weights: [f32; 3],
     render_transforms: &[XRayMatrix],
 ) -> Result<[f32; 3], FormatError> {
+    validate_skin_vec3(position)?;
+    match link_count {
+        2 => validate_skin_weights(&[1.0 - weights[0], weights[0]])?,
+        3 => validate_skin_weights(&[weights[0], weights[1], 1.0 - weights[0] - weights[1]])?,
+        4 => validate_skin_weights(&[
+            weights[0],
+            weights[1],
+            weights[2],
+            1.0 - weights[0] - weights[1] - weights[2],
+        ])?,
+        0 | 1 => {}
+        _ => return Err(FormatError::InvalidValue("invalid skeletal skinning link count")),
+    }
     let get_mat = |bone_id: u16| -> Result<&XRayMatrix, FormatError> {
         render_transforms
             .get(bone_id as usize)
@@ -2673,6 +2686,36 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod wallmark_skin_weight_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_weights_in_wallmark_position_skinning() {
+        assert!(skin_position_with_links(
+            [0.0; 3],
+            2,
+            [0; 4],
+            [f32::NAN, 0.0, 0.0],
+            &[],
+        ).is_err());
+        assert!(skin_position_with_links(
+            [0.0; 3],
+            3,
+            [0; 4],
+            [-0.1, 0.5, 0.0],
+            &[],
+        ).is_err());
+        assert!(skin_position_with_links(
+            [0.0; 3],
+            4,
+            [0; 4],
+            [0.6, 0.6, 0.0],
+            &[],
+        ).is_err());
+    }
+}
 
 #[cfg(test)]
 mod skin_weight_validation_tests {
