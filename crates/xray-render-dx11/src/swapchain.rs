@@ -160,7 +160,6 @@ mod win {
             unsafe {
                 self.swapchain
                     .Present(interval, 0)
-                    .ok()
                     .map_err(|e| Dx11Error::Swapchain(format!("Present: {e}")))?;
             }
             Ok(())
