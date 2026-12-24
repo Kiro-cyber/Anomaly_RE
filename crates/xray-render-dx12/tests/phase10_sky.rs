@@ -158,6 +158,7 @@ fn create_solid_color_rgba8_dds(
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_skybox_procedural_cube_hardware_readback() {
     unsafe {
         let mut debug: Option<ID3D12Debug> = None;
@@ -249,6 +250,7 @@ fn test_skybox_procedural_cube_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_skybox_dual_texture_blending_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -352,6 +354,7 @@ fn test_skybox_dual_texture_blending_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_skybox_occlusion_by_foreground_geometry() {
     use xray_render_dx12::geometry::HudBlend;
     let window = Window(unsafe {
