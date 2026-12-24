@@ -230,7 +230,7 @@ fn valid_shader_bytecode(bytes: &[u8]) -> bool {
     let part_count = u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize;
     if declared_size != bytes.len()
         || part_count == 0
-        || 32usize.checked_add(part_count.saturating_mul(4)).is_none_or(|end| end > bytes.len())
+        || 32usize.checked_add(part_count.saturating_mul(4)).map_or(true, |end| end > bytes.len())
     {
         return false;
     }
@@ -326,7 +326,17 @@ mod tests {
         assert!(!valid_shader_bytecode(&[]));
         assert!(!valid_shader_bytecode(b"bad!"));
         assert!(!valid_shader_bytecode(b"DXB"));
-        assert!(valid_shader_bytecode(b"DXBC\0\0\0\0"));
+        let mut container = vec![0u8; 44];
+        container[..4].copy_from_slice(b"DXBC");
+        container[24..28].copy_from_slice(&44u32.to_le_bytes());
+        container[28..32].copy_from_slice(&1u32.to_le_bytes());
+        container[32..36].copy_from_slice(&36u32.to_le_bytes());
+        container[36..40].copy_from_slice(b"DXIL");
+        container[40..44].copy_from_slice(&0u32.to_le_bytes());
+        assert!(valid_shader_bytecode(&container));
+        container[40..44].copy_from_slice(&100u32.to_le_bytes());
+        assert!(!valid_shader_bytecode(&container));
+    }
     }
 
     use super::*;
