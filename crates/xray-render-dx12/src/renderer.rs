@@ -805,6 +805,32 @@ impl Dx12Renderer {
         )
     }
 
+    /// Record a material draw while selecting the per-frame world transform.
+    pub fn draw_textured_material_mesh_with_transform(
+        &mut self,
+        handle: crate::geometry_abi::MeshHandle,
+        albedo_index: Option<crate::bindless::DescriptorIndex>,
+        normal_index: Option<crate::bindless::DescriptorIndex>,
+        material_index: Option<crate::bindless::DescriptorIndex>,
+        transform_index: u32,
+    ) -> WinResult<()> {
+        let cmd = self.current_cmd_list.as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let sc = self.swapchain.as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let push_constants = crate::geometry::PushDrawConstants {
+            albedo_index: albedo_index.map(|i| i.0).unwrap_or(u32::MAX),
+            normal_index: normal_index.map(|i| i.0).unwrap_or(u32::MAX),
+            material_index: material_index.map(|i| i.0).unwrap_or(u32::MAX),
+            transform_index,
+            ..Default::default()
+        };
+        self.geometry.draw(
+            &self.device_ctx.device, cmd, sc.current_rtv_handle(), Some(sc.dsv_handle()),
+            self.width, self.height, handle, Some(&self.bindless_heap), Some(&push_constants),
+        )
+    }
+
     /// Initialize a high-resolution directional sunlight shadow map and allocate its bindless SRV
     pub fn init_shadow_map(&mut self, resolution: u32) -> WinResult<DescriptorIndex> {
         let shadow = crate::shadow::DirectionalShadowMap::new(
