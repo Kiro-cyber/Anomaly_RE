@@ -111,7 +111,12 @@ VSOutput vs_deferred_combine(uint vertex_id : SV_VertexID)
 float sample_csm_cascade(Texture2D shadow_tex, uint cascade_idx, float3 world_pos)
 {
     float4 shadow_clip = mul(csm_cascade_view_proj[cascade_idx], float4(world_pos, 1.0));
-    float3 shadow_ndc = shadow_clip.xyz / max(shadow_clip.w, 1e-6);
+    if (!all(isfinite(shadow_clip)) || shadow_clip.w <= 1e-6)
+        return 1.0;
+    float3 shadow_ndc = shadow_clip.xyz / shadow_clip.w;
+    if (any(shadow_ndc.xy < -1.0) || any(shadow_ndc.xy > 1.0)
+        || shadow_ndc.z < 0.0 || shadow_ndc.z > 1.0)
+        return 1.0;
     float2 local_uv = float2(shadow_ndc.x * 0.5 + 0.5, 1.0 - (shadow_ndc.y * 0.5 + 0.5));
     float2 atlas_uv = local_uv * csm_atlas_uv_scale_offset[cascade_idx].xy + csm_atlas_uv_scale_offset[cascade_idx].zw;
     atlas_uv = clamp(atlas_uv, csm_cascade_uv_clamp[cascade_idx].xy, csm_cascade_uv_clamp[cascade_idx].zw);
@@ -233,11 +238,15 @@ float4 ps_deferred_combine(VSOutput input) : SV_Target0
         else
         {
             float4 shadow_clip = mul(SunViewProj, float4(world_pos, 1.0));
-            float3 shadow_ndc = shadow_clip.xyz / max(shadow_clip.w, 1e-6);
+            if (!all(isfinite(shadow_clip)) || shadow_clip.w <= 1e-6)
+                return float4(final_hdr, 1.0);
+            float3 shadow_ndc = shadow_clip.xyz / shadow_clip.w;
             float2 shadow_uv = float2(shadow_ndc.x * 0.5 + 0.5, 1.0 - (shadow_ndc.y * 0.5 + 0.5));
             float shadow_depth = shadow_ndc.z - 0.002;
 
-            if (shadow_uv.x >= 0.0 && shadow_uv.x <= 1.0 && shadow_uv.y >= 0.0 && shadow_uv.y <= 1.0 && shadow_depth <= 1.0)
+            if (shadow_uv.x >= 0.0 && shadow_uv.x <= 1.0
+                && shadow_uv.y >= 0.0 && shadow_uv.y <= 1.0
+                && shadow_depth >= 0.0 && shadow_depth <= 1.0)
             {
                 shadow_factor = shadow_tex.SampleCmpLevelZero(g_shadow_sampler, shadow_uv, shadow_depth);
             }
