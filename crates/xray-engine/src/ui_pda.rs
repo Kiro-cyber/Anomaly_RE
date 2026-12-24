@@ -243,10 +243,18 @@ impl PdaManager {
             return [uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)];
         }
         let [bx1, bz1, bx2, bz2] = self.fallback_bounds;
-        let w = (bx2 - bx1).max(1.0);
-        let h = (bz2 - bz1).max(1.0);
-        let u = ((world_pos[0] - bx1) / w).clamp(0.02, 0.98);
-        let v = ((bz2 - world_pos[2]) / h).clamp(0.02, 0.98);
+        if [bx1, bz1, bx2, bz2].iter().any(|value| !value.is_finite()) {
+            return [0.5, 0.5];
+        }
+        // f64 avoids overflow when finite world coordinates span most of f32's range.
+        let min_x = f64::from(bx1);
+        let min_z = f64::from(bz1);
+        let max_x = f64::from(bx2);
+        let max_z = f64::from(bz2);
+        let width = (max_x - min_x).max(1.0);
+        let height = (max_z - min_z).max(1.0);
+        let u = ((f64::from(world_pos[0]) - min_x) / width).clamp(0.02, 0.98) as f32;
+        let v = ((max_z - f64::from(world_pos[2])) / height).clamp(0.02, 0.98) as f32;
         [u, v]
     }
 
@@ -562,10 +570,17 @@ impl PdaManager {
         renderer.ui_fill_rect(layout.map_rect, [0.05, 0.08, 0.07, 0.95]);
         drawn += 1;
 
-        let uv_span = 1.0 / self.map_zoom.clamp(1.0, 4.0);
+        let zoom = if self.map_zoom.is_finite() {
+            self.map_zoom.clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
+        let pan_x = if self.map_pan[0].is_finite() { self.map_pan[0] } else { 0.0 };
+        let pan_y = if self.map_pan[1].is_finite() { self.map_pan[1] } else { 0.0 };
+        let uv_span = 1.0 / zoom;
         let center_uv = [
-            (0.5 + self.map_pan[0]).clamp(uv_span * 0.5, 1.0 - uv_span * 0.5),
-            (0.5 + self.map_pan[1]).clamp(uv_span * 0.5, 1.0 - uv_span * 0.5),
+            (0.5 + pan_x).clamp(uv_span * 0.5, 1.0 - uv_span * 0.5),
+            (0.5 + pan_y).clamp(uv_span * 0.5, 1.0 - uv_span * 0.5),
         ];
         let view_u0 = center_uv[0] - uv_span * 0.5;
         let view_v0 = center_uv[1] - uv_span * 0.5;
@@ -772,6 +787,16 @@ mod tests {
             map_object_id: INVALID_OBJECT_ID,
             priority: 1,
         }
+    }
+
+    #[test]
+    fn pda_fallback_projection_handles_extreme_finite_coordinates() {
+        let mut pda = PdaManager::new();
+        pda.fallback_bounds = [-f32::MAX, -f32::MAX, f32::MAX, f32::MAX];
+        let uv = pda.project_world_to_uv("missing", [f32::MAX, 0.0, -f32::MAX]);
+        assert!(uv.iter().all(|value| value.is_finite()));
+        assert!((0.02..=0.98).contains(&uv[0]));
+        assert!((0.02..=0.98).contains(&uv[1]));
     }
 
     #[test]
