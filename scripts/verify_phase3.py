@@ -3,7 +3,6 @@ import os
 import sys
 import time
 import subprocess
-import shutil
 import hashlib
 import ctypes
 from ctypes import wintypes
