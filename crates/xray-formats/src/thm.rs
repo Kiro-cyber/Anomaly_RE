@@ -1271,9 +1271,10 @@ impl DdsCubemapLayout {
         if mip_level >= self.mip_count {
             return None;
         }
-        (face.as_index() as u32)
-            .checked_mul(self.mip_count)?
-            .checked_add(mip_level)
+        let Some(base) = (face.as_index() as u32).checked_mul(self.mip_count) else {
+            return None;
+        };
+        base.checked_add(mip_level)
     }
 }
 
