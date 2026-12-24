@@ -62,6 +62,18 @@ impl Default for GpuLight {
 }
 
 impl GpuLight {
+    /// Validate numeric fields before copying this structure into a GPU buffer.
+    pub fn is_valid(&self) -> bool {
+        self.position.iter().all(|value| value.is_finite())
+            && self.range.is_finite()
+            && self.range >= 0.0
+            && self.color.iter().all(|value| value.is_finite())
+            && self.direction.iter().all(|value| value.is_finite())
+            && self.light_type <= LightType::Directional as u32
+            && self.spot_params.iter().all(|value| value.is_finite())
+            && self.attenuation.iter().all(|value| value.is_finite() && *value >= 0.0)
+    }
+
     /// Return the raw byte slice for a list of GPU lights
     pub fn as_bytes(lights: &[GpuLight]) -> &[u8] {
         unsafe {
@@ -318,6 +330,22 @@ impl LightManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_light_rejects_non_finite_and_invalid_fields() {
+        let mut light = GpuLight::default();
+        assert!(light.is_valid());
+        light.color[2] = f32::NAN;
+        assert!(!light.is_valid());
+
+        light = GpuLight::default();
+        light.light_type = u32::MAX;
+        assert!(!light.is_valid());
+
+        light = GpuLight::default();
+        light.attenuation[1] = -1.0;
+        assert!(!light.is_valid());
+    }
 
     #[test]
     fn test_point_light_evaluation_and_aabb_intersection() {
