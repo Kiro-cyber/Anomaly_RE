@@ -898,7 +898,21 @@ pub fn classify_sphere_triangle(
     p1: [f32; 3],
     p2: [f32; 3],
 ) -> SphereTriResult {
+    if !radius.is_finite()
+        || radius < 0.0
+        || center
+            .iter()
+            .chain(p0.iter())
+            .chain(p1.iter())
+            .chain(p2.iter())
+            .any(|value| !value.is_finite())
+    {
+        return SphereTriResult::None;
+    }
     let f_r_sqr = radius * radius;
+    if !f_r_sqr.is_finite() {
+        return SphereTriResult::None;
+    }
     let e0 = sub(p1, p0);
     let e1 = sub(p2, p0);
     let k_v0mc = sub(p0, center);
@@ -1453,6 +1467,26 @@ mod cform_numeric_validation_tests {
             [1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0],
         ));
+        assert_eq!(
+            classify_sphere_triangle(
+                [0.0; 3],
+                -1.0,
+                [0.0; 3],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ),
+            SphereTriResult::None
+        );
+        assert_eq!(
+            classify_sphere_triangle(
+                [f32::NAN, 0.0, 0.0],
+                1.0,
+                [0.0; 3],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ),
+            SphereTriResult::None
+        );
     }
 
     #[test]
