@@ -7,7 +7,7 @@ pub type Mat4 = [[f32; 4]; 4];
 pub type Vec3 = [f32; 3];
 pub type ColorRgba = [f32; 4];
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct CameraFrame {
     pub view: Mat4,
     pub projection: Mat4,
@@ -16,6 +16,12 @@ pub struct CameraFrame {
     pub near_z: f32,
     pub far_z: f32,
     pub fov_y_deg: f32,
+}
+
+impl Default for CameraFrame {
+    fn default() -> Self {
+        Self::identity()
+    }
 }
 
 impl CameraFrame {
@@ -703,6 +709,12 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn default_frame_has_a_valid_identity_camera() {
+        assert!(FrameSubmit::default().validate().is_ok());
+        assert_eq!(CameraFrame::default().view, CameraFrame::identity().view);
+    }
 
     #[test]
     fn frame_validation_rejects_invalid_camera_projection_ranges() {
