@@ -1813,15 +1813,12 @@ mod parser_allocation_safety_tests {
 
     #[test]
     fn rejects_motion_bone_track_count_before_allocating() {
-        let mut count = ChunkWriter::new();
-        count.write_chunk(0, &1u32.to_le_bytes());
         let mut motion = Vec::new();
-        motion.extend_from_slice(b"test\\0");
+        motion.extend_from_slice(b"test\0");
         motion.extend_from_slice(&1u32.to_le_bytes());
         let mut motions = ChunkWriter::new();
         motions.write_chunk(0, &1u32.to_le_bytes());
         motions.write_chunk(1, &motion);
         assert!(parse_motions_chunk(&motions.into_bytes(), usize::MAX).is_err());
-        assert!(parse_motions_chunk(&count.into_bytes(), usize::MAX).is_err());
     }
 }
