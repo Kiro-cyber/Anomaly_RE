@@ -107,6 +107,9 @@ impl RendererBackend for Dx11Renderer {
     }
 
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
+        if frame.texture_uploads.iter().any(|texture| texture.validate().is_err()) {
+            return Err(Dx11Error::NotAvailable("DX11 received an invalid texture upload payload"));
+        }
         if !frame.static_meshes.is_empty()
             || !frame.dynamic_meshes.is_empty()
             || !frame.skinned_meshes.is_empty()
