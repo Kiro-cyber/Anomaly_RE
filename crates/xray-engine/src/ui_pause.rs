@@ -30,6 +30,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stale_settings_row_uses_safe_fallback_label() {
+        assert_eq!(settings_row_caption(SettingsTab::Basic, usize::MAX), "Unavailable");
+    }
+
+    #[test]
     fn pause_slider_can_recover_a_non_finite_saved_fov() {
         let mut settings = MenuSettings::default();
         settings.fov = f32::NAN;
@@ -156,6 +161,10 @@ mod tests {
         }
         fs::remove_file(path).unwrap();
     }
+}
+
+fn settings_row_caption(tab: SettingsTab, row: usize) -> &'static str {
+    tab.controls().nth(row).map_or("Unavailable", |control| control.caption().1)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1265,7 +1274,7 @@ impl PauseMenu {
             let label = match self.page {
                 Page::Main => self.main_button(row).1,
                 Page::Load => self.saves.get(row).map_or("Back", |(name, _)| name),
-                Page::Settings => self.settings_tab.controls().nth(row).map_or("Unavailable", |control| control.caption().1),
+                Page::Settings => settings_row_caption(self.settings_tab, row),
                 _ => self.page.rows()[row],
             };
             let [left, top, w, h] = self.button_rect(row, size);
