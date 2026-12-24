@@ -462,7 +462,7 @@ impl AlifeManager {
             .find_map(|(&id, peer)| (peer.slot == slot).then_some(id))
         {
             let entity_matches_slot = self.entities.get(&existing_id).is_some_and(|entity| {
-                matches!(entity.role, EntityRole::RemotePeerActor { slot: existing_slot, .. } if existing_slot == slot)
+                matches!(&entity.role, EntityRole::RemotePeerActor { slot: existing_slot, .. } if *existing_slot == slot)
             });
             if entity_matches_slot {
                 if let Some(avatar) = self.remote_peers.get_mut(&existing_id) {
