@@ -1902,7 +1902,7 @@ mod allocation_count_safety_tests {
         assert!(ScopGraphAndQuests::parse(&oversized, 3).is_err());
 
         let mut actor_stats = Vec::new();
-        actor_stats.extend_from_slice(b"actor\\0profile\\0");
+        actor_stats.extend_from_slice(b"actor\0profile\0");
         actor_stats.extend_from_slice(&0i32.to_le_bytes());
         for value in [1.0f32, 0.0, 1.0, 0.0] {
             actor_stats.extend_from_slice(&value.to_le_bytes());
