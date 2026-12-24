@@ -91,7 +91,7 @@ pub fn validate_game_root(root: &Path) -> Result<(), LauncherError> {
                 .to_ascii_lowercase();
             ["db", "xdb"].iter().any(|prefix| {
                 extension.strip_prefix(prefix).is_some_and(|suffix| {
-                    suffix.chars().all(|ch| ch.is_ascii_digit())
+                    !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit())
                 })
             })
         });
@@ -161,6 +161,17 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("backup.dbg"), b"not an X-Ray archive").unwrap();
         fs::create_dir_all(dir.join("fake.db0")).unwrap();
+        assert!(validate_game_root(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reject_archive_names_without_numeric_suffix() {
+        let dir = std::env::temp_dir().join(format!("are_unnumbered_archive_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("anomaly.db"), b"not a numbered X-Ray archive").unwrap();
+        fs::write(dir.join("anomaly.xdb"), b"not a numbered X-Ray archive").unwrap();
         assert!(validate_game_root(&dir).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
