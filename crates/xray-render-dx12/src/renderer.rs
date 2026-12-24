@@ -287,6 +287,8 @@ impl Dx12Renderer {
 
     /// End frame: transitions backbuffer to Present, executes commands, presents swapchain, and signals fence
     pub fn end_frame(&mut self, vsync: bool) -> WinResult<()> {
+        let next_frame_index = checked_next_counter(self.frame_index)
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let cmd = match self.current_cmd_list.take() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
@@ -309,8 +311,6 @@ impl Dx12Renderer {
         unsafe {
             cmd.ResourceBarrier(&[barrier]);
         }
-        let next_frame_index = checked_next_counter(self.frame_index)
-            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         self.submit_command_list(cmd)?;
         self.frame_index = next_frame_index;
         self.in_frame = false;
