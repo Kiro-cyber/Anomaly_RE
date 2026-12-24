@@ -967,22 +967,26 @@ impl SpawnPacket {
             out.extend_from_slice(&self.script_version.to_le_bytes());
         }
         if ver > 70 {
-            if ver > 93 {
-                out.extend_from_slice(&(self.client_data.len() as u16).to_le_bytes());
+            let client_data_len = if ver > 93 {
+                self.client_data.len().min(u16::MAX as usize)
             } else {
-                out.push(self.client_data.len().min(u8::MAX as usize) as u8);
+                self.client_data.len().min(u8::MAX as usize)
+            };
+            if ver > 93 {
+                out.extend_from_slice(&(client_data_len as u16).to_le_bytes());
+            } else {
+                out.push(client_data_len as u8);
             }
-            out.extend_from_slice(&self.client_data);
+            out.extend_from_slice(&self.client_data[..client_data_len]);
         }
         if ver > 79 {
             out.extend_from_slice(&self.spawn_id.to_le_bytes());
         }
 
-        let state_total = self.state_payload.len().checked_add(2)
-            .and_then(|len| u16::try_from(len).ok())
-            .unwrap_or(u16::MAX);
+        let state_payload_len = self.state_payload.len().min(usize::from(u16::MAX) - 2);
+        let state_total = (state_payload_len + 2) as u16;
         out.extend_from_slice(&state_total.to_le_bytes());
-        out.extend_from_slice(&self.state_payload);
+        out.extend_from_slice(&self.state_payload[..state_payload_len]);
         out.extend_from_slice(&self.trailing_update_payload);
         out
     }
