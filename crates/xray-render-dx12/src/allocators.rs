@@ -5,8 +5,8 @@
 //! enabling lock-free, zero-stall parallel command recording across multiple CPU worker threads.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
-use windows::core::Result as WinResult;
+use std::sync::{Mutex, MutexGuard};
+use windows::core::{Error, HRESULT, Result as WinResult};
 use windows::Win32::Graphics::Direct3D12::{
     ID3D12CommandAllocator, ID3D12Device, ID3D12GraphicsCommandList,
     D3D12_COMMAND_LIST_TYPE,
@@ -89,11 +89,20 @@ pub struct MultiThreadedCommandManager {
 }
 
 impl MultiThreadedCommandManager {
+    fn cache_lock(&self) -> MutexGuard<'_, Vec<ID3D12GraphicsCommandList>> {
+        self.command_list_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub fn new(
         device: &ID3D12Device,
         worker_count: usize,
         list_type: D3D12_COMMAND_LIST_TYPE,
     ) -> WinResult<Self> {
+        if worker_count == 0 {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
         let mut workers = Vec::with_capacity(worker_count);
         for id in 0..worker_count {
             workers.push(WorkerCommandRing::new(device, id, list_type)?);
@@ -124,7 +133,7 @@ impl MultiThreadedCommandManager {
     ) -> WinResult<ID3D12GraphicsCommandList> {
         // Recycle existing closed command list if available
         {
-            let mut cache = self.command_list_cache.lock().unwrap();
+            let mut cache = self.cache_lock();
             if let Some(cmd) = cache.pop() {
                 unsafe {
                     cmd.Reset(allocator, None)?;
@@ -142,7 +151,7 @@ impl MultiThreadedCommandManager {
 
     /// Return a closed command list to the pool for recycling in future frames
     pub fn release_command_list(&self, cmd: ID3D12GraphicsCommandList) {
-        let mut cache = self.command_list_cache.lock().unwrap();
+        let mut cache = self.cache_lock();
         cache.push(cmd);
     }
 }
@@ -154,8 +163,10 @@ mod tests {
     use windows::Win32::Graphics::Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT;
 
     #[test]
+    #[ignore = "requires a DirectX 12 adapter"]
     fn test_worker_command_ring_fence_synchronization() {
-        if let Ok(ctx) = Dx12DeviceContext::new(false) {
+        let ctx = Dx12DeviceContext::new(false)
+            .expect("DirectX 12 adapter is required when this explicitly ignored test is run");
             let manager = MultiThreadedCommandManager::new(
                 &ctx.device,
                 4,
@@ -197,8 +208,5 @@ mod tests {
                 cmd_list.Close().unwrap();
             }
             manager.release_command_list(cmd_list);
-        } else {
-            eprintln!("Skipping hardware allocator test: D3D12 adapter unavailable");
-        }
     }
 }
