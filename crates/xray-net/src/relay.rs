@@ -13,6 +13,13 @@ pub const RELAY_HEADER_SIZE: usize = 16;
 pub const MAX_RELAY_PAYLOAD: usize = 1400;
 pub const MAX_RELAY_SESSIONS: usize = 1024;
 
+fn relay_session_available(
+    sessions: &HashMap<u64, HashMap<u8, SocketAddr>>,
+    session_id: u64,
+) -> bool {
+    sessions.contains_key(&session_id) || sessions.len() < MAX_RELAY_SESSIONS
+}
+
 fn valid_relay_datagram(data: &[u8], header: &RelayHeader) -> bool {
     header.payload_len as usize <= MAX_RELAY_PAYLOAD
         && data.len() == RELAY_HEADER_SIZE + header.payload_len as usize
@@ -188,9 +195,7 @@ impl RelayServer {
                             continue;
                         }
                         // Bound memory use when unauthenticated peers send arbitrary session IDs.
-                        if !self.sessions.contains_key(&header.session_id)
-                            && self.sessions.len() >= MAX_RELAY_SESSIONS
-                        {
+                        if !relay_session_available(&self.sessions, header.session_id) {
                             continue;
                         }
                         // Register or update sender's address for this session slot.
@@ -224,7 +229,8 @@ mod tests {
             sessions.insert(session_id, HashMap::<u8, SocketAddr>::new());
         }
         assert_eq!(sessions.len(), MAX_RELAY_SESSIONS);
-        assert!(!sessions.contains_key(&(MAX_RELAY_SESSIONS as u64)));
+        assert!(relay_session_available(&sessions, 0));
+        assert!(!relay_session_available(&sessions, MAX_RELAY_SESSIONS as u64));
     }
 
     #[test]
