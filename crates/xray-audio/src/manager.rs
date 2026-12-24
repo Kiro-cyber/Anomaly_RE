@@ -1411,6 +1411,24 @@ mod tests {
     }
 
     #[test]
+    fn telemetry_counters_saturate_instead_of_panicking_or_wrapping() {
+        let mut manager = AudioManager::new_headless();
+        manager.weapon_sounds_triggered = u64::MAX;
+        manager.trigger_weapon_sound("weapons\\\\ak74_shoot", [0.0; 3], [0.0; 3]);
+        assert_eq!(manager.stats().weapon_sounds_triggered, u64::MAX);
+
+        manager.step_parity = u64::MAX;
+        manager.trigger_footstep_on_surface(
+            SurfaceMaterialCategory::Dirt,
+            &[],
+            [0.0; 3],
+            1.0,
+            1.0,
+        );
+        assert_eq!(manager.step_parity, 0);
+    }
+
+    #[test]
     fn silent_weapon_alias_does_not_create_a_voice() {
         let mut manager = AudioManager::new_headless();
         for alias in ["$no_sound", "sounds\\$NO_SOUND.ogg"] {
