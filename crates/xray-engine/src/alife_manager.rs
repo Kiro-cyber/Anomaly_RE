@@ -343,6 +343,24 @@ impl AlifeManager {
         self.entities.insert(entity_id, entity);
     }
 
+    /// Remove an entity and all indexes that point to it.
+    pub fn remove_entity(&mut self, entity_id: u16) -> Option<LiveAlifeEntity> {
+        let removed = self.entities.remove(&entity_id)?;
+        if removed.story_id != INVALID_STORY_ID
+            && self.story_id_index.get(&removed.story_id) == Some(&entity_id)
+        {
+            self.story_id_index.remove(&removed.story_id);
+        }
+        if self.host_actor_id == Some(entity_id) {
+            self.host_actor_id = self.entities.iter()
+                .find(|(id, entity)| {
+                    **id == 0 || matches!(&entity.role, EntityRole::LocalHostActor)
+                })
+                .map(|(id, _)| *id);
+        }
+        Some(removed)
+    }
+
     /// Allocate the next free entity ID below [`INVALID_OBJECT_ID`] (`0xFFFF`).
     pub fn allocate_entity_id(&mut self) -> u16 {
         let mut candidate = self.next_dynamic_id.max(1);
