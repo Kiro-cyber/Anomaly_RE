@@ -684,11 +684,17 @@ impl AlifeManager {
                 continue;
             }
             if ent.velocity != [0.0; 3] && fixed_dt.is_finite() && fixed_dt > 0.0 {
-                ent.position[0] += ent.velocity[0] * fixed_dt;
-                ent.position[1] += ent.velocity[1] * fixed_dt;
-                ent.position[2] += ent.velocity[2] * fixed_dt;
-                if !matches!(ent.role, EntityRole::RemotePeerActor { .. }) {
-                    ent.dirty_net_sync = true;
+                let next_position = [
+                    ent.position[0] + ent.velocity[0] * fixed_dt,
+                    ent.position[1] + ent.velocity[1] * fixed_dt,
+                    ent.position[2] + ent.velocity[2] * fixed_dt,
+                ];
+                // Keep the entity transform transactional when finite inputs overflow.
+                if next_position.iter().all(|value| value.is_finite()) {
+                    ent.position = next_position;
+                    if !matches!(ent.role, EntityRole::RemotePeerActor { .. }) {
+                        ent.dirty_net_sync = true;
+                    }
                 }
             }
         }
@@ -926,6 +932,21 @@ mod tests {
         assert_eq!(manager.find_by_story_id(701).map(|entity| entity.id), Some(51));
         assert!(manager.remove_entity(51).is_some());
         assert_eq!(manager.find_by_story_id(701).map(|entity| entity.id), Some(52));
+    }
+
+    #[test]
+    fn overflowing_entity_motion_keeps_previous_transform() {
+        let mut manager = AlifeManager::default();
+        let mut entity = test_entity(77, INVALID_STORY_ID, EntityRole::Stalker);
+        entity.position = [10.0, 20.0, 30.0];
+        entity.velocity = [f32::MAX, 0.0, 0.0];
+        manager.insert_entity(entity);
+
+        manager.step(2.0);
+
+        let entity = manager.entity(77).unwrap();
+        assert_eq!(entity.position, [10.0, 20.0, 30.0]);
+        assert!(!entity.dirty_net_sync);
     }
 
     #[test]
