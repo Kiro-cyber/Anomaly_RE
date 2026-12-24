@@ -132,6 +132,20 @@ impl Default for VirtualFileSystem {
     }
 }
 
+fn failed_batch_chunk<'a>(
+    paths: &[&'a str],
+) -> Vec<(&'a str, Result<Vec<u8>, VfsError>)> {
+    paths
+        .iter()
+        .map(|&path| {
+            (
+                path,
+                Err(VfsError::Io("VFS batch worker panicked".to_string())),
+            )
+        })
+        .collect()
+}
+
 impl VirtualFileSystem {
     pub fn new() -> Self {
         Self {
@@ -368,15 +382,7 @@ impl VirtualFileSystem {
                     .into_iter()
                     .map(|(slice, handle)| match handle.join() {
                         Ok(results) => results,
-                        Err(_) => slice
-                            .iter()
-                            .map(|&path| {
-                                (
-                                    path,
-                                    Err(VfsError::Io("VFS batch worker panicked".to_string())),
-                                )
-                            })
-                            .collect(),
+                        Err(_) => failed_batch_chunk(slice),
                     })
                     .collect()
             });
@@ -516,6 +522,21 @@ mod tests {
         let p = std::env::temp_dir().join(format!("xray_vfs_test_{}_{}_{}", std::process::id(), nanos, tag));
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn failed_batch_chunk_preserves_each_requested_path() {
+        let paths = ["first.ltx", "second.ogf", "third.dds"];
+        let results = failed_batch_chunk(&paths);
+
+        assert_eq!(results.len(), paths.len());
+        for ((actual_path, result), expected_path) in results.iter().zip(paths) {
+            assert_eq!(*actual_path, expected_path);
+            assert!(matches!(
+                result,
+                Err(VfsError::Io(message)) if message == "VFS batch worker panicked"
+            ));
+        }
     }
 
     #[test]
