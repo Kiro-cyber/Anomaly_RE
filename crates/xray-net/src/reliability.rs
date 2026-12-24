@@ -12,6 +12,9 @@ pub const DEFAULT_RTO_MS: u64 = 200;
 /// Maximum number of retransmission attempts before declaring a disconnect.
 pub const MAX_RESENDS: u32 = 10;
 
+/// Bound queued reliable payload memory per peer (approximately 358 KiB at MTU).
+pub const MAX_PENDING_RELIABLE: usize = 256;
+
 /// Pending unacknowledged reliable packet.
 #[derive(Debug, Clone)]
 pub struct PendingPacket {
@@ -210,6 +213,10 @@ impl ReliabilityTracker {
 
     pub fn pending_reliable_count(&self) -> usize {
         self.pending_reliable.len()
+    }
+
+    pub fn can_queue_reliable(&self) -> bool {
+        !self.exhausted && self.pending_reliable.len() < MAX_PENDING_RELIABLE
     }
 }
 
