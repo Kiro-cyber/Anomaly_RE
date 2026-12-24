@@ -216,8 +216,7 @@ fn test_point_light_attenuation_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware point light test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: point light test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -316,8 +315,7 @@ fn test_spot_light_cone_falloff_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware spot light test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: spot light test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -420,8 +418,7 @@ fn test_animated_light_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware anim light test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: anim light test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
