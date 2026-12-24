@@ -439,7 +439,7 @@ fn run_engine(args: LaunchArgs) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if let Some(r) = &mut runtime.renderer {
-            let _ = r.wait_for_gpu();
+            r.wait_for_gpu()?;
         }
         let total_wall = profile_start.elapsed();
         let avg_ms = if frame_count > 0 {
