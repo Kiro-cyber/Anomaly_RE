@@ -105,6 +105,31 @@ impl RenderGraph {
             return Ok(CompiledSchedule::default());
         }
 
+        // A pass has one D3D12 state per resource. Allowing a resource to be
+        // declared as (for example) both an SRV read and RTV write in the same
+        // pass would emit contradictory transitions before that pass executes.
+        // Validate this before dependency construction so invalid contracts
+        // fail deterministically instead of producing an unusable barrier list.
+        for pass in &self.passes {
+            let mut required_states: HashMap<ResourceHandle, ResourceState> = HashMap::new();
+            for &(resource, state) in pass.reads.iter().chain(pass.writes.iter()) {
+                let Some(desc) = self.resources.get(resource.0 as usize) else {
+                    return Err(format!(
+                        "Pass '{}' references unknown resource {}",
+                        pass.name, resource.0
+                    ));
+                };
+                if let Some(previous) = required_states.insert(resource, state) {
+                    if previous != state {
+                        return Err(format!(
+                            "Pass '{}' requests conflicting states for resource '{}': {:?} and {:?}",
+                            pass.name, desc.name, previous, state
+                        ));
+                    }
+                }
+            }
+        }
+
         // 1. Build RAW, WAR and WAW dependencies in declaration order.
         // A read depends on the most recent writer; a write depends on the
         // previous writer and all readers since that write.
@@ -352,6 +377,32 @@ mod tests {
             .collect();
         assert!(positions[&first_write] < positions[&read]);
         assert!(positions[&read] < positions[&second_write]);
+    }
+
+    #[test]
+    fn rejects_conflicting_read_write_states_within_one_pass() {
+        let mut rg = RenderGraph::new();
+        let target = rg.create_resource("SharedTarget", ResourceState::Common, false);
+        rg.add_pass("InvalidFeedback")
+            .read(target, ResourceState::PixelShaderResource)
+            .write(target, ResourceState::RenderTarget)
+            .finish();
+
+        let error = rg.compile().unwrap_err();
+        assert!(error.contains("conflicting states"));
+        assert!(error.contains("SharedTarget"));
+    }
+
+    #[test]
+    fn allows_same_state_uav_read_write_in_one_pass() {
+        let mut rg = RenderGraph::new();
+        let buffer = rg.create_resource("InPlaceCompute", ResourceState::UnorderedAccess, false);
+        rg.add_pass("InPlaceCompute")
+            .read(buffer, ResourceState::UnorderedAccess)
+            .write(buffer, ResourceState::UnorderedAccess)
+            .finish();
+
+        assert!(rg.compile().is_ok());
     }
 
     #[test]
