@@ -23,6 +23,10 @@ use windows::Win32::System::Com::{
 
 use crate::mixer::SpatialAudioMixer;
 
+fn lock_mixer(mixer: &Mutex<SpatialAudioMixer>) -> std::sync::MutexGuard<'_, SpatialAudioMixer> {
+    mixer.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Active Windows WASAPI hardware output stream driving [`SpatialAudioMixer`].
 pub struct WasapiAudioOutput {
     sample_rate: u32,
@@ -33,10 +37,7 @@ pub struct WasapiAudioOutput {
 impl WasapiAudioOutput {
     /// Initialize Windows WASAPI shared-mode float32 output feeding from `mixer`.
     pub fn start(mixer: Arc<Mutex<SpatialAudioMixer>>) -> Result<Self, String> {
-        let target_rate = mixer
-            .lock()
-            .map(|m| m.sample_rate)
-            .unwrap_or(crate::mixer::DEFAULT_MIXER_SAMPLE_RATE);
+        let target_rate = lock_mixer(&mixer).sample_rate;
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_worker = Arc::clone(&stop_flag);
@@ -97,10 +98,7 @@ impl AudioOutputBackend {
     /// Open hardware WASAPI output if `prefer_hardware == true`, falling back cleanly to
     /// [`AudioOutputBackend::HeadlessNull`] if no endpoint is available.
     pub fn open_default(mixer: Arc<Mutex<SpatialAudioMixer>>, prefer_hardware: bool) -> Self {
-        let rate = mixer
-            .lock()
-            .map(|m| m.sample_rate)
-            .unwrap_or(crate::mixer::DEFAULT_MIXER_SAMPLE_RATE);
+        let rate = lock_mixer(&mixer).sample_rate;
 
         if !prefer_hardware {
             return Self::HeadlessNull {
@@ -170,11 +168,7 @@ fn wasapi_worker_thread(
     // Prime initial buffer cleanly before starting playback
     if let Ok(ptr) = unsafe { render_client.GetBuffer(buffer_frames) } {
         let len = buffer_frames as usize * 2;
-        if let Ok(mut guard) = mixer.lock() {
-            guard.mix_frames(&mut scratch[..len]);
-        } else {
-            scratch[..len].fill(0.0);
-        }
+        lock_mixer(&mixer).mix_frames(&mut scratch[..len]);
         unsafe {
             let dst = std::slice::from_raw_parts_mut(ptr as *mut f32, len);
             dst.copy_from_slice(&scratch[..len]);
@@ -201,11 +195,7 @@ fn wasapi_worker_thread(
             if scratch.len() < len {
                 scratch.resize(len, 0.0);
             }
-            if let Ok(mut guard) = mixer.lock() {
-                guard.mix_frames(&mut scratch[..len]);
-            } else {
-                scratch[..len].fill(0.0);
-            }
+            lock_mixer(&mixer).mix_frames(&mut scratch[..len]);
             if let Ok(ptr) = unsafe { render_client.GetBuffer(available) } {
                 unsafe {
                     let dst = std::slice::from_raw_parts_mut(ptr as *mut f32, len);
@@ -290,5 +280,22 @@ mod tests {
             auto_backend.sample_rate(),
             crate::mixer::DEFAULT_MIXER_SAMPLE_RATE
         );
+    }
+}
+
+#[cfg(test)]
+mod poisoned_lock_tests {
+    use super::*;
+
+    #[test]
+    fn audio_mixer_lock_recovers_after_worker_panic() {
+        let mixer = Arc::new(Mutex::new(SpatialAudioMixer::default()));
+        let worker_mixer = Arc::clone(&mixer);
+        let _ = thread::spawn(move || {
+            let _guard = worker_mixer.lock().unwrap();
+            panic!("simulate panic while mixer state is locked");
+        }).join();
+
+        assert_eq!(lock_mixer(&mixer).sample_rate, crate::mixer::DEFAULT_MIXER_SAMPLE_RATE);
     }
 }
