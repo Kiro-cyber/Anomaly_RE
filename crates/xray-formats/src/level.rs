@@ -2226,7 +2226,6 @@ mod tests {
         ));
     }
 
-    use super::*;
     use crate::chunk::ChunkWriter;
     use crate::ogf::ogf_chunks::*;
     use crate::ogf::OgfVisualType;
