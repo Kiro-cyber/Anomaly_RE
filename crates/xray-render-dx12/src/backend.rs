@@ -397,7 +397,7 @@ mod tests {
             }],
             texture_uploads: vec![xray_render_api::TextureUpload {
                 name: "textures\\ui\\panel".into(), width: 1, height: 1, mip_levels: 1,
-                pixels: vec![255, 255, 255, 255], ..Default::default()
+                pixels: vec![255, 255, 255, 255], format: xray_render_api::TextureFormat::Rgba8,
             }],
             ..Default::default()
         };
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(u32::from_le_bytes(dds[20..24].try_into().unwrap()), 4);
 
         let bc1 = xray_render_api::TextureUpload {
-            width: 5, height: 7, mip_levels: 1,
+            name: "textures/bc1-test".into(), width: 5, height: 7, mip_levels: 1,
             format: xray_render_api::TextureFormat::Bc1,
             pixels: vec![0; 32], ..Default::default()
         };
@@ -530,7 +530,8 @@ mod tests {
 
         let texture = FrameSubmit {
             texture_uploads: vec![xray_render_api::TextureUpload {
-                width:1, height:1, mip_levels:1, pixels:vec![0;4], ..Default::default()
+                name: "test/rgba".into(), width:1, height:1, mip_levels:1, pixels:vec![0;4],
+                format: xray_render_api::TextureFormat::Rgba8,
             }],
             ..Default::default()
         };
