@@ -1960,6 +1960,30 @@ impl InventoryManager {
                 let mut item = InventoryItem::from_section(uid, ent.section().to_string());
                 item.source_id = Some(i64::from(ent.id()));
                 self.apply_item_metadata(&mut item);
+                if let Some((_, condition)) = ent.inventory_item_client_state() {
+                    item.condition = condition;
+                }
+                if let Some(uses) = ent.eatable_item_remaining_uses() {
+                    item.remaining_uses = Some(i64::from(uses));
+                }
+                match &ent.payload {
+                    ScopAlifePayload::Weapon(weapon) => {
+                        item.condition = weapon.item.condition.clamp(0.0, 1.0);
+                        item.has_upgrades = !weapon.item.upgrades.is_empty();
+                        item.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
+                        item.ammo_type = Some(i64::from(weapon.ammo_type));
+                    }
+                    ScopAlifePayload::InventoryItem(saved) => {
+                        item.condition = saved.condition.clamp(0.0, 1.0);
+                        item.has_upgrades = !saved.upgrades.is_empty();
+                    }
+                    _ => {}
+                }
+                if item.category == ItemCategory::Ammo
+                    && let Ok(ammo) = AlifeItemAmmoState::parse(ent.spawn.version, &ent.spawn.state_payload)
+                {
+                    item.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                }
                 item.grid_pos = self.place_in_bag(&item);
                 self.items.push(item);
             }
