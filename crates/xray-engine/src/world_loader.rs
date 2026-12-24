@@ -23,7 +23,7 @@ use xray_formats::level::{
     LevelData, LevelGeometry, LevelShaderRef, PortalTraversalOptions, PortalTraversalResult,
     ResolvedLevelMesh, d3d_decl_type, d3d_decl_usage,
 };
-use xray_formats::ogf::{matrix_invert_43, matrix_mul_44, matrix_transform_point, OgfBBox, OgfBSphere, OgfModel, OgfTextureLink, OgfVisualType, XRayMatrix};
+use xray_formats::ogf::{matrix_invert_43, matrix_mul_44, matrix_transform_point, OgfBBox, OgfBSphere, OgfModel, OgfTextureLink, OgfVisualType, StaticVertex, XRayMatrix};
 use xray_formats::scop::ScopWeatherState;
 use xray_formats::shaders_xr::{LevelEnvModifiers, LevelFogVolumes, LevelStaticParticles};
 use xray_formats::skinning::matrix_transform_dir;
@@ -826,11 +826,19 @@ fn resolve_level_visuals(
             Vec::new()
         };
 
+        // Tree visuals are transformed into world space above. Their source OGF bounds
+        // are still in model space, so retaining them would make frustum/SSA/shadow culling
+        // test the wrong location. Rebuild conservative bounds from the transformed vertices.
+        let (bbox, bsphere) = if visual.tree_def.is_some() {
+            mesh_bounds(&mesh).unwrap_or((visual.header.bbox, visual.header.bsphere))
+        } else {
+            (visual.header.bbox, visual.header.bsphere)
+        };
         out.push(LoadedVisualMesh {
             visual_index,
             visual_type: visual.header.visual_type,
-            bbox: visual.header.bbox,
-            bsphere: visual.header.bsphere,
+            bbox,
+            bsphere,
             shader: mesh.shader.clone(),
             mesh,
             fastpath,
@@ -839,6 +847,42 @@ fn resolve_level_visuals(
     }
 
     Ok(out)
+}
+
+
+/// Derive a conservative world-space AABB and sphere from an already transformed mesh.
+fn mesh_bounds(mesh: &ResolvedLevelMesh) -> Option<(OgfBBox, OgfBSphere)> {
+    let first = mesh.vertices.first()?.position;
+    if first.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let mut min = first;
+    let mut max = first;
+    for vertex in &mesh.vertices[1..] {
+        let p = vertex.position;
+        if p.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        for axis in 0..3 {
+            min[axis] = min[axis].min(p[axis]);
+            max[axis] = max[axis].max(p[axis]);
+        }
+    }
+
+    // Use f64 for the midpoint and radius so widely separated finite f32 vertices
+    // cannot overflow during bounds construction.
+    let center = std::array::from_fn(|axis| {
+        ((f64::from(min[axis]) + f64::from(max[axis])) * 0.5) as f32
+    });
+    let radius_sq = mesh.vertices.iter().map(|vertex| {
+        (0..3).map(|axis| {
+            let delta = f64::from(vertex.position[axis]) - f64::from(center[axis]);
+            delta * delta
+        }).sum::<f64>()
+    }).fold(0.0_f64, f64::max);
+    let radius = radius_sq.sqrt().min(f64::from(f32::MAX)) as f32;
+
+    Some((OgfBBox { min, max }, OgfBSphere { center, radius }))
 }
 
 fn place_tree_mesh(
@@ -916,4 +960,44 @@ fn extract_ogf_texture_link(model: &OgfModel) -> Option<OgfTextureLink> {
         }
     }
     None
+}
+
+
+#[cfg(test)]
+mod tree_bounds_tests {
+    use super::mesh_bounds;
+    use xray_formats::level::ResolvedLevelMesh;
+    use xray_formats::ogf::StaticVertex;
+
+    #[test]
+    fn tree_culling_bounds_follow_transformed_world_vertices() {
+        let mesh = ResolvedLevelMesh {
+            shader: None,
+            vertices: vec![
+                StaticVertex { position: [98.0, 19.0, -4.0], ..Default::default() },
+                StaticVertex { position: [102.0, 19.0, -4.0], ..Default::default() },
+                StaticVertex { position: [100.0, 23.0, 0.0], ..Default::default() },
+            ],
+            indices: vec![0, 1, 2],
+        };
+
+        let (bbox, sphere) = mesh_bounds(&mesh).expect("transformed mesh has finite vertices");
+        assert_eq!(bbox.min, [98.0, 19.0, -4.0]);
+        assert_eq!(bbox.max, [102.0, 23.0, 0.0]);
+        assert_eq!(sphere.center, [100.0, 21.0, -2.0]);
+        assert!((sphere.radius - 3.0_f32.sqrt() * 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn tree_culling_bounds_reject_non_finite_transformed_vertices() {
+        let mesh = ResolvedLevelMesh {
+            shader: None,
+            vertices: vec![
+                StaticVertex { position: [0.0, 0.0, 0.0], ..Default::default() },
+                StaticVertex { position: [f32::INFINITY, 1.0, 1.0], ..Default::default() },
+            ],
+            indices: vec![],
+        };
+        assert!(mesh_bounds(&mesh).is_none());
+    }
 }
