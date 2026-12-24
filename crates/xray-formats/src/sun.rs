@@ -1733,7 +1733,9 @@ pub fn build_3split_csm_atlas(
                 off_v + scale_v - half_v,
             ],
             view_proj: c.view_proj,
-            col_major_view_proj: c.view_proj,
+            col_major_view_proj: std::array::from_fn(|row| {
+                std::array::from_fn(|column| c.view_proj[column][row])
+            }),
             cull_frustum: c.cull_frustum.clone(),
         }
     };
@@ -2276,6 +2278,17 @@ mod tests {
 
         let gpu = plan.to_gpu_uniforms();
         assert_eq!(std::mem::size_of::<GpuCsmSplitUniforms>(), 512);
+        for (cascade, slot) in plan.slots.iter().enumerate() {
+            for row in 0..4 {
+                for column in 0..4 {
+                    assert_eq!(
+                        gpu.cascade_view_proj[cascade][row][column],
+                        slot.view_proj[column][row],
+                        "cascade {cascade} GPU matrix must transpose the X-Ray row-vector matrix",
+                    );
+                }
+            }
+        }
         assert_eq!(gpu.split_distances_and_blend, [20.0, 40.0, 160.0, 0.1]);
 
         assert_eq!(select_csm_cascade(10.0, &plan.split_distances), Some(0));
