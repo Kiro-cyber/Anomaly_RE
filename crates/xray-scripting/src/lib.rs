@@ -363,6 +363,20 @@ mod tests {
 
     #[cfg(feature = "lua")]
     #[test]
+    fn duplicate_bootstrap_basenames_execute_in_stable_path_order() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("mods/z/scripts/_g.script".into(), "boot_order = boot_order .. 'B'".into());
+        host.loaded.insert("mods/a/scripts/_g.script".into(), "boot_order = 'A'".into());
+        host.loaded.insert("gamedata/scripts/xr_logic.script".into(), "boot_order = boot_order .. 'L'".into());
+        host.register_global("boot_order", String::new()).unwrap();
+
+        assert_eq!(host.execute_bootstrap().unwrap(), 3);
+        let result: String = host.runtime.as_ref().unwrap().globals().get("boot_order").unwrap();
+        assert_eq!(result, "ABL");
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
     fn engine_globals_registered_before_execution_are_visible_to_scripts() {
         let mut host = ScriptHost::new(ScriptHostConfig::default());
         host.register_global("xr_test_value", 42_i64).unwrap();
