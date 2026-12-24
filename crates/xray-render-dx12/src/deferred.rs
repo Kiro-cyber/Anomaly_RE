@@ -88,14 +88,14 @@ impl DeferredPipeline {
             .write(material, ResourceState::RenderTarget)
             .write(depth, ResourceState::DepthWrite);
 
-        // Pass 2: Deferred Lighting Compute Pass (Reads GBuffer textures & Depth via SM 6.6 bindless, writes HDR UAV)
+        // Pass 2: Deferred pixel combine pass reads the GBuffer SRVs and writes the HDR render target.
         graph
-            .add_pass("Deferred_Lighting_Compute")
-            .read(albedo, ResourceState::NonPixelShaderResource)
-            .read(normal, ResourceState::NonPixelShaderResource)
-            .read(material, ResourceState::NonPixelShaderResource)
-            .read(depth, ResourceState::NonPixelShaderResource)
-            .write(hdr_output, ResourceState::UnorderedAccess);
+            .add_pass("Deferred_Combine_Pixel")
+            .read(albedo, ResourceState::PixelShaderResource)
+            .read(normal, ResourceState::PixelShaderResource)
+            .read(material, ResourceState::PixelShaderResource)
+            .read(depth, ResourceState::PixelShaderResource)
+            .write(hdr_output, ResourceState::RenderTarget);
 
         // Pass 3: Tonemapping and Post-Processing (Reads HDR UAV, writes to BackBuffer)
         graph
@@ -1496,27 +1496,27 @@ mod tests {
         assert!(transitions.contains(&(
             resources.albedo,
             ResourceState::RenderTarget,
-            ResourceState::NonPixelShaderResource
+            ResourceState::PixelShaderResource
         )));
         assert!(transitions.contains(&(
             resources.normal,
             ResourceState::RenderTarget,
-            ResourceState::NonPixelShaderResource
+            ResourceState::PixelShaderResource
         )));
         assert!(transitions.contains(&(
             resources.material,
             ResourceState::RenderTarget,
-            ResourceState::NonPixelShaderResource
+            ResourceState::PixelShaderResource
         )));
         assert!(transitions.contains(&(
             resources.depth,
             ResourceState::DepthWrite,
-            ResourceState::NonPixelShaderResource
+            ResourceState::PixelShaderResource
         )));
         assert!(transitions.contains(&(
             resources.hdr_output,
             ResourceState::Common,
-            ResourceState::UnorderedAccess
+            ResourceState::RenderTarget
         )));
     }
 
