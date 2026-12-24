@@ -38,6 +38,7 @@ fn create_test_window(width: u32, height: u32) -> HWND {
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_hardware_end_to_end_swapchain_and_c_abi() {
     let hwnd = create_test_window(800, 600);
     assert!(!hwnd.0.is_null());
