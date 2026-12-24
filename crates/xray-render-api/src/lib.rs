@@ -250,6 +250,86 @@ pub struct FrameSubmit {
     pub vsync: bool,
 }
 
+/// Shared numeric validation for renderer-neutral frame packets. Backends call this
+/// before touching GPU state so malformed data is rejected consistently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameValidationError(pub &'static str);
+
+impl std::fmt::Display for FrameValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for FrameValidationError {}
+
+impl FrameSubmit {
+    pub fn validate(&self) -> Result<(), FrameValidationError> {
+        let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
+        let camera = self.camera.view.iter().flatten()
+            .chain(self.camera.projection.iter().flatten())
+            .chain(self.camera.view_projection.iter().flatten())
+            .copied().chain(self.camera.position)
+            .chain([self.camera.near_z, self.camera.far_z, self.camera.fov_y_deg]);
+        if !camera.into_iter().all(f32::is_finite) {
+            return Err(FrameValidationError("camera contains non-finite values"));
+        }
+        if !finite(&self.clear_color) {
+            return Err(FrameValidationError("clear color contains non-finite values"));
+        }
+        for light in &self.lights {
+            if !finite(&light.position) || !finite(&light.color)
+                || !finite(&light.direction) || !finite(&light.spot_params)
+                || !finite(&light.attenuation) || !light.range.is_finite()
+                || light.range < 0.0
+            {
+                return Err(FrameValidationError("light contains invalid numeric values"));
+            }
+        }
+        for mesh in self.static_meshes.iter().chain(&self.dynamic_meshes) {
+            if mesh.vertices_xyz.iter().flatten().any(|v| !v.is_finite())
+                || mesh.normals.iter().flatten().any(|v| !v.is_finite())
+                || mesh.uvs.iter().flatten().any(|v| !v.is_finite())
+                || mesh.world.iter().flatten().any(|v| !v.is_finite())
+            {
+                return Err(FrameValidationError("mesh contains non-finite vertex or transform data"));
+            }
+        }
+        for skinned in &self.skinned_meshes {
+            if skinned.bone_matrices.iter().flatten().flatten().any(|v| !v.is_finite()) {
+                return Err(FrameValidationError("skinned mesh contains non-finite bone transforms"));
+            }
+        }
+        for particle in &self.particles {
+            if !finite(&particle.position) || !finite(&particle.size)
+                || !particle.rotation_radians.is_finite()
+                || !finite(&particle.color)
+                || particle.size.iter().any(|size| *size < 0.0)
+            {
+                return Err(FrameValidationError("particle contains invalid numeric values"));
+            }
+        }
+        for rect in &self.ui {
+            if !finite(&[rect.x, rect.y, rect.w, rect.h])
+                || !finite(&rect.color) || rect.w < 0.0 || rect.h < 0.0
+            {
+                return Err(FrameValidationError("UI rectangle contains invalid numeric values"));
+            }
+        }
+        for text in &self.ui_text {
+            if !finite(&[text.x, text.y, text.size_px]) || !finite(&text.color)
+                || text.size_px <= 0.0
+            {
+                return Err(FrameValidationError("UI text contains invalid numeric values"));
+            }
+        }
+        for texture in &self.texture_uploads {
+            texture.validate().map_err(|_| FrameValidationError("texture upload payload is invalid"))?;
+        }
+        Ok(())
+    }
+}
+
 pub trait RendererBackend {
     type Error: std::fmt::Debug;
     fn resize(&mut self, width: u32, height: u32) -> Result<(), Self::Error>;
@@ -289,6 +369,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_validation_rejects_non_finite_and_negative_packet_values() {
+        let bad_camera = FrameSubmit {
+            camera: CameraFrame { position: [f32::NAN, 0.0, 0.0], ..Default::default() },
+            ..Default::default()
+        };
+        assert!(bad_camera.validate().unwrap_err().to_string().contains("camera"));
+
+        let bad_particle = FrameSubmit {
+            particles: vec![ParticlePacket { size: [-1.0, 1.0], ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(bad_particle.validate().unwrap_err().to_string().contains("particle"));
+
+        let bad_ui = FrameSubmit {
+            ui: vec![UiDrawPacket { w: f32::INFINITY, ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(bad_ui.validate().unwrap_err().to_string().contains("UI rectangle"));
+
+        assert!(FrameSubmit::default().validate().is_ok());
+    }
 
     #[test]
     fn renderer_backend_dyn_is_object_safe() {
