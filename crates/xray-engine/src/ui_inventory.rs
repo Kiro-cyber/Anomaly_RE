@@ -463,7 +463,7 @@ impl InventoryItem {
         }
         Self {
             uid,
-            source_id: Some(uid as i64),
+            source_id: None,
             section: section_str,
             display_name: meta.display_name,
             category: meta.category,
@@ -508,7 +508,7 @@ impl InventoryItem {
         });
         Self {
             uid,
-            source_id: scoc.id.or(Some(uid as i64)),
+            source_id: scoc.id,
             section: scoc.section.clone(),
             display_name: meta.display_name,
             category: meta.category,
@@ -2417,6 +2417,8 @@ impl InventoryManager {
             if let Some(mgr) = alife.as_deref_mut()
                 && let Some(entity_id) = source_id.and_then(|id| u16::try_from(id).ok())
                 && let Some(entity) = mgr.entities.get_mut(&entity_id)
+                && entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+                && entity.kind == ScopAlifeKind::Weapon
                 && let Some(source) = entity.source_scop.as_mut()
                 && let ScopAlifePayload::Weapon(weapon) = &mut source.payload
             {
