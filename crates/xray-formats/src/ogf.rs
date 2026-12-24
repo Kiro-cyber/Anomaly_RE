@@ -2261,6 +2261,13 @@ fn parse_loddef2(data: &[u8], header: &OgfHeader) -> Result<OgfLodDef, FormatErr
         for _ in 0..4 {
             let position = cur.read_f32_3()?;
             let uv = cur.read_f32_2()?;
+            if position.into_iter().any(|value| !value.is_finite())
+                || uv.into_iter().any(|value| !value.is_finite())
+            {
+                return Err(FormatError::InvalidValue(
+                    "OGF LOD facet contains a non-finite vertex attribute",
+                ));
+            }
             let rgb_hemi = cur.read_u32()?;
             let sun = cur.read_u8()?;
             let _pad = cur.read_bytes(3)?;
@@ -4412,6 +4419,25 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod ogf_lod_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_lod_facet_attributes() {
+        let header = OgfHeader {
+            format_version: OGF_FORMAT_VERSION,
+            visual_type: OgfVisualType::Normal,
+            shader_id: 0,
+            bbox: OgfBBox { min: [0.0; 3], max: [1.0; 3] },
+            bsphere: OgfBSphere { center: [0.0; 3], radius: 1.0 },
+        };
+        let mut bytes = vec![0u8; OGF_LODDEF2_SIZE];
+        bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(parse_loddef2(&bytes, &header).is_err());
+    }
+}
 
 #[cfg(test)]
 mod ogf_header_numeric_validation_tests {
