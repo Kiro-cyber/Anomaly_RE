@@ -5,7 +5,8 @@ use std::hash::{Hash, Hasher};
 
 use crate::lighting::GpuLight;
 use crate::renderer::Dx12Renderer;
-use xray_render_api::{FrameLight, FrameSubmit, MeshPacket, RendererBackend};
+use xray_render_api::{FrameLight, FrameSubmit, MeshPacket, ParticleBlendMode, RendererBackend};
+use crate::particle::GpuParticleInstance;
 use crate::geometry_abi::{MeshHandle, XRayVertex};
 
 #[derive(Debug, Clone)]
@@ -137,11 +138,17 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
     for packet in frame.static_meshes.iter().chain(frame.dynamic_meshes.iter()) {
         packet_to_gpu_mesh(packet)?;
     }
-    if !frame.skinned_meshes.is_empty() || !frame.particles.is_empty() {
-        return Err(Dx12BackendError("DX12 RendererBackend does not yet submit skinned meshes or particles".into()));
+    if !frame.skinned_meshes.is_empty() {
+        return Err(Dx12BackendError("DX12 skinning requires per-vertex bone indices and weights, which are not present in SkinnedMeshPacket".into()));
     }
-    if !frame.ui.is_empty() || !frame.ui_text.is_empty() || !frame.texture_uploads.is_empty() {
-        return Err(Dx12BackendError("DX12 RendererBackend does not yet submit texture uploads, UI packets, or UI text".into()));
+    if !frame.ui_text.is_empty() {
+        return Err(Dx12BackendError("DX12 generic UI text requires a resolved font atlas; submit glyph quads through the UI font bridge".into()));
+    }
+    if frame.ui.iter().any(|rect| rect.texture_vpath.is_some()) {
+        return Err(Dx12BackendError("DX12 generic textured UI requires VFS texture resolution; solid UI rectangles are supported".into()));
+    }
+    if !frame.texture_uploads.is_empty() {
+        return Err(Dx12BackendError("DX12 generic texture uploads require format-aware staging; use the DDS texture loader until that adapter is available".into()));
     }
     Ok(())
 }
@@ -183,6 +190,42 @@ impl RendererBackend for Dx12Backend {
                 self.renderer.draw_mesh_with_transform(handle, transform_index)?;
             }
         }
+
+        // World-space particle billboards use the renderer's native instanced pipeline.
+        let mut particles = Vec::with_capacity(frame.particles.len());
+        for packet in &frame.particles {
+            particles.push(GpuParticleInstance {
+                position: packet.position,
+                rotation: packet.rotation_radians,
+                size: packet.size,
+                color: packet.color,
+                blend_mode: u32::from(packet.blend == ParticleBlendMode::Additive),
+                ..Default::default()
+            });
+        }
+        if !particles.is_empty() {
+            let mut start = 0;
+            while start < frame.particles.len() {
+                let additive = frame.particles[start].blend == ParticleBlendMode::Additive;
+                let mut end = start + 1;
+                while end < frame.particles.len()
+                    && (frame.particles[end].blend == ParticleBlendMode::Additive) == additive
+                {
+                    end += 1;
+                }
+                self.renderer.draw_particles(&particles[start..end], additive)?;
+                start = end;
+            }
+        }
+
+        // Generic solid UI rectangles are queued and flushed as one batch.
+        for rect in &frame.ui {
+            self.renderer.ui_fill_rect([rect.x, rect.y, rect.w, rect.h], rect.color);
+        }
+        if !frame.ui.is_empty() {
+            let (width, height) = self.renderer.dimensions();
+            self.renderer.ui_flush(width, height)?;
+        }
         Ok(())
     }
     fn present(&mut self) -> Result<(), Self::Error> { self.renderer.end_frame(self.last_vsync)?; Ok(()) }
@@ -199,6 +242,33 @@ impl std::ops::DerefMut for Dx12Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allows_solid_ui_and_particle_packets_but_keeps_unresolved_features_explicit() {
+        let solid_ui = FrameSubmit {
+            ui: vec![xray_render_api::UiDrawPacket {
+                x: 2.0, y: 3.0, w: 40.0, h: 12.0, color: [1.0; 4],
+                texture_vpath: None,
+            }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&solid_ui).is_ok());
+
+        let particles = FrameSubmit {
+            particles: vec![xray_render_api::ParticlePacket::default()],
+            ..Default::default()
+        };
+        assert!(validate_frame(&particles).is_ok());
+
+        let textured_ui = FrameSubmit {
+            ui: vec![xray_render_api::UiDrawPacket {
+                texture_vpath: Some("textures\\ui\\panel".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&textured_ui).unwrap_err().to_string().contains("VFS"));
+    }
 
     #[test]
     fn rejects_invalid_ui_packet_numbers_before_feature_dispatch() {
