@@ -6,7 +6,7 @@
 
 use std::mem::ManuallyDrop;
 use windows::core::{Interface, Result as WinResult, HRESULT};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_FAILED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::{
     ID3D12Fence, ID3D12GraphicsCommandList, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_CPU_DESCRIPTOR_HANDLE,
@@ -33,6 +33,11 @@ const ASSET_STAGING_BUDGET: u64 = 32 * 1024 * 1024;
 
 fn checked_next_counter(value: u64) -> Option<u64> {
     value.checked_add(1)
+}
+
+#[inline]
+fn fence_wait_succeeded(result: WAIT_EVENT) -> bool {
+    result == WAIT_OBJECT_0
 }
 
 #[repr(C)]
@@ -381,7 +386,7 @@ impl Dx12Renderer {
                 if wait_result == WAIT_FAILED {
                     return Err(windows::core::Error::from_win32());
                 }
-                if wait_result != WAIT_OBJECT_0 {
+                if !fence_wait_succeeded(wait_result) {
                     return Err(windows::core::Error::new(
                         HRESULT(0x80004005u32 as i32),
                         "unexpected result while waiting for the GPU fence event",
@@ -2210,5 +2215,18 @@ mod tests {
             assert_eq!(idx_duplicate, idx);
             assert_eq!(renderer.bindless_allocator.allocated_count(), 1);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod fence_wait_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_signaled_fence_event_counts_as_success() {
+        assert!(fence_wait_succeeded(WAIT_OBJECT_0));
+        assert!(!fence_wait_succeeded(WAIT_FAILED));
+        assert!(!fence_wait_succeeded(WAIT_TIMEOUT));
     }
 }
