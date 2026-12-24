@@ -208,14 +208,17 @@ impl Dx11Swapchain {
     }
 
     pub fn resize(&mut self, device: &Dx11Device, width: u32, height: u32) -> Result<(), Dx11Error> {
-        self.width = width.max(1);
-        self.height = height.max(1);
+        let width = width.max(1);
+        let height = height.max(1);
         #[cfg(windows)]
         if let Some(sc) = self.real.as_mut() {
-            sc.resize(device, self.width, self.height)?;
+            sc.resize(device, width, height)?;
         }
         #[cfg(not(windows))]
         let _ = device;
+        // Commit dimensions only after the real swap chain accepted the resize.
+        self.width = width;
+        self.height = height;
         Ok(())
     }
 
