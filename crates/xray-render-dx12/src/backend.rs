@@ -65,13 +65,32 @@ fn encode_texture_upload_dds(upload: &xray_render_api::TextureUpload) -> Result<
     let put = |bytes: &mut [u8], offset: usize, value: u32| bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     put(&mut bytes, 0, crate::texture::DDS_MAGIC);
     put(&mut bytes, 4, 124);
-    let mut flags = crate::texture::DDSD_CAPS | crate::texture::DDSD_HEIGHT | crate::texture::DDSD_WIDTH | crate::texture::DDSD_PIXELFORMAT | crate::texture::DDSD_LINEARSIZE;
+    let compressed = matches!(
+        upload.format,
+        xray_render_api::TextureFormat::Bc1
+            | xray_render_api::TextureFormat::Bc3
+            | xray_render_api::TextureFormat::Bc5
+            | xray_render_api::TextureFormat::Bc7
+    );
+    let size_flag = if compressed { 0x0008_0000 } else { 0x0000_0008 }; // DDSD_LINEARSIZE / DDSD_PITCH
+    let mut flags = crate::texture::DDSD_CAPS
+        | crate::texture::DDSD_HEIGHT
+        | crate::texture::DDSD_WIDTH
+        | crate::texture::DDSD_PIXELFORMAT
+        | size_flag;
     if upload.mip_levels > 1 { flags |= crate::texture::DDSD_MIPMAPCOUNT; }
     put(&mut bytes, 8, flags);
     put(&mut bytes, 12, upload.height);
     put(&mut bytes, 16, upload.width);
-    let top_size = upload.pixels.len().min(u32::MAX as usize) as u32;
-    put(&mut bytes, 20, top_size);
+    let top_size = match upload.format {
+        xray_render_api::TextureFormat::Rgba8 | xray_render_api::TextureFormat::Bgra8 =>
+            upload.width.saturating_mul(4),
+        xray_render_api::TextureFormat::R8 => upload.width,
+        xray_render_api::TextureFormat::Bc1 => upload.width.div_ceil(4).saturating_mul(upload.height.div_ceil(4)).saturating_mul(8),
+        xray_render_api::TextureFormat::Bc3 | xray_render_api::TextureFormat::Bc5 | xray_render_api::TextureFormat::Bc7 =>
+            upload.width.div_ceil(4).saturating_mul(upload.height.div_ceil(4)).saturating_mul(16),
+    };
+    put(&mut bytes, 20, if compressed { top_size } else { top_size });
     put(&mut bytes, 28, upload.mip_levels);
     put(&mut bytes, 76, 32);
     put(&mut bytes, 80, crate::texture::DDPF_FOURCC);
