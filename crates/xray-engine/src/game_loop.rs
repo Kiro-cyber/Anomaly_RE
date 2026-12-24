@@ -23,7 +23,7 @@ use crate::world_loader::{LevelLoadConfig, LoadedWorld, WorldLoader};
 use xray_audio::{AudioListener, AudioManager, AudioManagerConfig};
 use xray_formats::scoc::ScocFile;
 use xray_net::{ClientSession, ClientState, EntityDelta, HostSession, LevelChangeNotice};
-use xray_render_dx12::Dx12Renderer;
+use xray_render_dx12::backend::Dx12Backend;
 use xray_vfs::VirtualFileSystem;
 
 #[derive(Debug, Clone)]
@@ -109,7 +109,7 @@ pub struct EngineRuntime {
     pub input: EngineInput,
     pub camera: FirstPersonCamera,
     pub physics: StalkerController,
-    pub renderer: Option<Dx12Renderer>,
+    pub renderer: Option<Dx12Backend>,
     pub render_bridge: Option<RenderBridge>,
     pub audio: AudioManager,
     pub hud: HudOverlayState,
@@ -176,7 +176,7 @@ impl EngineRuntime {
         let camera_eye_height = physics.active_eye_height();
 
         let (renderer, render_bridge) = if init_renderer {
-            let mut r = Dx12Renderer::new(1)?;
+            let mut r = Dx12Backend::new(1)?;
             r.attach_window_with_frame_latency(window.hwnd(), window.width(), window.height(), config.window.visible)?;
             let rb = RenderBridge::new(&mut r, RenderBridgeConfig::default())?;
             (Some(r), Some(rb))
