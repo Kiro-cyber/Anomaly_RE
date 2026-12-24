@@ -107,6 +107,28 @@ impl SkinnedMeshPacket {
         if self.bone_matrices.is_empty() || self.bone_matrices.iter().flatten().flatten().any(|v| !v.is_finite()) {
             return Err(FrameValidationError("skinned mesh bone palette is empty or non-finite"));
         }
+        if count < 3
+            || (!self.mesh.normals.is_empty() && self.mesh.normals.len() != count)
+            || (!self.mesh.uvs.is_empty() && self.mesh.uvs.len() != count)
+        {
+            return Err(FrameValidationError("skinned mesh vertex attributes or triangle topology are invalid"));
+        }
+        let index_count = if self.mesh.indices.is_empty() { count } else { self.mesh.indices.len() };
+        if index_count < 3 || index_count % 3 != 0
+            || self.mesh.indices.iter().any(|index| *index as usize >= count)
+        {
+            return Err(FrameValidationError("skinned mesh has invalid triangle-list indices"));
+        }
+        if self.mesh.vertices_xyz.iter().flatten().any(|value| !value.is_finite())
+            || self.mesh.normals.iter().flatten().any(|value| !value.is_finite())
+            || self.mesh.uvs.iter().flatten().any(|value| !value.is_finite())
+            || self.mesh.world.iter().flatten().any(|value| !value.is_finite())
+            || self.mesh.material.as_ref().is_some_and(|material| {
+                material.base_color.iter().any(|value| !value.is_finite())
+            })
+        {
+            return Err(FrameValidationError("skinned mesh contains non-finite source mesh data"));
+        }
         let mut output = self.mesh.clone();
         for vertex in 0..count {
             let weights = self.bone_weights[vertex];
@@ -523,9 +545,47 @@ mod skinning_contract_tests {
     #[test]
     fn cpu_skinning_rejects_bad_bone_indices_and_zero_weights() {
         let packet = SkinnedMeshPacket { mesh: MeshPacket { vertices_xyz: vec![[0.0; 3]], ..Default::default() }, bone_matrices: vec![CameraFrame::identity().view], bone_indices: vec![[1, 0, 0, 0]], bone_weights: vec![[1.0, 0.0, 0.0, 0.0]] };
-        assert!(packet.skin_cpu().unwrap_err().0.contains("outside"));
-        let zero = SkinnedMeshPacket { bone_indices: vec![[0; 4]], bone_weights: vec![[0.0; 4]], ..packet };
+        assert!(packet.skin_cpu().unwrap_err().0.contains("triangle topology"));
+        let valid_mesh = MeshPacket { vertices_xyz: vec![[0.0; 3]; 3], indices: vec![0, 1, 2], ..Default::default() };
+        let invalid_index = SkinnedMeshPacket {
+            mesh: valid_mesh.clone(), bone_matrices: vec![CameraFrame::identity().view],
+            bone_indices: vec![[1, 0, 0, 0]; 3], bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+        };
+        assert!(invalid_index.skin_cpu().unwrap_err().0.contains("outside"));
+        let zero = SkinnedMeshPacket {
+            mesh: valid_mesh, bone_matrices: vec![CameraFrame::identity().view],
+            bone_indices: vec![[0; 4]; 3], bone_weights: vec![[0.0; 4]; 3],
+        };
         assert!(zero.skin_cpu().unwrap_err().0.contains("zero total"));
+    }
+
+    #[test]
+    fn cpu_skinning_rejects_malformed_optional_vertex_attributes() {
+        let packet = SkinnedMeshPacket {
+            mesh: MeshPacket {
+                vertices_xyz: vec![[0.0; 3]; 3],
+                normals: vec![[0.0, 1.0, 0.0]],
+                ..Default::default()
+            },
+            bone_matrices: vec![CameraFrame::identity().view],
+            bone_indices: vec![[0; 4]; 3],
+            bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+        };
+        assert!(packet.skin_cpu().unwrap_err().0.contains("vertex attributes"));
+    }
+
+    #[test]
+    fn cpu_skinning_rejects_non_finite_source_mesh_data() {
+        let packet = SkinnedMeshPacket {
+            mesh: MeshPacket {
+                vertices_xyz: vec![[f32::NAN, 0.0, 0.0]; 3],
+                ..Default::default()
+            },
+            bone_matrices: vec![CameraFrame::identity().view],
+            bone_indices: vec![[0; 4]; 3],
+            bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+        };
+        assert!(packet.skin_cpu().unwrap_err().0.contains("non-finite source"));
     }
 }
 #[cfg(test)]
