@@ -122,7 +122,7 @@ pub struct EngineRuntime {
     pub alife: Option<AlifeManager>,
     pub vfs: Option<Arc<VirtualFileSystem>>,
     /// Persistent LuaJIT state and scripts discovered from the mounted game data.
-    /// X-Ray globals are registered incrementally as engine subsystems become available.
+    /// Full X-Ray/Anomaly global bindings are still being integrated.
     pub script_host: Option<xray_scripting::ScriptHost>,
     pub item_grid_index: Option<Arc<ItemGridIndex>>,
     pub elapsed_sec: f32,
