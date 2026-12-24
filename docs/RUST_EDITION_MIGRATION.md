@@ -2,8 +2,9 @@
 
 ## Accepted project decisions
 
-- Target game: S.T.A.L.K.E.R. Anomaly 1.5.3 plus the user's 22 enabled mods.
-- Renderer policy: **replace DirectX 12 with DirectX 11**. DX12 is not retained as a selectable backend.
+- Target game: original S.T.A.L.K.E.R. Anomaly installation, preserving compatibility with its existing data, scripts, configs, archives and third-party mods.
+- Initial compatibility baseline: Anomaly 1.5.3 and the user's documented 22-mod set. This list is a regression baseline, **not a maximum supported mod count or a whitelist**.
+- Renderer policy: **DirectX 12 remains a required, supported renderer**; the existing `Dx12Renderer` is not to be removed merely to satisfy the earlier DX11-only wording. Whether DX11 is also a required backend remains to be explicitly decided. Keep renderer-facing contracts extensible so multiple backends can coexist.
 - Script runtime: **LuaJIT 5.1**, with an Anomaly/X-Ray compatibility API.
 - Distribution target: a standalone `Anomaly.exe`-style launcher/runtime that reads an existing game installation. Original game assets are not bundled or modified.
 - Compatibility goal: preserve existing game data and mods wherever possible; document unavoidable exceptions rather than silently emulating them.
@@ -35,7 +36,9 @@ Therefore the previous DX12 renderer cannot be switched to DX11 by changing a se
 
 ### Renderer
 
-Create `xray-render-dx11` and make it the sole renderer dependency of `xray-engine` once migration is complete. Use D3D11 device/context, DXGI swap chain, D3D11 resources, input layouts, shader compilation compatible with the chosen feature level, and explicit state/resource lifetime management.
+Retain and support `xray-render-dx12` and its `Dx12Renderer` implementation. Do not remove the DX12 backend or make the engine DX11-only. The engine should use renderer-neutral contracts where practical, with backend-specific implementations kept behind that boundary.
+
+DX11 is not yet a confirmed mandatory target under the updated project direction. If retained as a target, implement it as an additional backend rather than a replacement for DX12. Use D3D11 device/context, DXGI swap chain, D3D11 resources, input layouts, shader compilation compatible with the chosen feature level, and explicit state/resource lifetime management.
 
 Do not carry over DX12-only concepts such as bindless descriptor heaps, command lists, resource barriers, or transient descriptor indexing as if they were native D3D11 features. Replace them with D3D11-appropriate resource binding and state management.
 
@@ -49,7 +52,7 @@ Before replacing the renderer implementation, extract renderer-neutral data cont
 - world, dynamic-entity, particle, wallmark and UI draw packets;
 - resize, begin-frame, submit-frame and present lifecycle.
 
-Engine/gameplay code should depend on these contracts, not on `Dx12Renderer`, `DescriptorIndex`, DX12 resource handles, or DX12 push-constant structures.
+Engine/gameplay code should depend on these contracts where backend independence is required. Backend adapters may use `Dx12Renderer`, `DescriptorIndex`, DX12 resource handles and DX12 push-constant structures internally; those types should not leak into renderer-neutral gameplay contracts.
 
 ### LuaJIT
 
@@ -83,11 +86,11 @@ Keep these separate so each can be tested:
 - Build/test the original workspace on Windows x64 with the documented Rust/MSVC toolchain.
 - Record exact failing tests and missing runtime assets.
 
-### Gate 1 — DX11 bring-up
+### Gate 1 — Renderer backend bring-up
 
-- Add `xray-render-dx11` with device, immediate context, swap chain, resize and clear/present.
-- Verify on a DX11-capable Windows machine.
-- Do not yet claim Anomaly scene rendering at this gate.
+- Preserve and validate the existing DX12 device/queue/swapchain path.
+- If DX11 is confirmed as an additional target, validate its device, immediate context, swap chain, resize and clear/present path independently.
+- Verify each supported backend on Windows; do not claim scene rendering at this gate.
 
 ### Gate 2 — Renderer-neutral interface
 
@@ -97,6 +100,7 @@ Keep these separate so each can be tested:
 
 ### Gate 3 — Scene rendering
 
+- Implement and validate scene rendering on every backend that remains an explicit project target, including the retained DX12 backend.
 - Implement vertex/index buffers, textures, depth, rasterizer/blend states, shaders, render targets and basic world mesh rendering.
 - Then add skeletal meshes, HUD weapon, particles, wallmarks, weather, shadows and post-processing.
 
@@ -105,11 +109,12 @@ Keep these separate so each can be tested:
 - Embed LuaJIT 5.1 and implement API coverage incrementally against Anomaly 1.5.3 scripts.
 - A VM that merely executes Lua syntax is insufficient; X-Ray globals, callbacks, userdata and expected semantics are required.
 
-### Gate 5 — Mod compatibility
+### Gate 5 — Original Anomaly and mod compatibility
 
-- Validate each enabled mod by category and by its actual scripts/configs/assets.
-- Do not infer compatibility from a mod name alone.
-- Maintain a test matrix with pass, partial, blocked and not-yet-tested states.
+- Preserve compatibility with an unmodified, legally supplied original Anomaly installation and its normal mod-loading workflows.
+- Validate the documented 22-mod baseline, then expand coverage to third-party Anomaly mods beyond that list.
+- Do not impose a fixed mod-count ceiling or infer compatibility from a mod name alone.
+- Maintain a growing test matrix with mod/version, dependencies, scripts/configs/assets exercised, and pass/partial/blocked/not-yet-tested states.
 
 ### Gate 6 — Standalone packaging
 
