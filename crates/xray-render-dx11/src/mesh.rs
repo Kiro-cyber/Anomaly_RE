@@ -1,0 +1,149 @@
+//! Gate 3 — DX11 vertex/index buffer upload for MeshPacket (Windows).
+
+use crate::device::{Dx11Device, Dx11Error};
+use xray_render_api::MeshPacket;
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use windows::Win32::Graphics::Direct3D11::{
+        ID3D11Buffer, D3D11_BIND_INDEX_BUFFER, D3D11_BIND_VERTEX_BUFFER, D3D11_BUFFER_DESC,
+        D3D11_SUBRESOURCE_DATA, D3D11_USAGE_DEFAULT,
+    };
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct Vertex {
+        pub pos: [f32; 3],
+        pub nrm: [f32; 3],
+        pub uv: [f32; 2],
+    }
+
+    pub struct GpuMesh {
+        pub vb: ID3D11Buffer,
+        pub ib: Option<ID3D11Buffer>,
+        pub index_count: u32,
+        pub vertex_count: u32,
+    }
+
+    pub fn upload_mesh(device: &Dx11Device, packet: &MeshPacket) -> Result<GpuMesh, Dx11Error> {
+        let real = device.real()?;
+        let n = packet.vertices_xyz.len();
+        if n == 0 {
+            return Err(Dx11Error::Other("empty mesh".into()));
+        }
+        let mut verts = Vec::with_capacity(n);
+        for i in 0..n {
+            let pos = packet.vertices_xyz[i];
+            let nrm = packet.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
+            let uv = packet.uvs.get(i).copied().unwrap_or([0.0, 0.0]);
+            verts.push(Vertex { pos, nrm, uv });
+        }
+        let vb = create_buffer(&real.device, bytes_of_slice(&verts), D3D11_BIND_VERTEX_BUFFER)?;
+        let (ib, index_count) = if packet.indices.is_empty() {
+            (None, n as u32)
+        } else {
+            let ib = create_buffer(
+                &real.device,
+                bytes_of_slice(&packet.indices),
+                D3D11_BIND_INDEX_BUFFER,
+            )?;
+            (Some(ib), packet.indices.len() as u32)
+        };
+        Ok(GpuMesh {
+            vb,
+            ib,
+            index_count,
+            vertex_count: n as u32,
+        })
+    }
+
+    fn bytes_of_slice<T>(v: &[T]) -> &[u8] {
+        let len = std::mem::size_of_val(v);
+        unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, len) }
+    }
+
+    fn create_buffer(
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        data: &[u8],
+        bind: windows::Win32::Graphics::Direct3D11::D3D11_BIND_FLAG,
+    ) -> Result<ID3D11Buffer, Dx11Error> {
+        let desc = D3D11_BUFFER_DESC {
+            ByteWidth: data.len() as u32,
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: bind,
+            CPUAccessFlags: Default::default(),
+            MiscFlags: Default::default(),
+            StructureByteStride: 0,
+        };
+        let init = D3D11_SUBRESOURCE_DATA {
+            pSysMem: data.as_ptr() as *const _,
+            SysMemPitch: 0,
+            SysMemSlicePitch: 0,
+        };
+        let mut buf: Option<ID3D11Buffer> = None;
+        unsafe {
+            device
+                .CreateBuffer(&desc, Some(&init), Some(&mut buf))
+                .map_err(|e| Dx11Error::Other(format!("CreateBuffer: {e}")))?;
+        }
+        buf.ok_or_else(|| Dx11Error::Other("null buffer".into()))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadedMesh {
+    pub vertex_count: u32,
+    pub index_count: u32,
+    #[cfg(windows)]
+    pub(crate) gpu: Option<std::sync::Arc<win::GpuMesh>>,
+}
+
+impl UploadedMesh {
+    pub fn upload(device: &Dx11Device, packet: &MeshPacket) -> Result<Self, Dx11Error> {
+        #[cfg(all(windows, feature = "d3d11"))]
+        {
+            if !device.is_headless() {
+                let gpu = win::upload_mesh(device, packet)?;
+                return Ok(Self {
+                    vertex_count: gpu.vertex_count,
+                    index_count: gpu.index_count,
+                    gpu: Some(std::sync::Arc::new(gpu)),
+                });
+            }
+        }
+        let _ = device;
+        Ok(Self {
+            vertex_count: packet.vertices_xyz.len() as u32,
+            index_count: if packet.indices.is_empty() {
+                packet.vertices_xyz.len() as u32
+            } else {
+                packet.indices.len() as u32
+            },
+            #[cfg(windows)]
+            gpu: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Dx11Device;
+
+    #[test]
+    fn headless_upload_counts() {
+        let dev = Dx11Device::headless();
+        let packet = MeshPacket {
+            name: "tri".into(),
+            vertices_xyz: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normals: vec![],
+            uvs: vec![],
+            indices: vec![0, 1, 2],
+            world: Default::default(),
+        };
+        let m = UploadedMesh::upload(&dev, &packet).unwrap();
+        assert_eq!(m.vertex_count, 3);
+        assert_eq!(m.index_count, 3);
+    }
+}
