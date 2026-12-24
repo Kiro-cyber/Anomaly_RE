@@ -1414,7 +1414,7 @@ mod tests {
     fn telemetry_counters_saturate_instead_of_panicking_or_wrapping() {
         let mut manager = AudioManager::new_headless();
         manager.weapon_sounds_triggered = u64::MAX;
-        manager.trigger_weapon_sound("weapons\\\\ak74_shoot", [0.0; 3], [0.0; 3]);
+        manager.trigger_weapon_sound("weapons\\ak74_shoot", [0.0; 3], [0.0; 3]);
         assert_eq!(manager.stats().weapon_sounds_triggered, u64::MAX);
 
         manager.step_parity = u64::MAX;
