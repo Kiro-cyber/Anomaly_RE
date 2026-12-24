@@ -841,7 +841,7 @@ impl GeometryState {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
         let address = unsafe { lt_buf.0.GetGPUVirtualAddress() };
         self.recording_resources.push(lt_buf.0.clone());
@@ -867,7 +867,7 @@ impl GeometryState {
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
-        let pipeline = self.pipeline.as_ref().unwrap();
+        let pipeline = self.pipeline.as_ref().ok_or_else(failure)?;
         let mesh = self.meshes.get(handle).ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
@@ -889,14 +889,14 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         if self.default_lights.is_none() {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
 
         // Clone BEFORE command recording so CPU destruction cannot invalidate a draw.
@@ -966,7 +966,7 @@ impl GeometryState {
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
-        let pipeline = self.pipeline.as_ref().unwrap();
+        let pipeline = self.pipeline.as_ref().ok_or_else(failure)?;
         let mesh = self.meshes.get(handle).ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
@@ -988,14 +988,14 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         if self.default_lights.is_none() {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
 
         // Clone BEFORE command recording so CPU destruction cannot invalidate a draw.
@@ -1104,7 +1104,7 @@ impl GeometryState {
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
-        let pipeline = self.pipeline.as_ref().unwrap();
+        let pipeline = self.pipeline.as_ref().ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
 
         if self.default_transform.is_none() {
@@ -1122,7 +1122,7 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         self.recording_resources.extend([camera.0.clone(), tf_buf.0.clone()]);
@@ -1184,7 +1184,7 @@ impl GeometryState {
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
-        let pipeline = self.pipeline.as_ref().unwrap();
+        let pipeline = self.pipeline.as_ref().ok_or_else(failure)?;
         let mesh = self.meshes.get(handle).ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
@@ -1206,14 +1206,14 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         if self.default_lights.is_none() {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
 
         self.recording_resources.extend([
@@ -1300,14 +1300,14 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         if self.default_lights.is_none() {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
 
         self.recording_resources.extend([
