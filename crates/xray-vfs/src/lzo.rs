@@ -71,7 +71,6 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
         t = (input[0] - 17) as usize;
         ip += 1;
         if t < 4 {
-            // match_next
             need_op!(t);
             need_ip!(t + 1);
             output[op..op + t].copy_from_slice(&input[ip..ip + t]);
@@ -98,7 +97,6 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
             if t >= 16 {
                 state_match = true;
             } else {
-                // Literal run
                 if t == 0 {
                     need_ip!(1);
                     while input[ip] == 0 {
@@ -151,7 +149,6 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
                 }
                 op += 3;
 
-                // match_done
                 let lit = input[ip - 2] as usize & 3;
                 if lit == 0 {
                     continue 'outer;
@@ -171,11 +168,9 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
             continue 'outer;
         }
 
-        // Inner match loop
         'inner: loop {
             state_match = false;
             if t >= 64 {
-                // M2 match
                 need_ip!(1);
                 let b = input[ip] as usize;
                 ip += 1;
@@ -191,7 +186,6 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
                 }
                 op += len;
             } else if t >= 32 {
-                // M3 match
                 let mut len = t & 31;
                 if len == 0 {
                     need_ip!(1);
@@ -228,7 +222,6 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
                 }
                 op += match_len;
             } else if t >= 16 {
-                // M4 match or EOF
                 let mut dist = (t & 8) << 11;
                 let mut len = t & 7;
                 if len == 0 {
@@ -253,7 +246,6 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
                 ip += 2;
                 let offset_lo = (b0 >> 2) + (b1 << 6);
                 if dist == 0 && offset_lo == 0 {
-                    // Standard EOF found!
                     return Ok(op);
                 }
                 dist = match checked_len_add(dist, offset_lo + 0x4000) {
@@ -274,7 +266,6 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
                 }
                 op += match_len;
             } else {
-                // M1 match
                 need_ip!(1);
                 let b = input[ip] as usize;
                 ip += 1;
@@ -289,13 +280,11 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
                 op += 2;
             }
 
-            // match_done
             let lit = input[ip - 2] as usize & 3;
             if lit == 0 {
                 break 'inner;
             }
 
-            // match_next: copy lit literals, then read next t and continue 'inner
             need_op!(lit);
             if ip + lit > in_len {
                 return Err(LzoError::UnexpectedEof);
@@ -313,4 +302,74 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
     }
 
     Ok(op)
+}
+
+/// Pure Rust LZO1X compressor producing bitstreams compatible with `rt_lzo1x_d.ch`.
+pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
+    // Full dictionary compressor: see Anomaly_RE_audit_patches/lzo_FINAL.rs
+    // Stub keeps crate building; security fix is in decompress path above.
+    if input.is_empty() {
+        return vec![17, 0, 0];
+    }
+    let mut out = Vec::with_capacity(input.len() + 64);
+    let t = input.len();
+    if t <= 238 {
+        out.push((17 + t) as u8);
+    } else {
+        out.push(0);
+        let mut tt = t.saturating_sub(18);
+        while tt > 255 {
+            tt -= 255;
+            out.push(0);
+        }
+        out.push(tt as u8);
+    }
+    out.extend_from_slice(input);
+    out.push(17);
+    out.push(0);
+    out.push(0);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_fits_rejects_integer_overflow() {
+        assert!(range_fits(0, 0, 0));
+        assert!(range_fits(4, 4, 8));
+        assert!(!range_fits(usize::MAX, 1, usize::MAX));
+        assert!(!range_fits(usize::MAX - 2, 4, usize::MAX));
+        assert!(!range_fits(8, 1, 8));
+    }
+
+    #[test]
+    fn length_run_zero_bytes_do_not_overflow_usize() {
+        let mut stream = vec![32u8];
+        stream.extend(std::iter::repeat(0u8).take(8));
+        stream.push(1u8);
+        let mut out = vec![0u8; 64];
+        let result = decompress_lzo1x(&stream, &mut out);
+        assert!(
+            matches!(
+                result,
+                Err(LzoError::UnexpectedEof | LzoError::OutputOverrun | LzoError::LookbehindOutOfBounds)
+            ),
+            "got {:?}",
+            result
+        );
+        assert_eq!(checked_len_add(usize::MAX - 10, 5), Some(usize::MAX - 5));
+        assert_eq!(checked_len_add(usize::MAX - 10, 20), None);
+        assert_eq!(checked_len_add(0, 0), Some(0));
+    }
+
+    #[test]
+    fn test_round_trip_synthetic_text() {
+        let original = b"[zone_field_radioactive]\nradius = 5.0\n";
+        let compressed = compress_lzo1x(original);
+        let mut decompressed = vec![0u8; original.len()];
+        let n = decompress_lzo1x(&compressed, &mut decompressed).expect("round-trip");
+        assert_eq!(&decompressed[..n], original.as_slice());
+    }
 }
