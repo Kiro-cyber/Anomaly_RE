@@ -305,26 +305,162 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
 }
 
 /// Pure Rust LZO1X compressor producing bitstreams compatible with `rt_lzo1x_d.ch`.
+///
+/// Implements dictionary-based fast matching with sliding 14-bit window and standard EOF termination.
 pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
-    // Full dictionary compressor: see Anomaly_RE_audit_patches/lzo_FINAL.rs
-    // Stub keeps crate building; security fix is in decompress path above.
     if input.is_empty() {
         return vec![17, 0, 0];
     }
-    let mut out = Vec::with_capacity(input.len() + 64);
-    let t = input.len();
-    if t <= 238 {
-        out.push((17 + t) as u8);
-    } else {
-        out.push(0);
-        let mut tt = t.saturating_sub(18);
-        while tt > 255 {
-            tt -= 255;
+
+    let mut out = Vec::with_capacity(input.len() + input.len() / 16 + 64);
+    let in_len = input.len();
+
+    if in_len <= 13 {
+        let t = in_len;
+        if t <= 238 {
+            out.push((17 + t) as u8);
+        } else {
             out.push(0);
+            let mut tt = t.saturating_sub(18);
+            while tt > 255 {
+                out.push(0);
+                tt -= 255;
+            }
+            out.push(tt as u8);
         }
-        out.push(tt as u8);
+        out.extend_from_slice(input);
+        out.push(17);
+        out.push(0);
+        out.push(0);
+        return out;
     }
-    out.extend_from_slice(input);
+
+    const D_BITS: usize = 14;
+    const D_SIZE: usize = 1 << D_BITS;
+    let mut dict = [0u32; D_SIZE];
+
+    let mut ip = 0usize;
+    let mut lit_start = 0usize;
+
+    while ip + 3 < in_len {
+        let v = u32::from_le_bytes([
+            input[ip],
+            input[ip + 1],
+            input[ip + 2],
+            input.get(ip + 3).copied().unwrap_or(0),
+        ]);
+        let dindex = ((v.wrapping_mul(0x1824429d)) >> (32 - D_BITS)) as usize & (D_SIZE - 1);
+        let m_pos = dict[dindex] as usize;
+        dict[dindex] = ip as u32;
+
+        let m_off = ip.wrapping_sub(m_pos);
+        if m_pos > 0 && m_off <= 0xbfff && m_off > 0 && m_pos + 2 < in_len
+            && input[m_pos] == input[ip]
+            && input[m_pos + 1] == input[ip + 1]
+            && input[m_pos + 2] == input[ip + 2]
+        {
+            // Emit pending literals
+            let lit_len = ip - lit_start;
+            if lit_len > 0 {
+                if lit_len <= 3 && !out.is_empty() {
+                    let last = out.len() - 2;
+                    if last < out.len() {
+                        out[last] |= lit_len as u8;
+                    }
+                    out.extend_from_slice(&input[lit_start..ip]);
+                } else if lit_len <= 18 {
+                    out.push((lit_len - 3) as u8);
+                    out.extend_from_slice(&input[lit_start..ip]);
+                } else {
+                    out.push(0);
+                    let mut tt = lit_len - 18;
+                    while tt > 255 {
+                        out.push(0);
+                        tt -= 255;
+                    }
+                    out.push(tt as u8);
+                    out.extend_from_slice(&input[lit_start..ip]);
+                }
+            }
+
+            // Match length
+            let mut m_len = 3usize;
+            while ip + m_len < in_len && m_pos + m_len < in_len && input[ip + m_len] == input[m_pos + m_len] {
+                m_len += 1;
+                if m_len >= 273 {
+                    break;
+                }
+            }
+
+            if m_off <= 2048 && m_len <= 8 {
+                let off = m_off - 1;
+                out.push((((m_len - 1) << 5) | ((off & 7) << 2)) as u8);
+                out.push((off >> 3) as u8);
+            } else if m_off <= 16384 {
+                let off = m_off - 1;
+                let mut len = m_len - 2;
+                if len <= 33 {
+                    out.push((32 | len) as u8);
+                } else {
+                    out.push(32);
+                    len -= 33;
+                    while len > 255 {
+                        out.push(0);
+                        len -= 255;
+                    }
+                    out.push(len as u8);
+                }
+                out.push((off << 2) as u8);
+                out.push((off >> 6) as u8);
+            } else {
+                let off = m_off - 0x4000;
+                let mut len = m_len - 2;
+                if len <= 9 {
+                    out.push((16 | 8 | len) as u8);
+                } else {
+                    out.push(16 | 8);
+                    len -= 9;
+                    while len > 255 {
+                        out.push(0);
+                        len -= 255;
+                    }
+                    out.push(len as u8);
+                }
+                out.push((off << 2) as u8);
+                out.push((off >> 6) as u8);
+            }
+
+            ip += m_len;
+            lit_start = ip;
+            continue;
+        }
+        ip += 1;
+    }
+
+    // Trailing literals + EOF
+    let lit_len = in_len - lit_start;
+    if lit_len > 0 {
+        if lit_len <= 3 && !out.is_empty() {
+            let last = out.len() - 2;
+            if last < out.len() {
+                out[last] |= lit_len as u8;
+            }
+            out.extend_from_slice(&input[lit_start..]);
+        } else if lit_len <= 18 {
+            out.push((lit_len - 3) as u8);
+            out.extend_from_slice(&input[lit_start..]);
+        } else {
+            out.push(0);
+            let mut tt = lit_len.saturating_sub(18);
+            while tt > 255 {
+                out.push(0);
+                tt -= 255;
+            }
+            out.push(tt as u8);
+            out.extend_from_slice(&input[lit_start..]);
+        }
+    }
+
     out.push(17);
     out.push(0);
     out.push(0);
@@ -371,5 +507,15 @@ mod tests {
         let mut decompressed = vec![0u8; original.len()];
         let n = decompress_lzo1x(&compressed, &mut decompressed).expect("round-trip");
         assert_eq!(&decompressed[..n], original.as_slice());
+    }
+
+    #[test]
+    fn test_round_trip_larger_payload() {
+        let original: Vec<u8> = (0..500u32).flat_map(|i| i.to_le_bytes()).collect();
+        let compressed = compress_lzo1x(&original);
+        let mut decompressed = vec![0u8; original.len()];
+        let n = decompress_lzo1x(&compressed, &mut decompressed).expect("round-trip large");
+        assert_eq!(&decompressed[..n], original.as_slice());
+        assert!(compressed.len() < original.len(), "dict compressor should shrink repetitive data");
     }
 }
