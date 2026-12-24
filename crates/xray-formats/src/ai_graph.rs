@@ -2795,6 +2795,7 @@ mod tests {
 
         assert_eq!(graph.vertex_plane_y(0, f32::NAN, 0.0), None);
         assert_eq!(graph.vertex_plane_y(0, 0.0, f32::INFINITY), None);
+        assert_eq!(graph.vertex_plane_y(0, f32::MAX, f32::MAX), None);
         assert_eq!(graph.find_vertex_by_position([0.0, f32::NAN, 0.0]), None);
         assert_eq!(graph.nearest_vertex([f32::INFINITY, 0.0, 0.0]), None);
         assert_eq!(graph.nearest_vertex([0.0, f32::NAN, 0.0]), None);
