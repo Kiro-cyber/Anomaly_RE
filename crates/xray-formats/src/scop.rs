@@ -177,6 +177,16 @@ impl ScopActorStats {
         let reputation = cur.read_i32()?;
         let position = cur.read_f32_3()?;
         let angles = cur.read_f32_3()?;
+        if !health.is_finite()
+            || !radiation.is_finite()
+            || !stamina.is_finite()
+            || !bleeding.is_finite()
+            || position.into_iter().chain(angles).any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue(
+                "actor stats contain a non-finite floating-point value",
+            ));
+        }
         let game_vertex_id = cur.read_u16()?;
         let level_vertex_id = cur.read_u32()?;
         let holder_id = cur.read_u16()?;
@@ -2644,5 +2654,30 @@ mod tests {
         assert!((w.wind_velocity - 12.0).abs() < 1e-6);
         assert!((w.fog_density - 0.35).abs() < 1e-6);
         assert!(w.thunder_active);
+    }
+}
+
+
+#[cfg(test)]
+mod actor_stats_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_vitals_and_transforms() {
+        let mut stats = ScopActorStats::default();
+        stats.health = f32::NAN;
+        assert!(ScopActorStats::parse(&stats.to_bytes()).is_err());
+
+        stats.health = 1.0;
+        stats.radiation = f32::INFINITY;
+        assert!(ScopActorStats::parse(&stats.to_bytes()).is_err());
+
+        stats.radiation = 0.0;
+        stats.position[1] = f32::NEG_INFINITY;
+        assert!(ScopActorStats::parse(&stats.to_bytes()).is_err());
+
+        stats.position = [0.0; 3];
+        stats.angles[2] = f32::NAN;
+        assert!(ScopActorStats::parse(&stats.to_bytes()).is_err());
     }
 }
