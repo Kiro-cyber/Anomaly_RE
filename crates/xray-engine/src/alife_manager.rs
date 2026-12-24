@@ -325,7 +325,7 @@ impl AlifeManager {
             self.host_actor_id = self.entities.iter()
                 .find(|(id, existing)| {
                     **id != entity_id
-                        && (**id == 0 || matches!(existing.role, EntityRole::LocalHostActor))
+                        && (**id == 0 || matches!(&existing.role, EntityRole::LocalHostActor))
                 })
                 .map(|(id, _)| *id);
         }
