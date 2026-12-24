@@ -86,12 +86,15 @@ pub fn anomaly_bootstrap_order() -> &'static [&'static str] {
 
 #[derive(Debug, Default)]
 pub struct BindingRegistry {
+    /// Names that have actually been installed in the Lua global environment.
     pub names: Vec<String>,
+    /// Legacy Anomaly globals expected by scripts but not necessarily implemented yet.
+    pub expected_names: Vec<String>,
 }
 
 impl BindingRegistry {
     pub fn with_anomaly_defaults() -> Self {
-        let names = [
+        let expected_names = [
             "level", "game", "device", "db", "xr_effects", "xr_conditions", "xr_logic",
             "bind_stalker", "bind_actor", "bind_monster", "bind_weapon", "alife",
             "relation_registry", "news_manager",
@@ -99,11 +102,17 @@ impl BindingRegistry {
         .into_iter()
         .map(str::to_string)
         .collect();
-        Self { names }
+        Self { names: Vec::new(), expected_names }
     }
 
+    /// True only when the corresponding Lua global has actually been registered.
     pub fn contains(&self, name: &str) -> bool {
         self.names.iter().any(|n| n == name)
+    }
+
+    /// True when the name belongs to the legacy Anomaly scripting surface.
+    pub fn expects(&self, name: &str) -> bool {
+        self.expected_names.iter().any(|n| n == name)
     }
 }
 
@@ -552,10 +561,13 @@ mod tests {
     }
 
     #[test]
-    fn default_bindings_include_xr_effects() {
+    fn legacy_binding_expectations_are_not_reported_as_registered_globals() {
         let b = BindingRegistry::with_anomaly_defaults();
-        assert!(b.contains("xr_effects"));
-        assert!(b.contains("level"));
+        assert!(b.expects("xr_effects"));
+        assert!(b.expects("level"));
+        assert!(!b.contains("xr_effects"));
+        assert!(!b.contains("level"));
+        assert!(b.names.is_empty());
     }
 
     #[test]
