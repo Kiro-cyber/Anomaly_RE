@@ -1,7 +1,7 @@
 //! Gate 3 — DX11 vertex/index buffer upload for MeshPacket (Windows).
 
 use crate::device::{Dx11Device, Dx11Error};
-use xray_render_api::MeshPacket;
+use xray_render_api::{MaterialDesc, MeshPacket};
 
 #[cfg(windows)]
 mod win {
@@ -94,6 +94,9 @@ mod win {
 pub struct UploadedMesh {
     pub vertex_count: u32,
     pub index_count: u32,
+    /// Material metadata retained alongside uploaded geometry for the draw pipeline.
+    /// Texture resolution and GPU binding are performed by the renderer at draw time.
+    pub material: Option<MaterialDesc>,
     #[cfg(windows)]
     pub(crate) gpu: Option<std::sync::Arc<win::GpuMesh>>,
 }
@@ -108,6 +111,7 @@ impl UploadedMesh {
                 return Ok(Self {
                     vertex_count: gpu.vertex_count,
                     index_count: gpu.index_count,
+                    material: packet.material.clone(),
                     gpu: Some(std::sync::Arc::new(gpu)),
                 });
             }
@@ -120,6 +124,7 @@ impl UploadedMesh {
             } else {
                 packet.indices.len() as u32
             },
+            material: packet.material.clone(),
             #[cfg(windows)]
             gpu: None,
         })
@@ -127,10 +132,10 @@ impl UploadedMesh {
 }
 
 fn validate_packet(packet: &MeshPacket) -> Result<(), Dx11Error> {
-    if packet.material.is_some() {
-        return Err(Dx11Error::NotAvailable(
-            "DX11 mesh upload does not yet support material bindings",
-        ));
+    if packet.material.as_ref().is_some_and(|material| {
+        material.base_color.iter().any(|value| !value.is_finite())
+    }) {
+        return Err(Dx11Error::Other("mesh material contains non-finite base color".into()));
     }
     if packet.world.iter().flatten().any(|value| !value.is_finite()) {
         return Err(Dx11Error::Other("mesh world transform contains non-finite values".into()));
@@ -222,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_materials_until_dx11_material_binding_exists() {
+    fn upload_preserves_material_metadata_for_the_draw_pipeline() {
         let dev = Dx11Device::headless();
         let packet = MeshPacket {
             vertices_xyz: vec![[0.0, 0.0, 0.0]; 3],
@@ -230,10 +235,8 @@ mod tests {
             material: Some(Default::default()),
             ..Default::default()
         };
-        assert!(UploadedMesh::upload(&dev, &packet)
-            .unwrap_err()
-            .to_string()
-            .contains("material bindings"));
+        let uploaded = UploadedMesh::upload(&dev, &packet).unwrap();
+        assert_eq!(uploaded.material.as_ref().unwrap().base_color, [1.0; 4]);
     }
 
     #[test]
