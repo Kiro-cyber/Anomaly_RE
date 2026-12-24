@@ -55,6 +55,14 @@ SkyVSOutput vs_main(uint vertex_id : SV_VertexID)
     return output;
 }
 
+float3 safe_normalize(float3 value, float3 fallback)
+{
+    float len_sq = dot(value, value);
+    return isfinite(len_sq) && len_sq > 1.0e-8
+        ? value * rsqrt(len_sq)
+        : fallback;
+}
+
 float4 sample_sky(uint index, bool cube, float3 dir, float2 uv)
 {
     if (cube)
@@ -64,7 +72,7 @@ float4 sample_sky(uint index, bool cube, float3 dir, float2 uv)
 
 float4 ps_main(SkyVSOutput input) : SV_Target0
 {
-    float3 dir = normalize(input.local_pos);
+    float3 dir = safe_normalize(input.local_pos, float3(0.0, 1.0, 0.0));
     float4 color0 = float4(0.2, 0.3, 0.5, 1.0);
     float4 color1 = float4(0.1, 0.15, 0.3, 1.0);
 
@@ -89,7 +97,7 @@ float4 ps_main(SkyVSOutput input) : SV_Target0
     // Atmospheric sun glow / phase flare
     if (sun_color.a > 0.0)
     {
-        float sun_cos = saturate(dot(normalize(input.world_dir), normalize(sun_dir.xyz)));
+        float sun_cos = saturate(dot(safe_normalize(input.world_dir, dir), safe_normalize(sun_dir.xyz, float3(0.0, -1.0, 0.0))));
         float sun_flare = pow(sun_cos, 128.0) * sun_color.a;
         blended.rgb += sun_color.rgb * sun_flare;
     }
