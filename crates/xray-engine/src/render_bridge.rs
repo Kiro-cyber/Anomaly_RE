@@ -328,6 +328,22 @@ fn dynamic_visibility_rejects_non_finite_world_and_camera_positions() {
     assert!(classify_dynamic_visibility([0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], &frustum, None).is_none());
 }
 
+#[cfg(test)]
+#[test]
+fn world_material_cache_separates_texture_links_for_the_same_shader() {
+    use xray_formats::ogf::OgfTextureLink;
+
+    let first = [OgfTextureLink { shader: "default".into(), texture: "textures\a".into() }];
+    let second = [OgfTextureLink { shader: "default".into(), texture: "textures\b".into() }];
+    let same_first = [OgfTextureLink { shader: "default".into(), texture: "textures\a".into() }];
+
+    let first_key = world_material_cache_key(Some("deffer"), &first);
+    assert_ne!(first_key, world_material_cache_key(Some("deffer"), &second));
+    assert_eq!(first_key, world_material_cache_key(Some("deffer"), &same_first));
+    assert_ne!(first_key, world_material_cache_key(Some("model"), &same_first));
+}
+
+
 #[derive(Clone, Copy, Default)]
 struct HudMaterial {
     blend: HudBlend,
@@ -672,8 +688,12 @@ impl RenderBridge {
                 };
 
                 let shader = visual.shader.as_ref();
+                let material_key = world_material_cache_key(
+                    shader.map(|shader| shader.raw.as_str()),
+                    &visual.texture_links,
+                );
                 let ((albedo_tex, normal_tex, material_tex), surface, hemisphere_map, forward) = *world_materials
-                    .entry(shader.map_or("", |shader| shader.raw.as_str()))
+                    .entry(material_key)
                     .or_insert_with(|| {
                         let spec = shader.zip(shader_library.as_ref())
                             .and_then(|(shader, library)| library.find_blender(&shader.shader))
@@ -2266,6 +2286,19 @@ fn model_search_paths(key: &str, level_dir: Option<&str>) -> impl Iterator<Item 
         level_dir.and_then(|dir| normalize_virtual_path(&format!("{dir}\\{file}")).ok()),
         (!file.starts_with("meshes\\")).then(|| format!("meshes\\{file}")),
     ].into_iter().flatten()
+}
+
+
+/// Material bindings depend on both the blender/shader and the visual's resolved
+/// texture links. Caching by shader name alone aliases unrelated level materials.
+fn world_material_cache_key(
+    shader_raw: Option<&str>,
+    links: &[xray_formats::ogf::OgfTextureLink],
+) -> (String, Vec<(String, String)>) {
+    (
+        shader_raw.unwrap_or_default().to_owned(),
+        links.iter().map(|link| (link.shader.clone(), link.texture.clone())).collect(),
+    )
 }
 
 fn upload_resolved_mesh(
