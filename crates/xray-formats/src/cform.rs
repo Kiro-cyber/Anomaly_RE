@@ -154,6 +154,11 @@ impl CformModel {
         vertices: Vec<[f32; 3]>,
         triangles: Vec<CformTriangle>,
     ) -> Result<Self, FormatError> {
+        if vertices.iter().flatten().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "CFORM vertex contains a non-finite position",
+            ));
+        }
         let vcount = u32::try_from(vertices.len())
             .map_err(|_| FormatError::InvalidValue("CFORM vertex count exceeds u32"))?;
         let face_count = u32::try_from(triangles.len())
@@ -1350,6 +1355,27 @@ mod tests {
 #[cfg(test)]
 mod cform_numeric_validation_tests {
     use super::*;
+
+    #[test]
+    fn from_parts_rejects_non_finite_vertices() {
+        let triangle = CformTriangle {
+            verts: [0, 1, 2],
+            material: 0,
+            suppress_shadows: false,
+            suppress_wm: false,
+            sector: 0,
+        };
+        let result = CformModel::from_parts(
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, f32::NAN, 1.0]],
+            vec![triangle],
+        );
+        assert!(matches!(
+            result,
+            Err(FormatError::InvalidValue(
+                "CFORM vertex contains a non-finite position"
+            ))
+        ));
+    }
 
     #[test]
     fn rejects_non_finite_collision_bounds_and_vertices() {
