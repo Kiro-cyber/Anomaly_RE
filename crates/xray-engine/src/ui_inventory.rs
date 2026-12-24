@@ -3760,6 +3760,37 @@ mod tests {
     }
 
     #[test]
+    fn trader_placeholder_does_not_grant_free_inventory_items() {
+        let mut inventory = InventoryManager::new();
+        inventory.dialogue = Some(DialoguePromptState {
+            speaker_id: 7,
+            speaker_name: "Trader".to_string(),
+            is_trader: true,
+            greeting: "Trader".to_string(),
+            selected_option: 0,
+            options: vec![
+                "Trading is not available yet.".to_string(),
+                "News".to_string(),
+                "Leave".to_string(),
+            ],
+            status_line: String::new(),
+        });
+        let layout = inventory.layout(1280, 720);
+        let rect = layout.dialogue_option_rects[0];
+        let mut input = EngineInput::new();
+        input.on_mouse_move(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+        input.on_mouse_down(MouseButton::Left);
+
+        inventory.handle_input(&input, 1280, 720, None, None, None);
+
+        assert!(inventory.items.is_empty());
+        assert_eq!(
+            inventory.dialogue.as_ref().unwrap().status_line,
+            "Trading is not implemented yet; no money or items were exchanged."
+        );
+    }
+
+    #[test]
     fn stacked_consumables_reset_uses_for_each_new_unit() {
         use xray_core::ltx_loader::LoadedLtxSource;
 
