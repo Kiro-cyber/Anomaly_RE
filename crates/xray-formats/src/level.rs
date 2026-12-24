@@ -2793,14 +2793,14 @@ mod level_light_numeric_validation_tests {
         let invalid = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
             virtual_path: "lights.ltx".to_owned(),
             depth: 0,
-            text: "[torch_definition]\\nrange = NaN\\n".to_owned(),
+            text: "[torch_definition]\nrange = NaN\n".to_owned(),
         }]);
         assert!(TorchLightConfig::from_ltx(&invalid, "torch_definition", false).is_err());
 
         let color = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
             virtual_path: "lights.ltx".to_owned(),
             depth: 0,
-            text: "[torch_definition]\\ncolor = NaN, 1, 1, 1\\n".to_owned(),
+            text: "[torch_definition]\ncolor = NaN, 1, 1, 1\n".to_owned(),
         }]);
         let config = TorchLightConfig::from_ltx(&color, "torch_definition", false).unwrap();
         assert_eq!(config.color, TorchLightConfig::default().color);
