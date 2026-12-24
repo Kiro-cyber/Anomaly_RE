@@ -2534,6 +2534,17 @@ impl InventoryManager {
                 remove_item = true;
             }
         }
+        if let Some(mgr) = alife.as_deref_mut()
+            && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
+            && let Some(entity) = mgr.entities.get_mut(&entity_id)
+            && let Some(source) = entity.source_scop.as_mut()
+            && let Some(uses) = self.item(uid).and_then(|it| it.remaining_uses)
+            && let Some(saved_uses) = source.spawn.client_data.get_mut(8)
+        {
+            *saved_uses = uses.clamp(0, i64::from(u8::MAX)) as u8;
+            entity.dirty_net_sync = true;
+        }
+
         if remove_item {
             self.items.retain(|it| it.uid != uid);
             if let Some(mgr) = alife.as_deref_mut()
