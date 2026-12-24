@@ -127,33 +127,43 @@ impl ModManager {
     pub fn scan_mods_dir(&mut self, game_root: impl AsRef<Path>) -> Result<usize, VfsError> {
         let mods_dir = game_root.as_ref().join("mods");
         if !mods_dir.is_dir() {
+            self.mods.clear();
             return Ok(0);
         }
-        let mut count = 0;
-        let mut entries: Vec<PathBuf> = fs::read_dir(&mods_dir)
-            .map_err(|e| VfsError::Io(e.to_string()))?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect();
-        entries.sort();
-        for path in entries {
-            let id = path
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "unknown".into());
-            let gamedata_root = resolve_gamedata_root(&path);
-            let category = classify_mod(&gamedata_root);
-            self.mods.push(ModEntry {
-                id,
-                path,
-                gamedata_root,
-                enabled: true,
-                category,
-            });
-            count += 1;
+
+        // Build a fresh snapshot and publish it only after the directory scan
+        // succeeds. Silently dropping individual read_dir errors can otherwise
+        // produce an incomplete mod load order and hide filesystem failures.
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&mods_dir).map_err(|e| VfsError::Io(e.to_string()))? {
+            let path = entry.map_err(|e| VfsError::Io(e.to_string()))?.path();
+            if path.is_dir() {
+                entries.push(path);
+            }
         }
-        Ok(count)
+        entries.sort();
+
+        let discovered: Vec<ModEntry> = entries
+            .into_iter()
+            .map(|path| {
+                let id = path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "unknown".into());
+                let gamedata_root = resolve_gamedata_root(&path);
+                let category = classify_mod(&gamedata_root);
+                ModEntry {
+                    id,
+                    path,
+                    gamedata_root,
+                    enabled: true,
+                    category,
+                }
+            })
+            .collect();
+
+        self.mods = discovered;
+        Ok(self.mods.len())
     }
 
     pub fn enable_matching(&mut self, needles: &[&str]) {
@@ -301,9 +311,12 @@ mod tests {
         )
         .unwrap();
 
-        let (vfs, mgr) = mount_game_with_mods(&root, true).unwrap();
+        let (vfs, mut mgr) = mount_game_with_mods(&root, true).unwrap();
         assert_eq!(mgr.mods.len(), 1);
         assert!(mgr.mods[0].enabled);
+        // Re-scanning refreshes the snapshot instead of duplicating mounts.
+        assert_eq!(mgr.scan_mods_dir(&root).unwrap(), 1);
+        assert_eq!(mgr.mods.len(), 1);
         assert_eq!(mgr.mods[0].category, ModCategory::Configs);
         assert!(vfs.exists("configs\\mcm.ltx"));
         let _ = fs::remove_dir_all(&root);
