@@ -553,7 +553,7 @@ pub struct LevelTransitionManager {
     pub completed_transitions: u32,
     pub last_completed_level: Option<String>,
     pub last_error: Option<String>,
-    next_transition_id: u32,
+    next_transition_id: u64,
     suppressed_changer_id: Option<u16>,
     invitations: BTreeMap<u16, Invitation>,
     reinvite_in: Option<f32>,
@@ -877,11 +877,16 @@ impl LevelTransitionManager {
         if self.state != TransitionState::Idle {
             return None;
         }
-        let transition_id = explicit_id.unwrap_or_else(|| {
-            let id = self.next_transition_id;
-            self.next_transition_id = self.next_transition_id.wrapping_add(1).max(1);
+        let transition_id = if let Some(id) = explicit_id {
+            self.next_transition_id = self
+                .next_transition_id
+                .max(u64::from(id).saturating_add(1));
             id
-        });
+        } else {
+            let id = u32::try_from(self.next_transition_id).ok()?;
+            self.next_transition_id = self.next_transition_id.checked_add(1)?;
+            id
+        };
         let meta = lookup_level_metadata(target_level, self.game_levels.as_ref());
         self.state = TransitionState::SavingPlayerState;
         self.active_prompt = None;
@@ -1512,6 +1517,36 @@ impl LevelTransitionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transition_ids_never_wrap_or_reuse_after_exhaustion() {
+        let mut manager = LevelTransitionManager::new("l01_escape");
+        manager.next_transition_id = u64::from(u32::MAX);
+
+        manager.start_transition_internal(
+            None, 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
+        );
+        assert_eq!(
+            manager.active_transition.as_ref().map(|active| active.transition_id),
+            Some(u32::MAX)
+        );
+
+        manager.state = TransitionState::Idle;
+        manager.active_transition = None;
+        assert!(manager.start_transition_internal(
+            None, 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
+        ).is_none());
+
+        let mut explicit = LevelTransitionManager::new("l01_escape");
+        explicit.start_transition_internal(
+            Some(u32::MAX), 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
+        );
+        explicit.state = TransitionState::Idle;
+        explicit.active_transition = None;
+        assert!(explicit.start_transition_internal(
+            None, 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
+        ).is_none());
+    }
 
     #[test]
     fn test_trigger_volumes_and_prompt_confirmation() {
