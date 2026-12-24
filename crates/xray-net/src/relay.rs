@@ -92,7 +92,7 @@ impl RelayClient {
             relay_addr,
             session_id,
             local_slot,
-            recv_buf: [0u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD],
+            recv_buf: [0u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
         })
     }
 
@@ -163,7 +163,7 @@ impl RelayServer {
         Ok(Self {
             socket,
             sessions: HashMap::new(),
-            buf: [0u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD],
+            buf: [0u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
         })
     }
 
