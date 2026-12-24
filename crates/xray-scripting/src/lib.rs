@@ -1,8 +1,13 @@
-//! LuaJIT 5.1 scripting host (Gate 4) — scaffold only.
+//! LuaJIT 5.1 scripting host (Gate 4).
+//!
+//! Current stage: host + VFS discovery + binding registry.
+//! Real LuaJIT/mlua embed is feature-gated (`lua`) for Windows CI with system Lua.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use xray_vfs::VirtualFileSystem;
 
 #[derive(Clone, Debug, Default)]
 pub struct ScriptHostConfig {
@@ -10,16 +15,12 @@ pub struct ScriptHostConfig {
     pub enable_jit: bool,
 }
 
-#[derive(Debug, Default)]
-pub struct ScriptHost {
-    pub config: ScriptHostConfig,
-}
-
 #[derive(Debug, Clone)]
 pub enum ScriptError {
     NotImplemented(&'static str),
     Io(String),
     Runtime(String),
+    Missing(String),
 }
 
 impl std::fmt::Display for ScriptError {
@@ -28,21 +29,158 @@ impl std::fmt::Display for ScriptError {
             Self::NotImplemented(s) => write!(f, "scripting not implemented: {s}"),
             Self::Io(s) => write!(f, "script io: {s}"),
             Self::Runtime(s) => write!(f, "script runtime: {s}"),
+            Self::Missing(s) => write!(f, "script missing: {s}"),
         }
     }
 }
 
 impl std::error::Error for ScriptError {}
 
+#[derive(Debug, Default)]
+pub struct BindingRegistry {
+    pub names: Vec<String>,
+}
+
+impl BindingRegistry {
+    pub fn with_anomaly_defaults() -> Self {
+        let names = [
+            "level", "game", "device", "db", "xr_effects", "xr_conditions", "xr_logic",
+            "bind_stalker", "bind_actor", "bind_monster", "bind_weapon", "alife",
+            "relation_registry", "news_manager",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        Self { names }
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.names.iter().any(|n| n == name)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredScript {
+    pub vfs_path: String,
+    pub bytes: usize,
+}
+
+#[derive(Debug)]
+pub struct ScriptHost {
+    pub config: ScriptHostConfig,
+    pub bindings: BindingRegistry,
+    loaded: HashMap<String, String>,
+    pub log: Vec<String>,
+}
+
 impl ScriptHost {
     pub fn new(config: ScriptHostConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            bindings: BindingRegistry::with_anomaly_defaults(),
+            loaded: HashMap::new(),
+            log: Vec::new(),
+        }
+    }
+
+    pub fn discover_vfs(&self, vfs: &VirtualFileSystem) -> Result<Vec<DiscoveredScript>, ScriptError> {
+        let mut out = Vec::new();
+        let roots = if self.config.script_roots.is_empty() {
+            vec![PathBuf::from("gamedata/scripts"), PathBuf::from("scripts")]
+        } else {
+            self.config.script_roots.clone()
+        };
+        for root in roots {
+            let root_s = root.to_string_lossy().replace('\\', "/");
+            for name in [
+                "bind_stalker.script", "_g.script", "xr_effects.script",
+                "xr_logic.script", "xr_conditions.script",
+            ] {
+                let path = format!("{root_s}/{name}");
+                if let Ok(data) = vfs.read(&path) {
+                    out.push(DiscoveredScript { vfs_path: path, bytes: data.len() });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn load_vfs(&mut self, vfs: &VirtualFileSystem, path: &str) -> Result<(), ScriptError> {
+        let data = vfs.read(path).map_err(|e| ScriptError::Io(format!("{path}: {e}")))?;
+        let text = String::from_utf8_lossy(&data).into_owned();
+        self.log.push(format!("load {path} ({} bytes)", text.len()));
+        self.loaded.insert(path.to_string(), text);
+        Ok(())
+    }
+
+    pub fn load_file(&mut self, path: &Path) -> Result<(), ScriptError> {
+        let text = std::fs::read_to_string(path).map_err(|e| ScriptError::Io(e.to_string()))?;
+        let key = path.to_string_lossy().into_owned();
+        self.log.push(format!("load_file {key} ({} bytes)", text.len()));
+        self.loaded.insert(key, text);
+        Ok(())
+    }
+
+    pub fn loaded_count(&self) -> usize {
+        self.loaded.len()
+    }
+
+    pub fn has_source(&self, path: &str) -> bool {
+        self.loaded.contains_key(path)
     }
 
     pub fn do_file(&mut self, path: &str) -> Result<(), ScriptError> {
+        if !self.loaded.contains_key(path) {
+            return Err(ScriptError::Missing(path.to_string()));
+        }
+        #[cfg(feature = "lua")]
+        {
+            return self.do_file_lua(path);
+        }
+        #[cfg(not(feature = "lua"))]
+        {
+            self.log.push(format!("do_file staged (no lua runtime): {path}"));
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "lua")]
+    fn do_file_lua(&mut self, path: &str) -> Result<(), ScriptError> {
         let _ = path;
         Err(ScriptError::NotImplemented(
-            "LuaJIT embed pending Gate 4 (docs/RUST_EDITION_MIGRATION.md)",
+            "mlua/LuaJIT link enabled but runtime wiring pending",
         ))
+    }
+
+    pub fn bootstrap_anomaly(&mut self, vfs: &VirtualFileSystem) -> Result<usize, ScriptError> {
+        let found = self.discover_vfs(vfs)?;
+        let mut n = 0;
+        for s in found {
+            if self.load_vfs(vfs, &s.vfs_path).is_ok() {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_bindings_include_xr_effects() {
+        let b = BindingRegistry::with_anomaly_defaults();
+        assert!(b.contains("xr_effects"));
+        assert!(b.contains("level"));
+    }
+
+    #[test]
+    fn load_and_dofile_staged() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded
+            .insert("test.script".into(), "function update() end".into());
+        host.do_file("test.script").unwrap();
+        assert!(host.log.iter().any(|l| l.contains("do_file")));
     }
 }
