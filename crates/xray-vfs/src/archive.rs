@@ -517,7 +517,6 @@ mod tests {
         }
     }
 
-    use super::*;
     use crate::lzhuf::compress_lzhuf;
 
     #[test]
