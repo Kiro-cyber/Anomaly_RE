@@ -362,16 +362,19 @@ impl AlifeManager {
     }
 
     /// Allocate the next free entity ID below [`INVALID_OBJECT_ID`] (`0xFFFF`).
-    pub fn allocate_entity_id(&mut self) -> u16 {
-        let mut candidate = self.next_dynamic_id.max(1);
-        while self.entities.contains_key(&candidate) || candidate == INVALID_OBJECT_ID {
+    pub fn allocate_entity_id(&mut self) -> Option<u16> {
+        let mut candidate = self.next_dynamic_id.clamp(1, INVALID_OBJECT_ID - 1);
+        for _ in 0..(usize::from(INVALID_OBJECT_ID) - 1) {
+            if !self.entities.contains_key(&candidate) {
+                self.next_dynamic_id = candidate + 1;
+                return Some(candidate);
+            }
             candidate = candidate.wrapping_add(1);
-            if candidate == 0 {
+            if candidate == INVALID_OBJECT_ID || candidate == 0 {
                 candidate = 1;
             }
         }
-        self.next_dynamic_id = candidate.saturating_add(1);
-        candidate
+        None
     }
 
     /// Seed initial world entities from a level's static `level.spawn` packets when starting without `.scop`.
@@ -400,7 +403,10 @@ impl AlifeManager {
                 subclass_payload: Vec::new(),
             });
             let entity_id = if pkt.id == INVALID_OBJECT_ID || self.entities.contains_key(&pkt.id) {
-                self.allocate_entity_id()
+                let Some(id) = self.allocate_entity_id() else {
+                    continue;
+                };
+                id
             } else {
                 pkt.id
             };
@@ -466,7 +472,9 @@ impl AlifeManager {
             return existing_id;
         }
 
-        let entity_id = self.allocate_entity_id();
+        let Some(entity_id) = self.allocate_entity_id() else {
+            return INVALID_OBJECT_ID;
+        };
         let spawn_pos = self
             .host_actor()
             .map(|a| [a.position[0] + 1.5 * f32::from(slot), a.position[1], a.position[2]])
@@ -859,5 +867,34 @@ mod level_spawn_tests {
             assert_eq!(item.condition, 0.75);
             assert_eq!(item.upgrades, vec!["upgrade_test".to_string()]);
         }
+    }
+}
+
+
+#[cfg(test)]
+mod entity_id_allocator_tests {
+    use super::*;
+
+    #[test]
+    fn exhausted_entity_id_space_returns_none_without_looping() {
+        let mut manager = AlifeManager::default();
+        manager.entities.extend(
+            (1..INVALID_OBJECT_ID).map(|id| {
+                (id, test_entity(id, INVALID_STORY_ID, EntityRole::Stalker))
+            }),
+        );
+        manager.next_dynamic_id = INVALID_OBJECT_ID - 1;
+
+        assert_eq!(manager.allocate_entity_id(), None);
+    }
+
+    #[test]
+    fn allocator_wraps_to_first_free_id() {
+        let mut manager = AlifeManager::default();
+        manager.next_dynamic_id = INVALID_OBJECT_ID - 1;
+        manager.insert_entity(test_entity(INVALID_OBJECT_ID - 1, INVALID_STORY_ID, EntityRole::Stalker));
+
+        assert_eq!(manager.allocate_entity_id(), Some(1));
+        assert_eq!(manager.allocate_entity_id(), Some(2));
     }
 }
