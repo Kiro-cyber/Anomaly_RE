@@ -1883,7 +1883,7 @@ impl InventoryManager {
                 item.ammo_elapsed = Some(i64::from(ammo.ammo_left));
                 if let Some(settings) = &self.item_settings {
                     let box_size = settings.read_f32(&item.section, "box_size", 0.0);
-                    if box_size > 0.0 {
+                    if box_size.is_finite() && box_size > 0.0 {
                         item.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
                     }
                 }
@@ -1900,7 +1900,7 @@ impl InventoryManager {
                     _ => None,
                 };
             } else if let ScopAlifePayload::InventoryItem(saved) = &entity.payload {
-                item.condition = saved.condition.clamp(0.0, 1.0);
+                item.condition = sanitize_condition(saved.condition);
             }
             items.push(item);
         }
@@ -2004,7 +2004,7 @@ impl InventoryManager {
                         item.ammo_type = Some(i64::from(weapon.ammo_type));
                     }
                     ScopAlifePayload::InventoryItem(saved) => {
-                        item.condition = saved.condition.clamp(0.0, 1.0);
+                        item.condition = sanitize_condition(saved.condition);
                         item.has_upgrades = !saved.upgrades.is_empty();
                     }
                     _ => {}
@@ -3016,13 +3016,13 @@ impl InventoryManager {
                             }
                             match &source.payload {
                                 ScopAlifePayload::Weapon(weapon) => {
-                                    it.condition = weapon.item.condition.clamp(0.0, 1.0);
+                                    it.condition = sanitize_condition(weapon.item.condition);
                                     it.has_upgrades = !weapon.item.upgrades.is_empty();
                                     it.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
                                     it.ammo_type = Some(i64::from(weapon.ammo_type));
                                 }
                                 ScopAlifePayload::InventoryItem(saved) => {
-                                    it.condition = saved.condition.clamp(0.0, 1.0);
+                                    it.condition = sanitize_condition(saved.condition);
                                     it.has_upgrades = !saved.upgrades.is_empty();
                                 }
                                 _ => {}
