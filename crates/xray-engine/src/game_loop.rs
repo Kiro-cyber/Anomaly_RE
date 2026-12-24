@@ -23,7 +23,7 @@ use crate::world_loader::{LevelLoadConfig, LoadedWorld, WorldLoader};
 use xray_audio::{AudioListener, AudioManager, AudioManagerConfig};
 use xray_formats::scoc::ScocFile;
 use xray_net::{ClientSession, ClientState, EntityDelta, HostSession, LevelChangeNotice};
-use xray_render_dx12::Dx12Renderer;
+use xray_render_dx12::backend::Dx12Backend;
 use xray_vfs::VirtualFileSystem;
 
 #[derive(Debug, Clone)]
@@ -109,7 +109,7 @@ pub struct EngineRuntime {
     pub input: EngineInput,
     pub camera: FirstPersonCamera,
     pub physics: StalkerController,
-    pub renderer: Option<Dx12Renderer>,
+    pub renderer: Option<Dx12Backend>,
     pub render_bridge: Option<RenderBridge>,
     pub audio: AudioManager,
     pub hud: HudOverlayState,
@@ -121,10 +121,10 @@ pub struct EngineRuntime {
     pub world: Option<LoadedWorld>,
     pub alife: Option<AlifeManager>,
     pub vfs: Option<Arc<VirtualFileSystem>>,
-    /// Scripts discovered from the mounted game data. The current host stages source;
-    /// execution remains gated on the LuaJIT runtime implementation.
+    /// Persistent LuaJIT state and scripts discovered from the mounted game data.
+    /// Full X-Ray/Anomaly global bindings are still being integrated.
     pub script_host: Option<xray_scripting::ScriptHost>,
-    pub item_grid_index: Option<Arc<ItemGridIndex>>;
+    pub item_grid_index: Option<Arc<ItemGridIndex>>,
     pub elapsed_sec: f32,
     pub running: bool,
     pause_menu: PauseMenu,
@@ -176,7 +176,7 @@ impl EngineRuntime {
         let camera_eye_height = physics.active_eye_height();
 
         let (renderer, render_bridge) = if init_renderer {
-            let mut r = Dx12Renderer::new(1)?;
+            let mut r = Dx12Backend::new(1)?;
             r.attach_window_with_frame_latency(window.hwnd(), window.width(), window.height(), config.window.visible)?;
             let rb = RenderBridge::new(&mut r, RenderBridgeConfig::default())?;
             (Some(r), Some(rb))
@@ -223,13 +223,56 @@ impl EngineRuntime {
     }
 
     /// Attach a shared [`VirtualFileSystem`] for on-demand dynamic model/texture/audio streaming.
-    pub fn attach_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
-        self.attach_title_vfs(Arc::clone(&vfs));
+    pub fn attach_vfs(
+        &mut self,
+        vfs: Arc<VirtualFileSystem>,
+    ) -> Result<(), xray_scripting::ScriptError> {
+        self.attach_title_vfs(Arc::clone(&vfs))?;
         self.load_gameplay_assets(&vfs);
+        Ok(())
+    }
+
+    /// Execute a previously discovered Anomaly script in the runtime's persistent LuaJIT state.
+    ///
+    /// Script sources are staged during VFS attachment; execution is explicit so bootstrap
+    /// chunks are not run before their engine-facing X-Ray globals and subsystems are ready.
+    pub fn execute_script(&mut self, vfs_path: &str) -> Result<(), xray_scripting::ScriptError> {
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.do_file(vfs_path)
+    }
+
+    /// Execute the available core Anomaly bootstrap scripts after native globals are registered.
+    pub fn execute_bootstrap_scripts(&mut self) -> Result<usize, xray_scripting::ScriptError> {
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.execute_bootstrap()
+    }
+
+    /// Expose an engine service/value to Lua before executing scripts that depend on it.
+    pub fn register_script_global<T>(
+        &mut self,
+        name: &str,
+        value: T,
+    ) -> Result<(), xray_scripting::ScriptError>
+    where
+        T: xray_scripting::mlua::IntoLua,
+    {
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.register_global(name, value)
     }
 
     /// Attach the assets and preferences needed before showing the title menu.
-    pub fn attach_title_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
+    pub fn attach_title_vfs(
+        &mut self,
+        vfs: Arc<VirtualFileSystem>,
+    ) -> Result<(), xray_scripting::ScriptError> {
+        // Fail startup rather than silently running with a partially preloaded script tree.
+        let script_host = crate::script_bootstrap::try_bootstrap_scripts(&vfs)?;
         if self.vfs.as_ref().is_none_or(|mounted| !Arc::ptr_eq(mounted, &vfs)) {
             self.hud_weapon.reset_backpack_assets();
         }
@@ -274,10 +317,10 @@ impl EngineRuntime {
         self.audio.attach_vfs(Arc::clone(&vfs));
         self.pda.invalidate_map_cache();
         self.level_transition.invalidate_vfs_cache();
-        // Bootstrap scripts only after the new VFS is attached, so mod/archive
-        // priority resolution is already in effect when script sources are read.
-        self.script_host = Some(crate::script_bootstrap::bootstrap_scripts(&vfs));
+        // The script host was fully preloaded before mutating runtime state.
+        self.script_host = Some(script_host);
         self.vfs = Some(vfs);
+        Ok(())
     }
 
     fn load_gameplay_assets(&mut self, vfs: &VirtualFileSystem) {

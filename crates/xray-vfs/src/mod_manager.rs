@@ -173,11 +173,18 @@ impl ModManager {
     }
 
     pub fn enable_matching(&mut self, needles: &[&str]) {
+        // Ignore blank selectors: an empty string is contained in every mod ID
+        // and would otherwise silently enable the entire installation.
+        let needles: Vec<String> = needles
+            .iter()
+            .map(|needle| needle.trim().to_ascii_lowercase())
+            .filter(|needle| !needle.is_empty())
+            .collect();
+
         for m in &mut self.mods {
             let id_l = m.id.to_ascii_lowercase();
-            m.enabled = needles.iter().any(|n| {
-                let n = n.to_ascii_lowercase();
-                id_l.contains(&n) || n.contains(&id_l)
+            m.enabled = needles.iter().any(|needle| {
+                id_l.contains(needle.as_str()) || needle.contains(id_l.as_str())
             });
         }
     }
@@ -205,11 +212,15 @@ impl ModManager {
     }
 
     pub fn set_status(&mut self, name_substr: &str, status: CompatStatus, notes: impl Into<String>) {
-        let key = name_substr.to_ascii_lowercase();
+        let key = name_substr.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        let notes = notes.into();
         for row in &mut self.matrix {
             if row.name.to_ascii_lowercase().contains(&key) {
                 row.status = status;
-                row.notes = notes.into();
+                row.notes = notes;
                 return;
             }
         }
@@ -291,13 +302,18 @@ pub fn mount_game_with_mods(
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_mod_tree() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "anomaly_mod_test_{}",
-            std::process::id()
+            "anomaly_mod_test_{}_{}",
+            std::process::id(),
+            nonce
         ));
-        let _ = fs::remove_dir_all(&root);
         let mod_a = root.join("mods").join("MCM_test");
         fs::create_dir_all(mod_a.join("gamedata").join("configs")).unwrap();
         let mut f = fs::File::create(mod_a.join("gamedata").join("configs").join("mcm.ltx")).unwrap();
@@ -327,6 +343,27 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn set_status_ignores_blank_selector() {
+        let mut manager = ModManager::new();
+        manager.set_status("", CompatStatus::Pass, "must not match every row");
+        assert!(manager.matrix.iter().all(|row| row.status == CompatStatus::NotYetTested));
+    }
+
+    #[test]
+    fn enable_matching_ignores_blank_selectors() {
+        let root = temp_mod_tree();
+        let mut manager = ModManager::new();
+        assert_eq!(manager.scan_mods_dir(&root).unwrap(), 1);
+
+        manager.enable_matching(&["", "   "]);
+        assert!(!manager.mods[0].enabled);
+
+        manager.enable_matching(&[" MCM_ "]);
+        assert!(manager.mods[0].enabled);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

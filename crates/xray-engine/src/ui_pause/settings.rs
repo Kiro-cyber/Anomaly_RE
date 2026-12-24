@@ -1,6 +1,14 @@
 use xray_formats::fonts::FontAlignment;
 
-use super::catalog::{RowKind, title};
+use super::catalog::{Catalog, Group, Row, RowKind, title};
+
+fn catalog_row(catalog: Option<&Catalog>, index: usize) -> Option<&Row> {
+    catalog?.rows.get(index)
+}
+
+fn catalog_group(catalog: Option<&Catalog>, index: usize) -> Option<&Group> {
+    catalog?.groups.get(index)
+}
 use super::layout::{MenuArt, OptionsLayout, Rect, draw_text_in};
 use super::{MenuSettings, PauseMenu, UiFontResource};
 
@@ -315,8 +323,10 @@ impl Control {
         } else {
             direction
         };
+        let current = self.slider_value(*settings);
+        let current = if current.is_finite() { current.clamp(min, max) } else { min };
         let value = fraction.map_or_else(
-            || self.slider_value(*settings) + step * direction,
+            || current + step * direction,
             |t| min + (max - min) * self.track_fraction(t.clamp(0.0, 1.0)),
         );
         let value = (min + ((value - min) / step).round() * step).clamp(min, max);
@@ -521,8 +531,18 @@ pub(super) fn render(
         let rect = control.rect(layout, index.saturating_sub(first));
         let (key, fallback) = control.caption();
         let suffix = if index == menu.focused { "h" } else { "e" };
-        if let Control::CatalogRow(row) = control {
-            let row = &menu.catalog.as_ref().unwrap().rows[row];
+        if let Control::CatalogRow(row_index) = control {
+            let Some(row) = catalog_row(menu.catalog.as_ref(), row_index) else {
+                text(
+                    art,
+                    label_font,
+                    "Unavailable",
+                    inset(rect, layout.caption),
+                    FontAlignment::Left,
+                    [0.57, 0.57, 0.55, 1.0],
+                );
+                continue;
+            };
             let label = menu.layouts.text(&row.label, &row.fallback);
             match row.kind {
                 RowKind::Line => panel(
@@ -561,9 +581,12 @@ pub(super) fn render(
             continue;
         }
         let label = if let Control::Group { id, .. } = control {
-            let group = &menu.catalog.as_ref().unwrap().groups[id];
-            menu.layouts
-                .text(&format!("ui_mm_menu_{}", group.id), &title(&group.id))
+            catalog_group(menu.catalog.as_ref(), id)
+                .map(|group| {
+                    menu.layouts
+                        .text(&format!("ui_mm_menu_{}", group.id), &title(&group.id))
+                })
+                .unwrap_or_else(|| "Unavailable".to_owned())
         } else {
             let label = menu.layouts.text(key, fallback);
             if control == Control::TextureLod {
@@ -776,5 +799,21 @@ pub(super) fn render(
             FontAlignment::Center,
             [0.95, 0.63, 0.32, 1.0],
         );
+    }
+}
+
+
+#[cfg(test)]
+mod catalog_access_tests {
+    use super::*;
+
+    #[test]
+    fn catalog_controls_tolerate_missing_catalog_and_stale_indices() {
+        let catalog = Catalog::default();
+
+        assert!(catalog_row(None, 0).is_none());
+        assert!(catalog_group(None, 0).is_none());
+        assert!(catalog_row(Some(&catalog), 0).is_none());
+        assert!(catalog_group(Some(&catalog), 0).is_none());
     }
 }

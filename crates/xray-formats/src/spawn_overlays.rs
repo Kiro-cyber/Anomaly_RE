@@ -549,11 +549,19 @@ impl SpawnOverlaysConfig {
                     continue;
                 };
                 let old_offset = graph.header.levels[lvl_idx].offset;
+                // Reject malformed mod/config offsets before they can poison every
+                // vertex on the level and the inter-level edge distances.
+                if !new_offset.iter().all(|value| value.is_finite()) {
+                    continue;
+                }
                 let delta = [
                     new_offset[0] - old_offset[0],
                     new_offset[1] - old_offset[1],
                     new_offset[2] - old_offset[2],
                 ];
+                if !delta.iter().all(|value| value.is_finite()) {
+                    continue;
+                }
                 if delta.iter().all(|d| d.abs() <= 1.0e-5) {
                     continue;
                 }
@@ -1220,6 +1228,59 @@ object_flags = 0x201
 #[cfg(test)]
 mod spawn_overlay_numeric_validation_tests {
     use super::*;
+
+    #[test]
+    fn rejects_non_finite_level_offsets_without_mutating_the_graph() {
+        let config = SpawnOverlaysConfig {
+            sync_level_offsets: true,
+            ..Default::default()
+        };
+        let mut graph = GameGraph {
+            header: GameGraphHeader {
+                version: 10,
+                vertex_count: 1,
+                edge_count: 0,
+                death_point_count: 0,
+                guid: [0; 2],
+                levels: vec![GameLevelInfo {
+                    name: "test_level".into(),
+                    offset: [0.0; 3],
+                    id: 1,
+                    section: "test".into(),
+                    guid: [0; 2],
+                }],
+            },
+            vertices: vec![GameVertex {
+                local_point: [1.0, 2.0, 3.0],
+                global_point: [1.0, 2.0, 3.0],
+                level_id: 1,
+                level_vertex_id: 0,
+                vertex_types: [0; 4],
+                edge_offset: 42,
+                point_offset: 42,
+                neighbour_count: 0,
+                death_point_count: 0,
+            }],
+            edges: Vec::new(),
+            death_points: Vec::new(),
+            cross_tables: Vec::new(),
+        };
+        let report = config.apply_to_game_graph(
+            &mut graph,
+            &[("test_level", [f32::NAN, 10.0, 20.0])],
+        );
+        assert_eq!(report.levels_moved, 0);
+        assert_eq!(graph.header.levels[0].offset, [0.0; 3]);
+        assert_eq!(graph.vertices[0].global_point, [1.0, 2.0, 3.0]);
+
+        graph.header.levels[0].offset = [-f32::MAX, 0.0, 0.0];
+        let report = config.apply_to_game_graph(
+            &mut graph,
+            &[("test_level", [f32::MAX, 10.0, 20.0])],
+        );
+        assert_eq!(report.levels_moved, 0);
+        assert_eq!(graph.vertices[0].global_point, [1.0, 2.0, 3.0]);
+    }
 
     #[test]
     fn rejects_non_finite_spawn_vectors_and_link_tolerances() {

@@ -2,9 +2,9 @@
 
 **Чистый порт движка X-Ray / S.T.A.L.K.E.R. Anomaly на Rust.**
 
-Проект переписывает рантайм Monolith/Anomaly на безопасный Rust: VFS, форматы, **целевой DX11-рендерер**, LuaJIT, сеть, звук и игровой цикл. Цель — Anomaly 1.5.3 + 22 мода на установленном каталоге игры, без C++-рантайма X-Ray.
+Проект переписывает рантайм Monolith/Anomaly на безопасный Rust: VFS, форматы, **DX12-рендерер**, LuaJIT, сеть, звук и игровой цикл. Цель — Anomaly 1.5.3 + 22 мода на установленном каталоге игры, без C++-рантайма X-Ray.
 
-Текущий workspace ещё содержит **временный DX12** backend; он не является конечной целью (см. `docs/RUST_EDITION_MIGRATION.md`).
+DX12 — единственный поддерживаемый графический backend проекта.
 
 > Репозиторий: [github.com/Kiro-cyber/Anomaly_RE](https://github.com/Kiro-cyber/Anomaly_RE)
 
@@ -16,16 +16,16 @@
 |---|---|
 | VFS + LTX / OGF / OMF / ANM | Работает |
 | LZO (безопасная декомпрессия) | Исправлено |
-| **Целевой рендерер DX11** (Gate 1–3) | Scaffold `xray-render-dx11` |
-| Renderer-neutral API (Gate 2) | Scaffold `xray-render-api` |
-| DX12 runtime (временный) | Работает, **не** конечная цель |
-| LuaJIT 5.1 + API (Gate 4) | Scaffold `xray-scripting` |
+| **DX12 renderer** (Gate 1–3) | Основной backend; развитие продолжается |
+| Renderer-neutral API (Gate 2) | Contracts and DX12 adapter exist; UI producer migration remains incomplete |
+| DX12 runtime | Основной и единственный графический backend |
+| LuaJIT 5.1 runtime (Gate 4) | Embedded through `mlua`/vendored LuaJIT; X-Ray/Anomaly API and script parity incomplete |
 | HUD / сеть / аудио на текущем runtime | В работе (parity) |
 | 22 целевых мода (Gate 5) | Не проверено |
 | Упаковка standalone (Gate 6) | Не готово |
 
 **Завершение порта** = gates из [`docs/RUST_EDITION_MIGRATION.md`](docs/RUST_EDITION_MIGRATION.md), матрица: [`docs/REQUIREMENTS_MATRIX.md`](docs/REQUIREMENTS_MATRIX.md).  
-DX12-фиксы ≠ завершение DX11-порта.
+DX12 runtime и сцена должны пройти все acceptance gates; наличие backend само по себе не означает завершение порта.
 
 Ветка: `feature/port-parity`.
 
@@ -35,7 +35,7 @@ DX12-фиксы ≠ завершение DX11-порта.
 
 - **Standalone pure-Rust runtime** — без runtime-зависимости от C++ X-Ray
 - **Совместимость с данными Anomaly** — `fsgame.ltx`, уровни, `.scop`/`.scoc` сейвы
-- **Целевой DX11** (в разработке) + временный DX12 runtime
+- **DX12** (единственный поддерживаемый графический backend)
 - **Первое лицо** — оружие, hands/item, ADS, отдача, muzzle flash
 - **Сеть** — P2P UDP, STUN, XRRL relay, co-op sync
 - **Звук** — pure-Rust Vorbis + 3D spatial mixer (WASAPI)
@@ -48,7 +48,7 @@ DX12-фиксы ≠ завершение DX11-порта.
 | Компонент | Минимум |
 |---|---|
 | ОС | Windows 10/11 x64 |
-| GPU | **Целевой:** DirectX 11; временно в runtime используется DX12 |
+| GPU | DirectX 12 (единственный поддерживаемый backend) |
 | Rust | **1.85+** (edition 2024) |
 | Данные | Установка S.T.A.L.K.E.R. Anomaly (gamedata + levels) |
 
@@ -88,9 +88,8 @@ crates/
   xray-vfs           # Архивы, LZO
   xray-formats       # OGF / OMF / ANM / …
   xray-render-api    # Нейтральный API (Gate 2)
-  xray-render-dx11   # Целевой backend (Gate 1+)
-  xray-render-dx12   # Временный backend
-  xray-scripting     # LuaJIT host (Gate 4, scaffold)
+  xray-render-dx12   # Единственный графический backend
+  xray-scripting     # Embedded LuaJIT host; X-Ray/Anomaly bindings in progress
   xray-audio / xray-net / xray-engine
 ```
 

@@ -40,7 +40,7 @@ pub use level_transition::{
 };
 pub use physics::{CapsuleConfig, StalkerController};
 pub use render_bridge::{FrameRenderStats, HudOverlayState, RenderBridge, RenderBridgeConfig};
-pub use xray_render_api::{CameraFrame, FrameLight, FrameSubmit, RendererBackend};
+pub use xray_render_api::{CameraFrame, FrameLight, FrameSubmit, RendererBackend, RendererBackendDyn};
 pub use xray_render_dx12::Dx12Backend;
 pub use timer::EngineTimer;
 pub use ui_inventory::{

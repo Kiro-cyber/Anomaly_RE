@@ -654,8 +654,22 @@ impl RenderBridge {
             }
             let mut handles = renderer.create_level_mesh_page(vertices, indices, ranges)?.into_iter();
             for &(visual, has_fastpath) in visuals {
-                let mesh_handle = handles.next().expect("one range per visual");
-                let fastpath_handle = has_fastpath.then(|| handles.next().expect("one range per fastpath"));
+                let mesh_handle = handles.next().ok_or_else(|| {
+                    windows::core::Error::new(
+                        windows::core::HRESULT(0x80004005u32 as i32),
+                        "mesh page returned fewer ranges than requested visuals",
+                    )
+                })?;
+                let fastpath_handle = if has_fastpath {
+                    Some(handles.next().ok_or_else(|| {
+                        windows::core::Error::new(
+                            windows::core::HRESULT(0x80004005u32 as i32),
+                            "mesh page returned no fastpath range for a visual",
+                        )
+                    })?)
+                } else {
+                    None
+                };
 
                 let shader = visual.shader.as_ref();
                 let ((albedo_tex, normal_tex, material_tex), surface, hemisphere_map, forward) = *world_materials
@@ -1578,7 +1592,7 @@ impl RenderBridge {
         }
 
         let mut stats = FrameRenderStats::default();
-        let cam_constants = camera.to_render_constants();
+        let cam_constants = xray_render_dx12::backend::camera_constants_from_frame(&camera.to_frame());
         renderer.update_camera(&cam_constants)?;
 
         let view_mat = camera.view_matrix();
@@ -1711,7 +1725,12 @@ impl RenderBridge {
             self.csm_atlas.update_plan(plan)?;
             if let Some(cmd) = renderer.current_cmd_list.clone() {
                 self.csm_atlas.begin_atlas_pass(&cmd);
-                let plan = self.csm_atlas.plan.as_ref().unwrap();
+                let plan = self.csm_atlas.plan.as_ref().ok_or_else(|| {
+                    windows::core::Error::new(
+                        windows::core::HRESULT(0x80004005u32 as i32),
+                        "CSM atlas plan missing after update",
+                    )
+                })?;
                 let mut shadow_draws = Vec::new();
                 for (cascade_idx, slot) in plan.slots.iter().enumerate() {
                     shadow_draws.clear();
@@ -2390,7 +2409,7 @@ pub(crate) fn load_ui_font(
     let (cfg, atlas) = load_font_from_vfs(vfs, fonts, section, screen_height).ok()?;
     let texture_index = try_load_vfs_texture(renderer, Some(vfs), &cfg.texture_dds_vpath)?;
     let texture = renderer.get_texture_by_index(texture_index)?;
-    Some(UiFontResource { atlas, texture_index, texture_size: [texture.width, texture.height] })
+    Some(UiFontResource { atlas, texture_index, texture_size: [texture.width, texture.height], atlas_vpath: cfg.texture_dds_vpath })
 }
 
 fn load_solid_dds(

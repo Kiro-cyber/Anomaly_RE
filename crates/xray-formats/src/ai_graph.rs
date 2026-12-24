@@ -67,6 +67,10 @@ pub fn pv_decompress_normal(packed: u16) -> [f32; 3] {
 
 /// Compress a 3D normal into X-Ray's 16-bit packed normal (`pvCompress` in `_compressed_normal.cpp`).
 pub fn pv_compress_normal(vec: [f32; 3]) -> u16 {
+    // Invalid source normals must not be converted into arbitrary packed directions.
+    if !vec.iter().all(|component| component.is_finite()) {
+        return 0;
+    }
     let mut m_vec: u16 = 0;
     let mut tx = vec[0];
     let mut ty = vec[1];
@@ -657,6 +661,9 @@ impl LevelGraph {
         access_mask: Option<&LevelAccessMask>,
         workspace: &mut AiSearchWorkspace,
     ) -> Option<AiSearchOutcome> {
+        if !enemy_pos.iter().all(|value| value.is_finite()) || !cover_weight.is_finite() {
+            return None;
+        }
         self.find_path_astar_internal(
             start,
             goal,
@@ -688,6 +695,9 @@ impl LevelGraph {
     where
         F: FnMut(u32, [f32; 3], f32) -> f32,
     {
+        if !valid_search_params(params) {
+            return None;
+        }
         let count = self.vertices.len() as u32;
         if start >= count || goal >= count {
             return None;
@@ -786,6 +796,9 @@ impl LevelGraph {
         workspace: &mut AiSearchWorkspace,
     ) -> Vec<(u32, f32)> {
         let mut out = Vec::new();
+        if !valid_search_params(params) {
+            return out;
+        }
         let count = self.vertices.len() as u32;
         if start >= count {
             return out;
@@ -853,6 +866,9 @@ impl LevelGraph {
     where
         P: FnMut(u32, &AiVertex) -> bool,
     {
+        if !valid_search_params(params) {
+            return None;
+        }
         let count = self.vertices.len() as u32;
         if start >= count {
             return None;
@@ -1008,6 +1024,9 @@ impl LevelGraph {
         finish_pos: [f32; 3],
         add_first_point: bool,
     ) -> Option<(Vec<u32>, Vec<[f32; 3]>)> {
+        if !start_pos.iter().chain(finish_pos.iter()).all(|value| value.is_finite()) {
+            return None;
+        }
         let count = self.vertices.len() as u32;
         if start_vertex_id >= count {
             return None;
@@ -1106,6 +1125,9 @@ impl LevelGraph {
 /// matching `CLevelGraph::cover_in_direction` (`level_graph_vertex.cpp:513-538`).
 #[inline]
 pub fn cover_in_direction_nibbles(angle_yaw_rad: f32, covers: [f32; 4]) -> f32 {
+    if !angle_yaw_rad.is_finite() || !covers.iter().all(|value| value.is_finite()) {
+        return 0.0;
+    }
     let mut a = angle_yaw_rad.rem_euclid(TAU);
     // C++ parameter signature swaps `(b1, b0, b3, b2)` from `(cover(0), cover(1), cover(2), cover(3))`
     let [mut b1, mut b0, b3, b2] = covers;
@@ -1195,6 +1217,15 @@ pub struct AiSearchParams {
     pub use_bucket_queue: bool,
     pub bucket_max_value: f32,
     pub heuristic_weight: f32,
+}
+
+fn valid_search_params(params: &AiSearchParams) -> bool {
+    !params.max_range.is_nan()
+        && params.max_range >= 0.0
+        && params.heuristic_weight.is_finite()
+        && params.heuristic_weight >= 0.0
+        && (!params.use_bucket_queue
+            || (params.bucket_max_value.is_finite() && params.bucket_max_value > 0.0))
 }
 
 impl Default for AiSearchParams {
@@ -1338,6 +1369,9 @@ impl IndexedBinaryHeap {
 
     /// Push a new handle or update its key if strictly smaller.
     pub fn push_or_decrease(&mut self, handle: u32, priority: f32) {
+        if !priority.is_finite() {
+            return;
+        }
         self.ensure_handle(handle);
         let p = self.pos[handle as usize];
         if p == 0 {
@@ -1445,6 +1479,11 @@ impl Default for BucketPriorityQueue {
 impl BucketPriorityQueue {
     pub fn new(bucket_count: usize, min_val: f32, max_val: f32) -> Self {
         let bcnt = bucket_count.max(2);
+        let (min_val, max_val) = if min_val.is_finite() && max_val.is_finite() && max_val >= min_val {
+            (min_val, max_val)
+        } else {
+            (0.0, 1.0)
+        };
         let span = (max_val - min_val).max(1e-3);
         Self {
             buckets: vec![u32::MAX; bcnt],
@@ -1464,6 +1503,11 @@ impl BucketPriorityQueue {
     }
 
     pub fn configure_range(&mut self, min_val: f32, max_val: f32) {
+        let (min_val, max_val) = if min_val.is_finite() && max_val.is_finite() && max_val >= min_val {
+            (min_val, max_val)
+        } else {
+            (0.0, 1.0)
+        };
         self.min_val = min_val;
         self.max_val = max_val;
         let span = (max_val - min_val).max(1e-3);
@@ -3253,7 +3297,70 @@ mod tests {
 
 
 #[cfg(test)]
+mod cover_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn cover_interpolation_rejects_non_finite_inputs() {
+        assert_eq!(cover_in_direction_nibbles(f32::NAN, [0.0; 4]), 0.0);
+        assert_eq!(cover_in_direction_nibbles(0.0, [0.0, f32::INFINITY, 0.0, 0.0]), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod bucket_queue_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_ranges_and_priorities_do_not_corrupt_bucket_order() {
+        let mut queue = BucketPriorityQueue::new(8, f32::NAN, f32::INFINITY);
+        queue.configure_range(f32::NEG_INFINITY, f32::NAN);
+        queue.push_or_decrease(0, f32::NAN);
+        queue.push_or_decrease(1, f32::INFINITY);
+        assert!(queue.is_empty());
+
+        queue.push_or_decrease(2, 0.75);
+        queue.push_or_decrease(3, 0.25);
+        assert_eq!(queue.pop_min(), Some((3, 0.25)));
+        assert_eq!(queue.pop_min(), Some((2, 0.75)));
+        assert!(queue.is_empty());
+    }
+}
+
+#[cfg(test)]
 mod graph_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn search_params_reject_nan_and_invalid_bucket_ranges() {
+        let mut params = AiSearchParams::default();
+        params.max_range = f32::NAN;
+        assert!(!valid_search_params(&params));
+
+        params = AiSearchParams::default();
+        params.heuristic_weight = f32::INFINITY;
+        assert!(!valid_search_params(&params));
+
+        params = AiSearchParams { use_bucket_queue: true, bucket_max_value: f32::NAN, ..Default::default() };
+        assert!(!valid_search_params(&params));
+
+        params = AiSearchParams::default();
+        assert!(valid_search_params(&params));
+    }
+
+    
+    #[test]
+    fn packed_normal_compression_rejects_non_finite_components() {
+        for normal in [
+            [f32::NAN, 0.0, 1.0],
+            [0.0, f32::INFINITY, 1.0],
+            [0.0, 1.0, f32::NEG_INFINITY],
+        ] {
+            assert_eq!(pv_compress_normal(normal), 0);
+        }
+    }
+
+    
     use super::*;
 
     fn game_graph_header(vertex_count: u16, edge_count: u32, death_point_count: u32) -> Vec<u8> {

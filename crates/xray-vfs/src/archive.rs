@@ -195,6 +195,13 @@ pub struct XRayArchive {
     pub entries: HashMap<String, ArchiveEntry>,
 }
 
+/// Canonicalize archive table paths with the same traversal and alias rules as
+/// normal VFS lookups. Archive metadata is untrusted input just like a request path.
+fn normalize_archive_entry_path(path: &str) -> Result<String, VfsError> {
+    crate::vfs::normalize_virtual_path(path)
+        .map_err(|_| VfsError::InvalidPath(path.to_string()))
+}
+
 impl XRayArchive {
     /// Parse archive chunk structure: optional Chunk 666 (header INI) and Chunk 1 (file table),
     /// transparently decompressing `CFS_CompressMark` (LZHuf) chunks if flagged.
@@ -281,6 +288,7 @@ impl XRayArchive {
             } else {
                 format!("{prefix}{trimmed_name}")
             };
+            let full_name = normalize_archive_entry_path(&full_name)?;
 
             let offset =
                 u32::from_le_bytes(record[12 + name_len..16 + name_len].try_into().unwrap()) as usize;
@@ -291,6 +299,9 @@ impl XRayArchive {
             }
 
             let key = full_name.to_ascii_lowercase();
+            if entries.contains_key(&key) {
+                return Err(VfsError::InvalidPath(full_name));
+            }
             entries.insert(
                 key,
                 ArchiveEntry {
@@ -492,7 +503,44 @@ pub fn compute_crc32(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_entry_paths_use_vfs_traversal_validation() {
+        assert_eq!(
+            normalize_archive_entry_path("textures\\ui\\cursor.dds").unwrap(),
+            "textures\\ui\\cursor.dds"
+        );
+        for path in [
+            "..\\outside.ltx",
+            ".. \\outside.ltx",
+            "C:\\outside.ltx",
+            "configs\\bad:name.ltx",
+        ] {
+            assert!(normalize_archive_entry_path(path).is_err(), "accepted {path}");
+        }
+    }
+
     use crate::lzhuf::compress_lzhuf;
+
+    #[test]
+    fn rejects_duplicate_archive_paths_after_normalization() {
+        let mut table = Vec::new();
+        for name in [b"Textures\\UI\\Cursor.dds".as_slice(), b"textures/ui/cursor.dds".as_slice()] {
+            let mut record = Vec::new();
+            record.extend_from_slice(&0u32.to_le_bytes()); // uncompressed size
+            record.extend_from_slice(&0u32.to_le_bytes()); // compressed size
+            record.extend_from_slice(&0u32.to_le_bytes()); // CRC
+            record.extend_from_slice(name);
+            record.extend_from_slice(&0u32.to_le_bytes()); // data offset
+            table.extend_from_slice(&(record.len() as u16).to_le_bytes());
+            table.extend_from_slice(&record);
+        }
+        let mut archive = Vec::new();
+        archive.extend_from_slice(&XRAY_ARCHIVE_FILE_TABLE_CHUNK_ID.to_le_bytes());
+        archive.extend_from_slice(&(table.len() as u32).to_le_bytes());
+        archive.extend_from_slice(&table);
+        assert!(matches!(XRayArchive::parse(&archive), Err(VfsError::InvalidPath(_))));
+    }
 
     #[test]
     fn rejects_truncated_archive_table_record_headers() {

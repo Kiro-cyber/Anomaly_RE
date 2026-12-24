@@ -12,6 +12,14 @@ use crate::protocol::{
 use crate::reliability::ReliabilityTracker;
 use crate::transport::{TransportConfig, UdpTransport};
 
+fn ack_flags(base: u8, tracker: &ReliabilityTracker) -> u8 {
+    if tracker.has_received_packets() {
+        base | flags::ACK_VALID
+    } else {
+        base
+    }
+}
+
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
 pub const TIMEOUT_THRESHOLD: Duration = Duration::from_secs(5);
 
@@ -113,7 +121,7 @@ impl HostSession {
                         };
                         let challenge_hdr = PacketHeader::new(
                             PacketType::ConnectChallenge,
-                            0,
+                            flags::ACK_VALID,
                             0,
                             header.sequence,
                             0,
@@ -157,7 +165,7 @@ impl HostSession {
                                 };
                                 let resp_hdr = PacketHeader::new(
                                     PacketType::ConnectResponse,
-                                    flags::RELIABLE | flags::ACK_REQUIRED,
+                                    ack_flags(flags::RELIABLE | flags::ACK_REQUIRED, &peer.reliability),
                                     peer.reliability.next_sequence(),
                                     ack,
                                     ack_bits,
@@ -178,7 +186,9 @@ impl HostSession {
                         if peer.endpoint == addr {
                             peer.last_seen = Instant::now();
                             peer.reliability.on_packet_received(header.sequence);
-                            peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            if header.flags & flags::ACK_VALID != 0 {
+                                peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            }
 
                             // Reply with pong heartbeat
                             let (ack, ack_bits) = peer.reliability.generate_ack();
@@ -188,7 +198,7 @@ impl HostSession {
                             };
                             let hb_hdr = PacketHeader::new(
                                 PacketType::Heartbeat,
-                                0,
+                                ack_flags(0, &peer.reliability),
                                 peer.reliability.next_sequence(),
                                 ack,
                                 ack_bits,
@@ -205,7 +215,9 @@ impl HostSession {
                         if peer.endpoint == addr {
                             peer.last_seen = Instant::now();
                             peer.reliability.on_packet_received(header.sequence);
-                            peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            if header.flags & flags::ACK_VALID != 0 {
+                                peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            }
 
                             if let Ok(delta) = EntityDelta::read_from(payload) {
                                 deltas.push(delta);
@@ -218,7 +230,9 @@ impl HostSession {
                         if peer.endpoint == addr {
                             peer.last_seen = Instant::now();
                             peer.reliability.on_packet_received(header.sequence);
-                            peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            if header.flags & flags::ACK_VALID != 0 {
+                                peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                            }
 
                             if let Ok(notice) = LevelChangeNotice::read_from(payload) {
                                 self.incoming_level_notices.push(notice);
@@ -266,7 +280,7 @@ impl HostSession {
             let seq = peer.reliability.next_sequence();
             let header = PacketHeader::new(
                 PacketType::LevelChangeNotice,
-                flags::RELIABLE | flags::ACK_REQUIRED,
+                ack_flags(flags::RELIABLE | flags::ACK_REQUIRED, &peer.reliability),
                 seq,
                 ack,
                 ack_bits,
@@ -287,7 +301,7 @@ impl HostSession {
             let seq = peer.reliability.next_sequence();
             let header = PacketHeader::new(
                 PacketType::EntityDelta,
-                0,
+                ack_flags(0, &peer.reliability),
                 seq,
                 ack,
                 ack_bits,
@@ -361,7 +375,7 @@ impl ClientSession {
         let (ack, ack_bits) = self.reliability.generate_ack();
         let hdr = PacketHeader::new(
             PacketType::ConnectRequest,
-            flags::RELIABLE,
+            ack_flags(flags::RELIABLE, &self.reliability),
             self.reliability.next_sequence(),
             ack,
             ack_bits,
@@ -392,7 +406,9 @@ impl ClientSession {
 
             self.last_heard = Instant::now();
             self.reliability.on_packet_received(header.sequence);
-            self.reliability.process_incoming_ack(header.ack, header.ack_bits);
+            if header.flags & flags::ACK_VALID != 0 {
+                self.reliability.process_incoming_ack(header.ack, header.ack_bits);
+            }
 
             match header.packet_type {
                 PacketType::ConnectChallenge => {
@@ -405,7 +421,7 @@ impl ClientSession {
                         let (ack, ack_bits) = self.reliability.generate_ack();
                         let hdr = PacketHeader::new(
                             PacketType::ConnectChallenge,
-                            0,
+                            ack_flags(0, &self.reliability),
                             self.reliability.next_sequence(),
                             ack,
                             ack_bits,
@@ -473,7 +489,7 @@ impl ClientSession {
         let (ack, ack_bits) = self.reliability.generate_ack();
         let header = PacketHeader::new(
             PacketType::Heartbeat,
-            0,
+            ack_flags(0, &self.reliability),
             self.reliability.next_sequence(),
             ack,
             ack_bits,
@@ -504,7 +520,7 @@ impl ClientSession {
         let seq = self.reliability.next_sequence();
         let header = PacketHeader::new(
             PacketType::LevelChangeNotice,
-            flags::RELIABLE | flags::ACK_REQUIRED,
+            ack_flags(flags::RELIABLE | flags::ACK_REQUIRED, &self.reliability),
             seq,
             ack,
             ack_bits,
@@ -527,7 +543,7 @@ impl ClientSession {
         let seq = self.reliability.next_sequence();
         let header = PacketHeader::new(
             PacketType::EntityDelta,
-            0,
+            ack_flags(0, &self.reliability),
             seq,
             ack,
             ack_bits,
@@ -537,6 +553,19 @@ impl ClientSession {
         delta.write_to(&mut msg);
         self.transport.send_to(&msg, self.host_addr)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod ack_flag_tests {
+    use super::*;
+
+    #[test]
+    fn sequence_zero_is_acknowledged_only_when_an_ack_is_present() {
+        let mut tracker = ReliabilityTracker::new();
+        assert_eq!(ack_flags(0, &tracker), 0);
+        tracker.on_packet_received(0);
+        assert_eq!(ack_flags(0, &tracker), flags::ACK_VALID);
     }
 }
 

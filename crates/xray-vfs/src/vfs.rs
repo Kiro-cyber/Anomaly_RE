@@ -76,9 +76,16 @@ fn normalize_virtual_segments(raw: &str) -> Result<Vec<String>, VfsError> {
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".." {
+        // Windows normalizes trailing spaces and dots in path components.
+        // Reject those spellings of parent traversal before they reach disk I/O.
+        if part.trim_end_matches(|ch| ch == ' ' || ch == '.') == ".." {
             return Err(VfsError::InvalidPath(format!(
                 "path traversal '..' is not allowed: '{raw}'"
+            )));
+        }
+        if part.contains('\0') || part.contains(':') {
+            return Err(VfsError::InvalidPath(format!(
+                "invalid path component in '{raw}'"
             )));
         }
         segments.push(part.to_ascii_lowercase());
@@ -431,8 +438,12 @@ fn collect_archives_with_ext(
             && let Some(ext) = path.extension().and_then(|e| e.to_str())
         {
             let lower = ext.to_ascii_lowercase();
-            // Matches `.db`, `.db0`, `.dba` or `.xdb`, `.xdb0` etc.
-            if lower.starts_with(ext_prefix) {
+            // X-Ray archive extensions are the exact base extension or that
+            // extension followed only by a numeric volume index (.db0, .xdb1).
+            // A plain starts_with check would incorrectly mount files such as
+            // "backup.dbg" and "textures.xdb-old" as archives.
+            let suffix = lower.strip_prefix(ext_prefix);
+            if suffix.is_some_and(|s| s.is_empty() || s.bytes().all(|b| b.is_ascii_digit())) {
                 out.push(path);
             }
         }
@@ -557,6 +568,41 @@ mod tests {
     }
 
     #[test]
+    fn archive_scanner_rejects_non_volume_extensions() {
+        let root = temp_dir("archive_extensions");
+        std::fs::write(root.join("base.db"), b"").unwrap();
+        std::fs::write(root.join("base.db0"), b"").unwrap();
+        std::fs::write(root.join("patch.xdb12"), b"").unwrap();
+        std::fs::write(root.join("backup.dbg"), b"").unwrap();
+        std::fs::write(root.join("textures.xdb-old"), b"").unwrap();
+        std::fs::create_dir(root.join("fake.db1")).unwrap();
+
+        let mut db = Vec::new();
+        collect_archives_with_ext(&root, "db", false, &mut db).unwrap();
+        let db_names: Vec<_> = db.iter().filter_map(|p| p.file_name()).collect();
+        assert_eq!(db_names.len(), 2);
+        assert!(db_names.iter().any(|name| *name == "base.db"));
+        assert!(db_names.iter().any(|name| *name == "base.db0"));
+
+        let mut xdb = Vec::new();
+        collect_archives_with_ext(&root, "xdb", false, &mut xdb).unwrap();
+        assert_eq!(xdb.len(), 1);
+        assert_eq!(xdb[0].file_name().unwrap(), "patch.xdb12");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn test_path_normalization_rejects_windows_traversal_and_drive_components() {
+        for path in [".. \\outside.ltx", ".. .\\outside.ltx", "C:\\outside.ltx", "configs\\bad:name.ltx"] {
+            assert!(normalize_virtual_path(path).is_err(), "accepted {path}");
+        }
+        assert_eq!(
+            normalize_virtual_path("configs\\system.ltx").unwrap(),
+            "configs\\system.ltx"
+        );
+    }
+
     fn test_path_normalization_aliases_and_traversal_guard() {
         assert_eq!(
             normalize_virtual_path("$game_textures$/ui//cursor_cross.dds").unwrap(),

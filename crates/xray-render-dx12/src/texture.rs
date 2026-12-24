@@ -176,6 +176,10 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
     let _pf_a_mask = u32::from_le_bytes([bytes[104], bytes[105], bytes[106], bytes[107]]);
 
     let caps2 = u32::from_le_bytes(bytes[112..116].try_into().unwrap());
+    // DDSCAPS2_VOLUME marks a 3D resource even when DDSD_DEPTH is absent.
+    if caps2 & 0x0020_0000 != 0 {
+        return Err(TextureError::InvalidDimensions);
+    }
     let mut is_cubemap = caps2 & 0x200 != 0;
     let mut data_offset = 128;
     let (format, is_bc, block_size) = if pf_flags & DDPF_FOURCC != 0 {
@@ -209,7 +213,7 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
                 99 => (DXGI_FORMAT_BC7_UNORM_SRGB, true, 16),
                 28 => (DXGI_FORMAT_R8G8B8A8_UNORM, false, 4),
                 29 => (DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, false, 4),
-                _ => (DXGI_FORMAT(dxgi_fmt_raw as i32), false, 4),
+                _ => return Err(TextureError::UnsupportedFormat),
             }
         } else if pf_fourcc == FOURCC_DXT1 {
             (DXGI_FORMAT_BC1_UNORM, true, 8)
@@ -657,6 +661,16 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unknown_dx10_formats_instead_of_assuming_four_bytes_per_pixel() {
+        let mut buf = create_test_dds(4, 4, FOURCC_DX10, 64);
+        buf[128..132].copy_from_slice(&999u32.to_le_bytes());
+        buf[132..136].copy_from_slice(&3u32.to_le_bytes()); // TEXTURE2D
+        buf[136..140].copy_from_slice(&0u32.to_le_bytes());
+        buf[140..144].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(parse_dds(&buf), Err(TextureError::UnsupportedFormat));
+    }
+
+    #[test]
     fn test_dxt1_parsing() {
         // 4x4 DXT1 is exactly 1 block = 8 bytes
         let buf = create_test_dds(4, 4, FOURCC_DXT1, 8);
@@ -723,6 +737,13 @@ mod tests {
         let flags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_DEPTH;
         buf[8..12].copy_from_slice(&flags.to_le_bytes());
         buf[24..28].copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(parse_dds(&buf), Err(TextureError::InvalidDimensions));
+    }
+
+    #[test]
+    fn rejects_volume_caps_without_depth_flag() {
+        let mut buf = create_test_dds(4, 4, FOURCC_DXT1, 8);
+        buf[112..116].copy_from_slice(&0x0020_0000u32.to_le_bytes());
         assert_eq!(parse_dds(&buf), Err(TextureError::InvalidDimensions));
     }
 

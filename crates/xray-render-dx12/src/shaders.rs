@@ -325,6 +325,8 @@ impl ShaderBytecodeCache {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn compiled_output_is_removed_after_read() {
         let path = std::env::temp_dir().join(format!(
@@ -355,9 +357,6 @@ mod tests {
         container[40..44].copy_from_slice(&100u32.to_le_bytes());
         assert!(!valid_shader_bytecode(&container));
     }
-    }
-
-    use super::*;
 
     #[test]
     fn test_shader_target_profiles() {

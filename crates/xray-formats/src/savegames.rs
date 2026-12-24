@@ -47,18 +47,24 @@ impl GameDateTime {
                 0
             };
         let years_minus_1 = u64::from(years - 1);
-        let mut result = years_minus_1 * 365 + years_minus_1 / 4 - years_minus_1 / 100 + years_minus_1 / 400;
+        // The public fields accept the full u32 year range. Keep malformed/extreme
+        // timestamps deterministic instead of overflowing in debug or wrapping in release.
+        let mut result = years_minus_1
+            .saturating_mul(365)
+            .saturating_add(years_minus_1 / 4)
+            .saturating_sub(years_minus_1 / 100)
+            .saturating_add(years_minus_1 / 400);
         if self.month > 1 {
-            result += 31;
+            result = result.saturating_add(31);
         }
         if self.month > 2 {
-            result += 28 + extra_day_count;
+            result = result.saturating_add(28 + extra_day_count);
         }
         if self.month > 3 {
             result += 31;
         }
         if self.month > 4 {
-            result += 30;
+            result = result.saturating_add(30);
         }
         if self.month > 5 {
             result += 31;
@@ -82,10 +88,10 @@ impl GameDateTime {
             result += 30;
         }
         result += u64::from(self.day.saturating_sub(1));
-        result = result * 24 + u64::from(self.hour);
-        result = result * 60 + u64::from(self.minute);
-        result = result * 60 + u64::from(self.second);
-        result = result * 1000 + u64::from(self.millisecond);
+        result = result.saturating_mul(24).saturating_add(u64::from(self.hour));
+        result = result.saturating_mul(60).saturating_add(u64::from(self.minute));
+        result = result.saturating_mul(60).saturating_add(u64::from(self.second));
+        result = result.saturating_mul(1000).saturating_add(u64::from(self.millisecond));
         result
     }
 
@@ -242,6 +248,11 @@ pub fn decompress_scop(data: &[u8]) -> Result<(u32, Vec<u8>), FormatError> {
     inner.resize(uncompressed_size, 0);
     let written = xray_vfs::decompress_lzo1x(payload, &mut inner)
         .map_err(|_| FormatError::InvalidValue("LZO1X decompression failed for .scop savegame"))?;
+    if written != uncompressed_size {
+        return Err(FormatError::InvalidValue(
+            ".scop decompressed size does not match its header",
+        ));
+    }
     inner.truncate(written);
     Ok((version, inner))
 }
@@ -1086,8 +1097,36 @@ mod registry_count_safety_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scop_decompression_rejects_header_size_mismatch() {
+        let inner = b"valid save payload";
+        let mut encoded = compress_scop(ALIFE_VERSION, inner);
+        let wrong_size = (inner.len() as u32) - 1;
+        encoded[8..12].copy_from_slice(&wrong_size.to_le_bytes());
+        assert!(decompress_scop(&encoded)
+            .unwrap_err()
+            .to_string()
+            .contains("decompressed size"));
+    }
+
+    
     use super::*;
     use crate::spawns::{cse_spawn_flags, m_spawn_flags, AlifeObjectState, SPAWN_VERSION};
+
+    #[test]
+    fn extreme_game_date_saturates_instead_of_overflowing() {
+        let date = GameDateTime {
+            year: u32::MAX,
+            month: u32::MAX,
+            day: u32::MAX,
+            hour: u32::MAX,
+            minute: u32::MAX,
+            second: u32::MAX,
+            millisecond: u32::MAX,
+        };
+
+        assert_eq!(date.to_game_time_ms(), u64::MAX);
+    }
 
     #[test]
     fn test_date_time_gregorian_leap_years_roundtrip() {

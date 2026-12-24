@@ -295,11 +295,19 @@ pub fn build_bvh_data(
     triangles: &[CformTriangle],
 ) -> (Vec<BvhNode>, Vec<u32>) {
     let count = triangles.len();
-    if count == 0 {
+    if count == 0
+        || u32::try_from(count).is_err()
+        || vertices.iter().flatten().any(|value| !value.is_finite())
+        || triangles.iter().any(|triangle| {
+            triangle.verts.iter().any(|&index| index as usize >= vertices.len())
+        })
+    {
+        // This helper is public; fail closed instead of indexing malformed
+        // caller-provided geometry or truncating triangle IDs.
         return (Vec::new(), Vec::new());
     }
 
-    let mut tri_indices: Vec<u32> = (0..(count as u32)).collect();
+    let mut tri_indices: Vec<u32> = (0..count as u32).collect();
     let mut tri_mins = Vec::with_capacity(count);
     let mut tri_maxs = Vec::with_capacity(count);
     let mut tri_centroids = Vec::with_capacity(count);
@@ -319,13 +327,13 @@ pub fn build_bvh_data(
             p0[2].max(p1[2]).max(p2[2]),
         ]);
         tri_centroids.push([
-            (p0[0] + p1[0] + p2[0]) * (1.0 / 3.0),
-            (p0[1] + p1[1] + p2[1]) * (1.0 / 3.0),
-            (p0[2] + p1[2] + p2[2]) * (1.0 / 3.0),
+            p0[0] / 3.0 + p1[0] / 3.0 + p2[0] / 3.0,
+            p0[1] / 3.0 + p1[1] / 3.0 + p2[1] / 3.0,
+            p0[2] / 3.0 + p1[2] / 3.0 + p2[2] / 3.0,
         ]);
     }
 
-    let mut nodes = Vec::with_capacity(count * 2);
+    let mut nodes = Vec::with_capacity(count.saturating_mul(2));
 
     #[allow(clippy::too_many_arguments)]
     fn build_node(
@@ -375,7 +383,7 @@ pub fn build_bvh_data(
             0
         };
 
-        let split_val = 0.5 * (cmin[axis] + cmax[axis]);
+        let split_val = 0.5 * cmin[axis] + 0.5 * cmax[axis];
         let slice = &mut tri_indices[start..end];
         let mut mid = partition_slice(slice, |&idx| tri_centroids[idx as usize][axis] < split_val);
 
@@ -1231,6 +1239,17 @@ mod tests {
         root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_AUTOINC, &[0u8; 8]);
         root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_MTLS, &mtls.into_bytes());
         GameMaterialLibrary::parse(&root.into_bytes()).unwrap()
+    }
+
+    #[test]
+    fn bvh_builder_fails_closed_for_invalid_public_inputs() {
+        let vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let invalid_index = [CformTriangle::from_raw([0, 1, 3], 0)];
+        assert!(build_bvh_data(&vertices, &invalid_index).0.is_empty());
+
+        let non_finite = [[0.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let valid = [CformTriangle::from_raw([0, 1, 2], 0)];
+        assert!(build_bvh_data(&non_finite, &valid).0.is_empty());
     }
 
     #[test]

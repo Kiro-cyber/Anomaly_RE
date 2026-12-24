@@ -54,6 +54,13 @@ struct AllocatorState {
     allocated: HashSet<u32>,
 }
 
+
+/// Recover a descriptor allocator mutex after a worker panic. Allocator state remains
+/// structurally valid because each mutation is performed while holding its mutex.
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub struct BindlessIndexAllocator {
     next_index: AtomicU32,
     state: Mutex<AllocatorState>,
@@ -73,7 +80,7 @@ impl BindlessIndexAllocator {
 
     /// Allocate a 32-bit descriptor index
     pub fn allocate(&self) -> Option<DescriptorIndex> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock_unpoisoned(&self.state);
         let idx = if let Some(idx) = state.free_list.pop() {
             idx
         } else {
@@ -96,10 +103,10 @@ impl BindlessIndexAllocator {
     /// This prevents in-flight GPU draw calls from reading corrupted descriptor tables.
     pub fn free_deferred(&self, index: DescriptorIndex, fence_value: u64) {
         if index.is_valid() && index.0 < self.capacity {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock_unpoisoned(&self.state);
             if state.allocated.remove(&index.0) {
                 drop(state);
-                let mut deferred = self.deferred_releases.lock().unwrap();
+                let mut deferred = lock_unpoisoned(&self.deferred_releases);
                 // Fence values are normally monotonic, but keep the queue ordered so
                 // an out-of-order retirement request cannot block an earlier fence.
                 let insert_at = deferred
@@ -117,7 +124,7 @@ impl BindlessIndexAllocator {
     /// Immediate free without fence synchronization (use ONLY for resources never submitted to GPU).
     pub fn free_immediate(&self, index: DescriptorIndex) {
         if index.is_valid() && index.0 < self.capacity {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock_unpoisoned(&self.state);
             if state.allocated.remove(&index.0) {
                 state.free_list.push(index.0);
             }
@@ -129,22 +136,23 @@ impl BindlessIndexAllocator {
     /// Any descriptors associated with `fence_value <= completed_fence` are immediately
     /// returned to the active free list.
     pub fn retire_fences(&self, completed_fence: u64) -> usize {
-        let mut deferred = self.deferred_releases.lock().unwrap();
+        let mut deferred = lock_unpoisoned(&self.deferred_releases);
         let mut retired_count = 0;
 
         let mut ready = Vec::new();
-        while let Some(front) = deferred.front() {
-            if front.fence_value <= completed_fence {
-                let item = deferred.pop_front().unwrap();
-                ready.push(item.index);
-                retired_count += 1;
-            } else {
-                break; // Queue is ordered by monotonic fence submission
-            }
+        while deferred
+            .front()
+            .is_some_and(|front| front.fence_value <= completed_fence)
+        {
+            let Some(item) = deferred.pop_front() else {
+                break;
+            };
+            ready.push(item.index);
+            retired_count += 1;
         }
 
         if !ready.is_empty() {
-            let mut state = self.state.lock().unwrap();
+            let mut state = lock_unpoisoned(&self.state);
             state.free_list.extend(ready);
         }
 
@@ -153,12 +161,12 @@ impl BindlessIndexAllocator {
 
     /// Get current count of descriptors pending GPU fence retirement
     pub fn pending_deferred_count(&self) -> usize {
-        self.deferred_releases.lock().unwrap().len()
+        lock_unpoisoned(&self.deferred_releases).len()
     }
 
     /// Get current active descriptor count (allocated and not yet in free list)
     pub fn allocated_count(&self) -> u32 {
-        self.state.lock().unwrap().allocated.len() as u32
+        lock_unpoisoned(&self.state).allocated.len() as u32
     }
 }
 
@@ -171,6 +179,27 @@ impl Default for BindlessIndexAllocator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn poisoned_allocator_mutexes_are_recovered() {
+        let allocator = BindlessIndexAllocator::new(4);
+        let state_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = allocator.state.lock().unwrap();
+            panic!("simulated allocator worker panic");
+        }));
+        assert!(state_panic.is_err());
+        assert_eq!(allocator.allocate(), Some(DescriptorIndex(0)));
+
+        let deferred_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = allocator.deferred_releases.lock().unwrap();
+            panic!("simulated retirement worker panic");
+        }));
+        assert!(deferred_panic.is_err());
+        let index = allocator.allocate().unwrap();
+        allocator.free_deferred(index, 1);
+        assert_eq!(allocator.retire_fences(1), 1);
+    }
 
     #[test]
     fn test_bindless_allocation_and_immediate_free() {

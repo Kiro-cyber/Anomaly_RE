@@ -95,6 +95,11 @@ impl ReliabilityTracker {
         }
     }
 
+    /// Whether at least one incoming sequence has been observed; ACK zero is otherwise ambiguous.
+    pub fn has_received_packets(&self) -> bool {
+        !self.received_sequences.is_empty()
+    }
+
     /// Calculates the current (ack, ack_bits) to write into an outgoing packet header.
     pub fn generate_ack(&self) -> (u32, u32) {
         if self.received_sequences.is_empty() {

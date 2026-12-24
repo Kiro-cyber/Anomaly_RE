@@ -84,19 +84,22 @@ impl CloudSimulation {
             self.uv_offset0 = [0.0; 2];
             self.uv_offset1 = [0.0; 2];
         }
-        // Primary layer wind vector
-        let speed = wind_velocity * 0.0002;
-        let dx0 = wind_direction.cos() * speed * dt;
-        let dy0 = wind_direction.sin() * speed * dt;
-        self.uv_offset0[0] = (self.uv_offset0[0] + dx0).fract();
-        self.uv_offset0[1] = (self.uv_offset0[1] + dy0).fract();
+        // Use f64 intermediates: individually finite f32 inputs can still overflow
+        // when wind speed and frame delta are multiplied in f32.
+        let dt = f64::from(dt);
+        let speed = f64::from(wind_velocity) * 0.0002;
+        let direction = f64::from(wind_direction);
+        let dx0 = direction.cos() * speed * dt;
+        let dy0 = direction.sin() * speed * dt;
+        self.uv_offset0[0] = (f64::from(self.uv_offset0[0]) + dx0).fract() as f32;
+        self.uv_offset0[1] = (f64::from(self.uv_offset0[1]) + dy0).fract() as f32;
 
-        // Secondary layer scrolls at 1.5x speed with 45-degree crosswind offset
-        let cross_dir = wind_direction + std::f32::consts::FRAC_PI_4;
+        // Secondary layer scrolls at 1.5x speed with 45-degree crosswind offset.
+        let cross_dir = direction + std::f64::consts::FRAC_PI_4;
         let dx1 = cross_dir.cos() * speed * 1.5 * dt;
         let dy1 = cross_dir.sin() * speed * 1.5 * dt;
-        self.uv_offset1[0] = (self.uv_offset1[0] + dx1).fract();
-        self.uv_offset1[1] = (self.uv_offset1[1] + dy1).fract();
+        self.uv_offset1[0] = (f64::from(self.uv_offset1[0]) + dx1).fract() as f32;
+        self.uv_offset1[1] = (f64::from(self.uv_offset1[1]) + dy1).fract() as f32;
     }
 }
 
@@ -364,6 +367,19 @@ impl CloudRenderer {
             // 36 vertices generated procedurally in VS (unit sky cube)
             cmd.DrawInstanced(36, 1, 0, 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CloudSimulation;
+
+    #[test]
+    fn extreme_finite_wind_inputs_do_not_corrupt_cloud_uv_state() {
+        let mut clouds = CloudSimulation::default();
+        clouds.step(f32::MAX, f32::MAX, f32::MAX);
+
+        assert!(clouds.uv_offset0.iter().chain(clouds.uv_offset1.iter()).all(|v| v.is_finite()));
     }
 }
 

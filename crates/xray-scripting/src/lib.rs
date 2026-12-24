@@ -6,6 +6,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use xray_vfs::VirtualFileSystem;
 
+/// Lua value conversion types used by engine subsystems when registering native globals.
+#[cfg(feature = "lua")]
+pub use mlua;
+
 #[derive(Clone, Debug, Default)]
 pub struct ScriptHostConfig {
     pub script_roots: Vec<PathBuf>,
@@ -18,6 +22,7 @@ pub enum ScriptError {
     Io(String),
     Runtime(String),
     Missing(String),
+    InvalidName(String),
 }
 
 impl std::fmt::Display for ScriptError {
@@ -27,11 +32,34 @@ impl std::fmt::Display for ScriptError {
             Self::Io(s) => write!(f, "script io: {s}"),
             Self::Runtime(s) => write!(f, "script runtime: {s}"),
             Self::Missing(s) => write!(f, "script missing: {s}"),
+            Self::InvalidName(s) => write!(f, "invalid Lua global name: {s}"),
         }
     }
 }
 
 impl std::error::Error for ScriptError {}
+
+/// Decode script text without corrupting legacy Cyrillic Anomaly installations.
+/// UTF-8 (optionally with BOM) is preferred; invalid UTF-8 falls back to Windows-1251.
+fn decode_script_source(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+
+    const CP1251_80_BF: [char; 64] = [
+        'Ђ', 'Ѓ', '‚', 'ѓ', '„', '…', '†', '‡', '€', '‰', 'Љ', '‹', 'Њ', 'Ќ', 'Ћ', 'Џ',
+        'ђ', '‘', '’', '“', '”', '•', '–', '—', '\u{FFFD}', '™', 'љ', '›', 'њ', 'ќ', 'ћ', 'џ',
+        '\u{00A0}', 'Ў', 'ў', 'Ј', '¤', 'Ґ', '¦', '§', 'Ё', '©', 'Є', '«', '¬', '\u{00AD}', '®', 'Ї',
+        '°', '±', 'І', 'і', 'ґ', 'µ', '¶', '·', 'ё', '№', 'є', '»', 'ј', 'Ѕ', 'ѕ', 'ї',
+    ];
+
+    bytes.iter().map(|&byte| match byte {
+        0x00..=0x7F => char::from(byte),
+        0x80..=0xBF => CP1251_80_BF[(byte - 0x80) as usize],
+        0xC0..=0xFF => char::from_u32(0x0410 + u32::from(byte - 0xC0)).unwrap_or('\u{FFFD}'),
+    }).collect()
+}
 
 /// Canonical Anomaly script load order (subset used at boot).
 pub fn anomaly_bootstrap_order() -> &'static [&'static str] {
@@ -76,14 +104,25 @@ pub struct DiscoveredScript {
     pub bytes: usize,
 }
 
-#[derive(Debug)]
 pub struct ScriptHost {
     pub config: ScriptHostConfig,
     pub bindings: BindingRegistry,
     loaded: HashMap<String, String>,
     pub log: Vec<String>,
+    #[cfg(feature = "lua")]
+    runtime: Option<mlua::Lua>,
 }
 
+impl std::fmt::Debug for ScriptHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScriptHost")
+            .field("config", &self.config)
+            .field("bindings", &self.bindings)
+            .field("loaded_count", &self.loaded.len())
+            .field("log", &self.log)
+            .finish()
+    }
+}
 impl ScriptHost {
     pub fn new(config: ScriptHostConfig) -> Self {
         Self {
@@ -91,43 +130,81 @@ impl ScriptHost {
             bindings: BindingRegistry::with_anomaly_defaults(),
             loaded: HashMap::new(),
             log: Vec::new(),
+            #[cfg(feature = "lua")]
+            runtime: None,
         }
     }
 
     pub fn discover_vfs(&self, vfs: &VirtualFileSystem) -> Result<Vec<DiscoveredScript>, ScriptError> {
-        let mut out = Vec::new();
         let roots = if self.config.script_roots.is_empty() {
             vec![PathBuf::from("gamedata/scripts"), PathBuf::from("scripts")]
         } else {
             self.config.script_roots.clone()
         };
+        let mut discovered = std::collections::BTreeMap::<String, usize>::new();
         for root in roots {
-            let root_s = root.to_string_lossy().replace('\\', "/");
-            for name in anomaly_bootstrap_order() {
-                let path = format!("{root_s}/{name}");
-                if let Ok(data) = vfs.read(&path) {
-                    out.push(DiscoveredScript {
-                        vfs_path: path,
-                        bytes: data.len(),
-                    });
+            let prefix = root.to_string_lossy().replace('\\', "/");
+            let files = vfs.list_files(&prefix)
+                .map_err(|error| ScriptError::Io(format!("list scripts under {prefix}: {error}")))?;
+            for path in files {
+                if !path.to_ascii_lowercase().ends_with(".script") {
+                    continue;
                 }
+                let bytes = vfs.file_size(&path)
+                    .map_err(|error| ScriptError::Io(format!("{path}: {error}")))?;
+                let bytes = usize::try_from(bytes)
+                    .map_err(|_| ScriptError::Io(format!("{path}: script size exceeds address space")))?;
+                // Keep the historical public script key shape while VFS stores paths
+                // relative to gamedata (and therefore lists "scripts/..." here).
+                let normalized_path = path.replace('\\', "/");
+                let canonical_path = if normalized_path.starts_with("scripts/") {
+                    format!("gamedata/{normalized_path}")
+                } else {
+                    normalized_path
+                };
+                discovered.insert(canonical_path, bytes);
             }
         }
+
+        let mut out: Vec<_> = discovered.into_iter()
+            .map(|(vfs_path, bytes)| DiscoveredScript { vfs_path, bytes })
+            .collect();
+        out.sort_by(|left, right| {
+            let priority = |path: &str| {
+                let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("");
+                anomaly_bootstrap_order().iter().position(|candidate| *candidate == name)
+                    .unwrap_or(usize::MAX)
+            };
+            priority(&left.vfs_path).cmp(&priority(&right.vfs_path))
+                .then_with(|| left.vfs_path.cmp(&right.vfs_path))
+        });
         Ok(out)
     }
 
     pub fn load_vfs(&mut self, vfs: &VirtualFileSystem, path: &str) -> Result<(), ScriptError> {
-        let data = vfs
-            .read(path)
-            .map_err(|e| ScriptError::Io(format!("{path}: {e}")))?;
-        let text = String::from_utf8_lossy(&data).into_owned();
+        // Discovery may return paths relative to the mounted gamedata root ("scripts/..."),
+        // while callers use the canonical game path ("gamedata/scripts/..."). Resolve both
+        // spellings so archive and loose-directory mounts share one stable script key.
+        let data = match vfs.read(path) {
+            Ok(data) => data,
+            Err(primary) => {
+                let relative = path.strip_prefix("gamedata/").unwrap_or(path);
+                if relative == path {
+                    return Err(ScriptError::Io(format!("{path}: {primary}")));
+                }
+                vfs.read(relative)
+                    .map_err(|fallback| ScriptError::Io(format!("{path}: {primary}; fallback {relative}: {fallback}")))?
+            }
+        };
+        let text = decode_script_source(&data);
         self.log.push(format!("load {path} ({} bytes)", text.len()));
         self.loaded.insert(path.to_string(), text);
         Ok(())
     }
 
     pub fn load_file(&mut self, path: &Path) -> Result<(), ScriptError> {
-        let text = std::fs::read_to_string(path).map_err(|e| ScriptError::Io(e.to_string()))?;
+        let data = std::fs::read(path).map_err(|e| ScriptError::Io(e.to_string()))?;
+        let text = decode_script_source(&data);
         let key = path.to_string_lossy().into_owned();
         self.log.push(format!("load_file {key} ({} bytes)", text.len()));
         self.loaded.insert(key, text);
@@ -142,6 +219,28 @@ impl ScriptHost {
         self.loaded.contains_key(path)
     }
 
+    /// Register an engine-owned value in the persistent Lua global environment.
+    ///
+    /// This is the narrow integration point used by engine subsystems to expose X-Ray
+    /// services without leaking Lua handles into renderer or simulation contracts.
+    #[cfg(feature = "lua")]
+    pub fn register_global<T>(&mut self, name: &str, value: T) -> Result<(), ScriptError>
+    where
+        T: mlua::IntoLua,
+    {
+        if name.trim().is_empty() {
+            return Err(ScriptError::InvalidName("name must not be empty".into()));
+        }
+        let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
+        lua.globals()
+            .set(name, value)
+            .map_err(|error| ScriptError::Runtime(format!("register global '{name}': {error}")))?;
+        if !self.bindings.contains(name) {
+            self.bindings.names.push(name.to_string());
+        }
+        Ok(())
+    }
+
     pub fn do_file(&mut self, path: &str) -> Result<(), ScriptError> {
         if !self.loaded.contains_key(path) {
             return Err(ScriptError::Missing(path.to_string()));
@@ -152,27 +251,56 @@ impl ScriptHost {
         }
         #[cfg(not(feature = "lua"))]
         {
-            self.log
-                .push(format!("do_file staged (no lua runtime): {path}"));
-            Ok(())
+            Err(ScriptError::NotImplemented(
+                "Lua execution requires the LuaJIT runtime feature",
+            ))
         }
     }
 
     #[cfg(feature = "lua")]
     fn do_file_lua(&mut self, path: &str) -> Result<(), ScriptError> {
-        let _ = path;
-        Err(ScriptError::NotImplemented(
-            "mlua/LuaJIT link enabled but runtime wiring pending",
-        ))
+        let source = self
+            .loaded
+            .get(path)
+            .ok_or_else(|| ScriptError::Missing(path.to_string()))?;
+        let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
+        lua.load(source.as_str())
+            .set_name(path)
+            .exec()
+            .map_err(|error| ScriptError::Runtime(format!("{path}: {error}")))
+    }
+
+    /// Execute available core Anomaly bootstrap chunks in canonical dependency order.
+    /// Call only after the engine has registered the globals those chunks require.
+    pub fn execute_bootstrap(&mut self) -> Result<usize, ScriptError> {
+        // HashMap iteration is intentionally unordered. Keep the canonical bootstrap
+        // dependency order, then use a stable path order for duplicate script basenames
+        // (for example, mod-provided copies mounted under distinct virtual roots).
+        let mut paths = Vec::new();
+        for name in anomaly_bootstrap_order() {
+            let mut matching: Vec<String> = self.loaded.keys()
+                .filter(|path| {
+                    Path::new(path.as_str()).file_name().and_then(|part| part.to_str()) == Some(*name)
+                })
+                .cloned()
+                .collect();
+            matching.sort();
+            paths.extend(matching);
+        }
+        let mut executed = 0;
+        for path in paths {
+            self.do_file(&path)?;
+            executed += 1;
+        }
+        Ok(executed)
     }
 
     pub fn bootstrap_anomaly(&mut self, vfs: &VirtualFileSystem) -> Result<usize, ScriptError> {
         let found = self.discover_vfs(vfs)?;
         let mut n = 0;
-        for s in found {
-            if self.load_vfs(vfs, &s.vfs_path).is_ok() {
-                n += 1;
-            }
+        for script in found {
+            self.load_vfs(vfs, &script.vfs_path)?;
+            n += 1;
         }
         Ok(n)
     }
@@ -181,6 +309,102 @@ impl ScriptHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_source_decoder_preserves_utf8_and_bom() {
+        assert_eq!(decode_script_source("Привет".as_bytes()), "Привет");
+        assert_eq!(decode_script_source(b"\xEF\xBB\xBFreturn true"), "return true");
+    }
+
+    #[test]
+    fn script_source_decoder_supports_windows_1251() {
+        assert_eq!(
+            decode_script_source(&[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]),
+            "Привет"
+        );
+    }
+
+    #[cfg(not(feature = "lua"))]
+    #[test]
+    fn do_file_reports_missing_runtime_when_feature_is_disabled() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("scripts/test.script".into(), "return true".into());
+        assert!(matches!(
+            host.do_file("scripts/test.script"),
+            Err(ScriptError::NotImplemented(_))
+        ));
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn do_file_executes_loaded_scripts_in_a_persistent_luajit_state() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("scripts/first.script".into(), "counter = 40".into());
+        host.loaded.insert("scripts/second.script".into(), "counter = counter + 2".into());
+        host.do_file("scripts/first.script").unwrap();
+        host.do_file("scripts/second.script").unwrap();
+        let value: i64 = host.runtime.as_ref().unwrap().globals().get("counter").unwrap();
+        assert_eq!(value, 42);
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn bootstrap_scripts_execute_in_declared_dependency_order() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("gamedata/scripts/xr_logic.script".into(), "boot_order = boot_order .. 'L'".into());
+        host.loaded.insert("gamedata/scripts/_g.script".into(), "boot_order = 'G'".into());
+        host.loaded.insert("gamedata/scripts/custom.script".into(), "boot_order = boot_order .. 'X'".into());
+        host.register_global("boot_order", String::new()).unwrap();
+
+        assert_eq!(host.execute_bootstrap().unwrap(), 2);
+        let result: String = host.runtime.as_ref().unwrap().globals().get("boot_order").unwrap();
+        assert_eq!(result, "GL");
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn duplicate_bootstrap_basenames_execute_in_stable_path_order() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("mods/z/scripts/_g.script".into(), "boot_order = boot_order .. 'B'".into());
+        host.loaded.insert("mods/a/scripts/_g.script".into(), "boot_order = 'A'".into());
+        host.loaded.insert("gamedata/scripts/xr_logic.script".into(), "boot_order = boot_order .. 'L'".into());
+        host.register_global("boot_order", String::new()).unwrap();
+
+        assert_eq!(host.execute_bootstrap().unwrap(), 3);
+        let result: String = host.runtime.as_ref().unwrap().globals().get("boot_order").unwrap();
+        assert_eq!(result, "ABL");
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn engine_globals_registered_before_execution_are_visible_to_scripts() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.register_global("xr_test_value", 42_i64).unwrap();
+        host.loaded.insert(
+            "scripts/uses_engine_api.script".into(),
+            "result = xr_test_value + 1".into(),
+        );
+        host.do_file("scripts/uses_engine_api.script").unwrap();
+        let result: i64 = host.runtime.as_ref().unwrap().globals().get("result").unwrap();
+        assert_eq!(result, 43);
+        assert!(host.bindings.contains("xr_test_value"));
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn registering_empty_global_name_is_rejected() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        assert!(matches!(host.register_global("  ", 1_i64), Err(ScriptError::InvalidName(_))));
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn do_file_reports_lua_runtime_errors_with_the_script_path() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("scripts/broken.script".into(), "error('broken')".into());
+        let error = host.do_file("scripts/broken.script").unwrap_err();
+        assert!(matches!(error, ScriptError::Runtime(message) if message.contains("scripts/broken.script")));
+    }
 
     #[test]
     fn default_bindings_include_xr_effects() {
@@ -194,12 +418,15 @@ mod tests {
         assert!(!anomaly_bootstrap_order().is_empty());
     }
 
+    #[cfg(feature = "lua")]
     #[test]
-    fn load_and_dofile_staged() {
+    fn load_and_dofile_keeps_script_globals_between_files() {
         let mut host = ScriptHost::new(ScriptHostConfig::default());
-        host.loaded
-            .insert("test.script".into(), "function update() end".into());
-        host.do_file("test.script").unwrap();
-        assert!(host.log.iter().any(|l| l.contains("do_file")));
+        host.loaded.insert("first.script".into(), "function update() return 7 end".into());
+        host.loaded.insert("second.script".into(), "result = update()".into());
+        host.do_file("first.script").unwrap();
+        host.do_file("second.script").unwrap();
+        let result: i64 = host.runtime.as_ref().unwrap().globals().get("result").unwrap();
+        assert_eq!(result, 7);
     }
 }

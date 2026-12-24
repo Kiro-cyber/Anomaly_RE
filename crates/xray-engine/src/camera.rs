@@ -4,11 +4,9 @@
 //! and packs hardware constant buffers for DirectX 12 rendering pipelines.
 
 use std::f32::consts::FRAC_PI_2;
-use xray_formats::camera::{
-    matrix_build_camera_dir, matrix_build_projection, Dx12CameraConstants,
-};
-use xray_formats::ogf::{matrix_invert_43, matrix_mul_43, matrix_set_hpb, XRayMatrix};
-use xray_render_dx12::CameraConstants;
+use xray_formats::camera::{matrix_build_camera_dir, matrix_build_projection};
+use xray_formats::ogf::{matrix_invert_43, matrix_mul_43, matrix_mul_44, matrix_set_hpb, XRayMatrix};
+use xray_render_api::CameraFrame;
 
 pub const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.01; // ~89.4 degrees
 pub const DEFAULT_FOV_DEG: f32 = 67.5;
@@ -216,8 +214,11 @@ impl FirstPersonCamera {
         let mut camera = self.clone();
         if let Some(world) = matrix_invert_43(&self.view_matrix()) {
             let basis = matrix_mul_43(&world, local);
-            camera.position = [basis[3][0], basis[3][1], basis[3][2]];
-            camera.render_basis = Some(basis);
+            // Animation/config data must never poison the live camera matrices.
+            if basis.iter().flatten().all(|value| value.is_finite()) {
+                camera.position = [basis[3][0], basis[3][1], basis[3][2]];
+                camera.render_basis = Some(basis);
+            }
         }
         camera
     }
@@ -267,22 +268,18 @@ impl FirstPersonCamera {
         )
     }
 
-    /// Build format-level constants block
-    pub fn to_dx12_constants(&self) -> Dx12CameraConstants {
+    /// Produce renderer-neutral camera data; backend-specific GPU layouts stay in adapters.
+    pub fn to_frame(&self) -> CameraFrame {
         let view = self.view_matrix();
-        let proj = self.projection_matrix();
-        Dx12CameraConstants::from_xray_matrices(&view, &proj, self.position)
-    }
-
-    /// Build renderer-level constant buffer for upload to GPU `b1`
-    pub fn to_render_constants(&self) -> CameraConstants {
-        let c = self.to_dx12_constants();
-        CameraConstants {
-            view: c.view,
-            proj: c.proj,
-            view_proj: c.view_proj,
-            cam_pos: c.cam_pos,
-            padding: c.padding,
+        let projection = self.projection_matrix();
+        CameraFrame {
+            view,
+            projection,
+            view_projection: matrix_mul_44(&projection, &view),
+            position: self.position,
+            near_z: self.near_z,
+            far_z: self.far_z,
+            fov_y_deg: self.fov_deg,
         }
     }
 }
@@ -309,6 +306,21 @@ mod finite_input_tests {
     }
 
     #[test]
+    fn camera_rejects_non_finite_render_animation_basis() {
+        let camera = FirstPersonCamera::default();
+        let initial_position = camera.position;
+        let invalid = [[f32::NAN; 4]; 4];
+
+        let animated = camera.with_render_offset(&invalid);
+
+        assert_eq!(animated.position, initial_position);
+        assert!(animated.forward().into_iter().all(f32::is_finite));
+        assert!(animated.right().into_iter().all(f32::is_finite));
+        assert!(animated.up().into_iter().all(f32::is_finite));
+        assert!(animated.view_matrix().iter().flatten().all(|value| value.is_finite()));
+    }
+
+    #[test]
     fn camera_ignores_non_finite_rotation_and_movement_inputs() {
         let mut camera = FirstPersonCamera::default();
         let initial = camera.clone();
@@ -319,5 +331,24 @@ mod finite_input_tests {
         assert_eq!(camera.yaw, initial.yaw);
         assert_eq!(camera.pitch, initial.pitch);
         assert_eq!(camera.position, initial.position);
+    }
+}
+
+
+#[cfg(test)]
+mod renderer_neutral_tests {
+    use super::*;
+
+    #[test]
+    fn camera_exports_renderer_neutral_frame_matrices_and_parameters() {
+        let camera = FirstPersonCamera::new(1920, 1080);
+        let frame = camera.to_frame();
+        assert_eq!(frame.view, camera.view_matrix());
+        assert_eq!(frame.projection, camera.projection_matrix());
+        assert_eq!(frame.view_projection, matrix_mul_44(&frame.projection, &frame.view));
+        assert_eq!(frame.position, camera.position);
+        assert_eq!(frame.near_z, camera.near_z);
+        assert_eq!(frame.far_z, camera.far_z);
+        assert_eq!(frame.fov_y_deg, camera.fov_deg);
     }
 }

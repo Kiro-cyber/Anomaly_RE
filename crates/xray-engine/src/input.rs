@@ -139,9 +139,13 @@ impl EngineInput {
         }
         let dx = x - self.mouse_pos.0;
         let dy = y - self.mouse_pos.1;
+        let next_dx = self.mouse_delta.0 + dx;
+        let next_dy = self.mouse_delta.1 + dy;
+        if !dx.is_finite() || !dy.is_finite() || !next_dx.is_finite() || !next_dy.is_finite() {
+            return;
+        }
         self.mouse_pos = (x, y);
-        self.mouse_delta.0 += dx;
-        self.mouse_delta.1 += dy;
+        self.mouse_delta = (next_dx, next_dy);
     }
 
     /// Explicitly supply relative mouse motion (e.g. from RawInput or centered cursor)
@@ -149,8 +153,12 @@ impl EngineInput {
         if !dx.is_finite() || !dy.is_finite() {
             return;
         }
-        self.mouse_delta.0 += dx;
-        self.mouse_delta.1 += dy;
+        let next_dx = self.mouse_delta.0 + dx;
+        let next_dy = self.mouse_delta.1 + dy;
+        if !next_dx.is_finite() || !next_dy.is_finite() {
+            return;
+        }
+        self.mouse_delta = (next_dx, next_dy);
     }
 
     pub(crate) fn sync_mouse_position(&mut self, x: f32, y: f32) {
@@ -194,7 +202,10 @@ impl EngineInput {
         if !delta.is_finite() {
             return;
         }
-        self.wheel_delta += delta;
+        let next = self.wheel_delta + delta;
+        if next.is_finite() {
+            self.wheel_delta = next;
+        }
     }
 
     /// Check if virtual key is currently held down
@@ -408,6 +419,29 @@ mod finite_input_tests {
         assert_eq!(input.mouse_delta(), (10.0, 20.0));
         assert_eq!(input.wheel_delta(), 0.0);
         assert_eq!(input.sensitivity(), 0.002);
+    }
+
+
+    #[test]
+    fn finite_mouse_values_that_overflow_accumulators_are_ignored() {
+        let mut input = EngineInput::new();
+        input.on_mouse_move(f32::MAX, f32::MAX);
+        let before_position = input.mouse_position();
+        let before_delta = input.mouse_delta();
+
+        input.on_mouse_move(-f32::MAX, -f32::MAX);
+        assert_eq!(input.mouse_position(), before_position);
+        assert_eq!(input.mouse_delta(), before_delta);
+
+        input.on_mouse_delta(f32::MAX, f32::MAX);
+        let accumulated = input.mouse_delta();
+        input.on_mouse_delta(f32::MAX, f32::MAX);
+        assert_eq!(input.mouse_delta(), accumulated);
+
+        input.on_mouse_wheel(f32::MAX);
+        let wheel = input.wheel_delta();
+        input.on_mouse_wheel(f32::MAX);
+        assert_eq!(input.wheel_delta(), wheel);
     }
 
     #[test]

@@ -472,31 +472,54 @@ impl DetailManager {
         }
         let height_span = (max_y - min_y).max(0.001);
 
-        let mut out = Vec::with_capacity(dm.indices.len());
-        for &idx in &dm.indices {
-            let Some(vertex) = dm.vertices.get(idx as usize) else {
+        // The GPU pipeline consumes a non-indexed triangle list. Never drop a
+        // single vertex from a triangle: doing so shifts every subsequent vertex
+        // into a different primitive and corrupts the rest of the mesh.
+        let mut out = Vec::with_capacity(dm.indices.len() / 3 * 3);
+        for triangle in dm.indices.chunks_exact(3) {
+            let Some(vertices) = triangle
+                .iter()
+                .map(|&idx| dm.vertices.get(idx as usize))
+                .collect::<Option<Vec<_>>>()
+            else {
                 continue;
             };
-            if !vertex.position.iter().all(|value| value.is_finite())
-                || !vertex.u.is_finite()
-                || !vertex.v.is_finite()
-            {
+            if !vertices.iter().all(|vertex| {
+                vertex.position.iter().all(|value| value.is_finite())
+                    && vertex.u.is_finite()
+                    && vertex.v.is_finite()
+            }) {
                 continue;
             }
-            let height_fraction =
-                (((vertex.position[1] as f64 - min_y) / height_span).clamp(0.0, 1.0)) as f32;
-            out.push(GpuDetailVertex {
-                position: vertex.position,
-                uv: [vertex.u, vertex.v],
-                height_fraction,
-            });
+
+            for vertex in vertices {
+                let height_fraction =
+                    (((vertex.position[1] as f64 - min_y) / height_span).clamp(0.0, 1.0)) as f32;
+                out.push(GpuDetailVertex {
+                    position: vertex.position,
+                    uv: [vertex.u, vertex.v],
+                    height_fraction,
+                });
+            }
         }
         out
     }
 
-    /// Add an instance to the active batch
+    /// Add a finite instance to the active batch.
+    ///
+    /// Invalid transforms or lighting values are ignored so NaNs/Infinities
+    /// cannot propagate into the GPU instance buffer and shader calculations.
     pub fn add_instance(&mut self, instance: GpuDetailInstance) {
-        self.instances.push(instance);
+        let finite = instance.position.iter().all(|value| value.is_finite())
+            && instance.scale.is_finite()
+            && instance.rotation_y.is_finite()
+            && instance.alpha.is_finite()
+            && instance.hemi_light.is_finite()
+            && instance.sun_light.is_finite()
+            && instance.color_tint.iter().all(|value| value.is_finite());
+        if finite && instance.scale >= 0.0 {
+            self.instances.push(instance);
+        }
     }
 
     /// Clear all active instances
@@ -518,7 +541,25 @@ mod gpu_mesh_validation_tests {
     use xray_formats::details::DetailVertex;
 
     #[test]
-    fn build_gpu_mesh_skips_invalid_indices_and_non_finite_vertices() {
+    fn detail_instances_reject_non_finite_transforms_and_colors() {
+        let mut manager = DetailManager::new();
+        let mut invalid = GpuDetailInstance::default();
+        invalid.position[1] = f32::NAN;
+        manager.add_instance(invalid);
+        let mut invalid = GpuDetailInstance::default();
+        invalid.color_tint[0] = f32::INFINITY;
+        manager.add_instance(invalid);
+        let mut invalid = GpuDetailInstance::default();
+        invalid.scale = -1.0;
+        manager.add_instance(invalid);
+        assert_eq!(manager.instance_count(), 0);
+
+        manager.add_instance(GpuDetailInstance::default());
+        assert_eq!(manager.instance_count(), 1);
+    }
+
+    #[test]
+    fn build_gpu_mesh_skips_whole_invalid_triangles_and_trailing_indices() {
         let mesh = DetailMesh {
             shader: String::new(),
             texture: String::new(),
@@ -527,14 +568,36 @@ mod gpu_mesh_validation_tests {
             max_scale: 1.0,
             vertices: vec![
                 DetailVertex { position: [0.0, 0.0, 0.0], u: 0.0, v: 0.0 },
-                DetailVertex { position: [0.0, 1.0, 0.0], u: 1.0, v: 0.0 },
+                DetailVertex { position: [1.0, 0.0, 0.0], u: 1.0, v: 0.0 },
+                DetailVertex { position: [0.0, 1.0, 0.0], u: 0.5, v: 1.0 },
                 DetailVertex { position: [0.0, f32::NAN, 0.0], u: 0.5, v: 1.0 },
             ],
-            indices: vec![0, 1, 99, 2],
+            // First triangle is valid; the second has an invalid index; the
+            // trailing index is not a complete triangle and must be ignored.
+            indices: vec![0, 1, 2, 0, 1, 99, 3],
         };
         let gpu = DetailManager::build_gpu_mesh(&mesh);
-        assert_eq!(gpu.len(), 2);
+        assert_eq!(gpu.len(), 3);
         assert_eq!(gpu[0].height_fraction, 0.0);
-        assert_eq!(gpu[1].height_fraction, 1.0);
+        assert_eq!(gpu[1].height_fraction, 0.0);
+        assert_eq!(gpu[2].height_fraction, 1.0);
+    }
+
+    #[test]
+    fn build_gpu_mesh_skips_triangle_with_non_finite_vertex() {
+        let mesh = DetailMesh {
+            shader: String::new(),
+            texture: String::new(),
+            flags: 0,
+            min_scale: 1.0,
+            max_scale: 1.0,
+            vertices: vec![
+                DetailVertex { position: [0.0, 0.0, 0.0], u: 0.0, v: 0.0 },
+                DetailVertex { position: [1.0, 0.0, 0.0], u: 1.0, v: 0.0 },
+                DetailVertex { position: [0.0, f32::INFINITY, 0.0], u: 0.5, v: 1.0 },
+            ],
+            indices: vec![0, 1, 2],
+        };
+        assert!(DetailManager::build_gpu_mesh(&mesh).is_empty());
     }
 }

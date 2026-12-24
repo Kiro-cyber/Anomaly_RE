@@ -7,14 +7,22 @@
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::net::{SocketAddr, UdpSocket};
+use std::time::{Duration, Instant};
 
 pub const RELAY_MAGIC: [u8; 4] = *b"XRRL"; // X-Ray Relay
 pub const RELAY_HEADER_SIZE: usize = 16;
 pub const MAX_RELAY_PAYLOAD: usize = 1400;
 pub const MAX_RELAY_SESSIONS: usize = 1024;
+pub const RELAY_SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Debug)]
+struct RelaySession {
+    slots: HashMap<u8, SocketAddr>,
+    last_seen: Instant,
+}
 
 fn relay_session_available(
-    sessions: &HashMap<u64, HashMap<u8, SocketAddr>>,
+    sessions: &HashMap<u64, RelaySession>,
     session_id: u64,
 ) -> bool {
     sessions.contains_key(&session_id) || sessions.len() < MAX_RELAY_SESSIONS
@@ -108,7 +116,12 @@ pub struct RelayClient {
 
 impl RelayClient {
     pub fn connect(relay_addr: SocketAddr, session_id: u64, local_slot: u8) -> io::Result<Self> {
-        let socket = UdpSocket::bind("0.0.0.0:0")?;
+        let bind_addr = if relay_addr.is_ipv6() {
+            "[::]:0"
+        } else {
+            "0.0.0.0:0"
+        };
+        let socket = UdpSocket::bind(bind_addr)?;
         socket.set_nonblocking(true)?;
 
         Ok(Self {
@@ -174,8 +187,8 @@ impl RelayClient {
 /// Lightweight, in-engine packet relay server capable of routing co-op traffic.
 pub struct RelayServer {
     socket: UdpSocket,
-    // session_id -> (slot -> SocketAddr)
-    sessions: HashMap<u64, HashMap<u8, SocketAddr>>,
+    // session_id -> endpoint bindings + inactivity timestamp
+    sessions: HashMap<u64, RelaySession>,
     buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
 }
 
@@ -199,6 +212,10 @@ impl RelayServer {
     /// Returns the number of packets forwarded.
     pub fn forward_pending(&mut self) -> io::Result<usize> {
         let mut forwarded = 0;
+        let now = Instant::now();
+        self.sessions.retain(|_, session| {
+            now.saturating_duration_since(session.last_seen) <= RELAY_SESSION_IDLE_TIMEOUT
+        });
 
         loop {
             match self.socket.recv_from(&mut self.buf) {
@@ -216,17 +233,21 @@ impl RelayServer {
                         }
                         // A session slot is bound to its first endpoint; reject
                         // attempts to replace that endpoint with a spoofed sender.
-                        let session_slots = self.sessions.entry(header.session_id).or_default();
+                        let session = self.sessions.entry(header.session_id).or_insert_with(|| RelaySession {
+                            slots: HashMap::new(),
+                            last_seen: now,
+                        });
                         if !register_relay_slot(
-                            session_slots,
+                            &mut session.slots,
                             header.source_slot,
                             sender_addr,
                         ) {
                             continue;
                         }
+                        session.last_seen = now;
 
                         // If target slot is known, forward packet
-                        if let Some(&target_addr) = session_slots.get(&header.target_slot) {
+                        if let Some(&target_addr) = session.slots.get(&header.target_slot) {
                             self.socket.send_to(&self.buf[..len], target_addr)?;
                             forwarded += 1;
                         }
@@ -246,6 +267,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn relay_client_uses_an_ipv6_socket_for_an_ipv6_relay() {
+        let relay_addr: SocketAddr = "[::1]:9".parse().unwrap();
+        let client = RelayClient::connect(relay_addr, 7, 0).expect("bind IPv6 relay client");
+        assert!(client.local_addr().unwrap().is_ipv6());
+    }
+
+    #[test]
     fn relay_session_slots_cannot_be_taken_over_by_another_endpoint() {
         let mut slots = HashMap::new();
         let original: SocketAddr = "127.0.0.1:10001".parse().unwrap();
@@ -261,11 +289,29 @@ mod tests {
     fn relay_session_capacity_is_bounded() {
         let mut sessions = HashMap::new();
         for session_id in 0..MAX_RELAY_SESSIONS as u64 {
-            sessions.insert(session_id, HashMap::<u8, SocketAddr>::new());
+            sessions.insert(session_id, RelaySession {
+                slots: HashMap::new(),
+                last_seen: Instant::now(),
+            });
         }
         assert_eq!(sessions.len(), MAX_RELAY_SESSIONS);
         assert!(relay_session_available(&sessions, 0));
         assert!(!relay_session_available(&sessions, MAX_RELAY_SESSIONS as u64));
+    }
+
+    #[test]
+    fn expired_relay_sessions_release_capacity() {
+        let mut sessions = HashMap::new();
+        sessions.insert(1, RelaySession {
+            slots: HashMap::new(),
+            last_seen: Instant::now() - RELAY_SESSION_IDLE_TIMEOUT - Duration::from_secs(1),
+        });
+        let now = Instant::now();
+        sessions.retain(|_, session| {
+            now.saturating_duration_since(session.last_seen) <= RELAY_SESSION_IDLE_TIMEOUT
+        });
+        assert!(sessions.is_empty());
+        assert!(relay_session_available(&sessions, 2));
     }
 
     #[test]

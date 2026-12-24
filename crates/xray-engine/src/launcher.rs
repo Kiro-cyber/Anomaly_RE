@@ -78,10 +78,22 @@ pub fn validate_game_root(root: &Path) -> Result<(), LauncherError> {
     let has_db = root
         .read_dir()
         .map_err(|e| LauncherError::Io(e.to_string()))?
-        .filter_map(|e| e.ok())
-        .any(|e| {
-            let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-            n.contains(".db") || n.contains(".xdb")
+        .filter_map(|entry| entry.ok())
+        .any(|entry| {
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                return false;
+            }
+            let extension = entry
+                .path()
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            ["db", "xdb"].iter().any(|prefix| {
+                extension.strip_prefix(prefix).is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit())
+                })
+            })
         });
     if !gamedata.is_dir() && !has_db {
         return Err(LauncherError::InvalidRoot(
@@ -139,6 +151,38 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         assert!(validate_game_root(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reject_archive_name_with_unrelated_extension() {
+        let dir = std::env::temp_dir().join(format!("are_fake_archive_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("backup.dbg"), b"not an X-Ray archive").unwrap();
+        fs::create_dir_all(dir.join("fake.db0")).unwrap();
+        assert!(validate_game_root(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reject_archive_names_without_numeric_suffix() {
+        let dir = std::env::temp_dir().join(format!("are_unnumbered_archive_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("anomaly.db"), b"not a numbered X-Ray archive").unwrap();
+        fs::write(dir.join("anomaly.xdb"), b"not a numbered X-Ray archive").unwrap();
+        assert!(validate_game_root(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn accept_numbered_xray_archive() {
+        let dir = std::env::temp_dir().join(format!("are_archive_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("anomaly-1.5.3.db0"), b"archive placeholder").unwrap();
+        assert!(validate_game_root(&dir).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 

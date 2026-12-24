@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Error, HRESULT, Result as WinResult, s};
 
-use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, matrices_are_finite, vertices_are_finite};
+use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, float_components_are_finite, indices_in_bounds, matrices_are_finite};
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
 fn failure() -> Error {
@@ -39,8 +39,10 @@ fn valid_static_mesh_ranges(
 ) -> bool {
     ranges.iter().all(|range| {
         !range.vertices.is_empty()
+            && range.vertices.start <= range.vertices.end
             && range.vertices.end <= vertex_count
             && !range.indices.is_empty()
+            && range.indices.start <= range.indices.end
             && range.indices.end <= indices.len()
             && indices[range.indices.clone()]
                 .iter()
@@ -49,20 +51,83 @@ fn valid_static_mesh_ranges(
 }
 
 fn valid_mesh_upload(vertex_size: usize, index_size: usize, count: u32, format: u32, stride: u32) -> bool {
+    let index_stride = match format {
+        crate::geometry_abi::INDEX_FORMAT_U16 => std::mem::size_of::<u16>(),
+        crate::geometry_abi::INDEX_FORMAT_U32 => std::mem::size_of::<u32>(),
+        _ => return false,
+    };
     valid_upload_sizes(vertex_size, index_size, stride)
         && vertex_size != 0
         && index_size != 0
         && vertex_size % stride as usize == 0
         && count != 0
-        && format == crate::geometry_abi::INDEX_FORMAT_U16
-        && index_size % std::mem::size_of::<u16>() == 0
-        && count as usize <= index_size / std::mem::size_of::<u16>()
+        && index_size % index_stride == 0
+        && count as usize <= index_size / index_stride
+}
+
+fn valid_mesh_upload_data(
+    vertices: &[u8],
+    indices: &[u8],
+    count: u32,
+    format: u32,
+    stride: u32,
+) -> bool {
+    valid_mesh_upload(vertices.len(), indices.len(), count, format, stride)
+        && float_components_are_finite(vertices)
+        && indices_in_bounds(indices, format, (vertices.len() / stride as usize) as u32)
+}
+
+#[cfg(test)]
+mod upload_validation_tests {
+    #[test]
+    fn draw_constants_include_neutral_material_color() {
+        assert_eq!(std::mem::size_of::<PushDrawConstants>(), 48);
+        assert_eq!(PushDrawConstants::default().base_color, [1.0; 4]);
+    }
+
+    use super::*;
+    use crate::geometry_abi::{INDEX_FORMAT_U16, INDEX_FORMAT_U32};
+
+    #[test]
+    fn typed_hud_vertices_and_indices_are_validated_by_their_actual_stride() {
+        let vertices = vec![0u8; 3 * std::mem::size_of::<crate::geometry_abi::HudVertex>()];
+        let indices = [0u16, 1, 2];
+        let index_bytes = unsafe {
+            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), std::mem::size_of_val(&indices))
+        };
+        assert_eq!(vertices.len(), 3 * 56);
+        assert!(valid_mesh_upload_data(
+            &vertices, index_bytes, 3, INDEX_FORMAT_U16, 56
+        ));
+
+        let out_of_range = [0u16, 1, 3];
+        let out_of_range_bytes = unsafe {
+            std::slice::from_raw_parts(out_of_range.as_ptr().cast::<u8>(), std::mem::size_of_val(&out_of_range))
+        };
+        assert!(!valid_mesh_upload_data(
+            &vertices, out_of_range_bytes, 3, INDEX_FORMAT_U16, 56
+        ));
+    }
+
+    #[test]
+    fn typed_mesh_validation_accepts_u32_indices_and_rejects_non_finite_vertices() {
+        let vertices = vec![0u8; 3 * 44];
+        let indices = [0u32, 1, 2];
+        let index_bytes = unsafe {
+            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), std::mem::size_of_val(&indices))
+        };
+        assert!(valid_mesh_upload_data(&vertices, index_bytes, 3, INDEX_FORMAT_U32, 44));
+
+        let mut invalid_vertices = vertices;
+        invalid_vertices[12..16].copy_from_slice(&f32::NAN.to_ne_bytes());
+        assert!(!valid_mesh_upload_data(&invalid_vertices, index_bytes, 3, INDEX_FORMAT_U32, 44));
+    }
 }
 
 pub(crate) struct UploadBuffer(pub(crate) ID3D12Resource);
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PushDrawConstants {
     pub albedo_index: u32,
     pub normal_index: u32,
@@ -72,6 +137,7 @@ pub struct PushDrawConstants {
     pub custom_param1: u32,
     pub custom_param2: u32,
     pub custom_param3: u32,
+    pub base_color: [f32; 4],
 }
 
 impl Default for PushDrawConstants {
@@ -85,6 +151,7 @@ impl Default for PushDrawConstants {
             custom_param1: u32::MAX,
             custom_param2: u32::MAX,
             custom_param3: u32::MAX,
+            base_color: [1.0; 4],
         }
     }
 }
@@ -230,7 +297,7 @@ impl GeometryPipeline {
         push.Anonymous.Constants = D3D12_ROOT_CONSTANTS {
             ShaderRegister: 1,
             RegisterSpace: 0,
-            Num32BitValues: 8,
+            Num32BitValues: 12,
         };
         let mut transforms = D3D12_ROOT_PARAMETER::default();
         transforms.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -558,9 +625,7 @@ impl GeometryState {
         format: u32,
         stride: u32,
     ) -> WinResult<MeshHandle> {
-        if !valid_mesh_upload(vertices.len(), indices.len(), count, format, stride)
-            || !vertices_are_finite(vertices)
-        {
+        if !valid_mesh_upload_data(vertices, indices, count, format, stride) {
             return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
         }
         let vertices_buffer = UploadBuffer::new(device, vertices)?;
@@ -776,7 +841,7 @@ impl GeometryState {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
         let address = unsafe { lt_buf.0.GetGPUVirtualAddress() };
         self.recording_resources.push(lt_buf.0.clone());
@@ -802,7 +867,7 @@ impl GeometryState {
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
-        let pipeline = self.pipeline.as_ref().unwrap();
+        let pipeline = self.pipeline.as_ref().ok_or_else(failure)?;
         let mesh = self.meshes.get(handle).ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
@@ -824,14 +889,14 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         if self.default_lights.is_none() {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
 
         // Clone BEFORE command recording so CPU destruction cannot invalidate a draw.
@@ -853,7 +918,7 @@ impl GeometryState {
             );
             cmd.SetGraphicsRoot32BitConstants(
                 2,
-                8,
+                12,
                 (push as *const PushDrawConstants).cast(),
                 0,
             );
@@ -901,7 +966,7 @@ impl GeometryState {
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
-        let pipeline = self.pipeline.as_ref().unwrap();
+        let pipeline = self.pipeline.as_ref().ok_or_else(failure)?;
         let mesh = self.meshes.get(handle).ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
@@ -923,14 +988,14 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         if self.default_lights.is_none() {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
 
         // Clone BEFORE command recording so CPU destruction cannot invalidate a draw.
@@ -957,7 +1022,7 @@ impl GeometryState {
             );
             cmd.SetGraphicsRoot32BitConstants(
                 2,
-                8,
+                12,
                 (push as *const PushDrawConstants).cast(),
                 0,
             );
@@ -1039,7 +1104,7 @@ impl GeometryState {
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
-        let pipeline = self.pipeline.as_ref().unwrap();
+        let pipeline = self.pipeline.as_ref().ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
 
         if self.default_transform.is_none() {
@@ -1057,7 +1122,7 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         self.recording_resources.extend([camera.0.clone(), tf_buf.0.clone()]);
@@ -1087,7 +1152,7 @@ impl GeometryState {
             for &(handle, transform_index) in draws {
                 if current_transform != Some(transform_index) {
                     let push = PushDrawConstants { transform_index, ..Default::default() };
-                    cmd.SetGraphicsRoot32BitConstants(2, 8, (&push as *const PushDrawConstants).cast(), 0);
+                    cmd.SetGraphicsRoot32BitConstants(2, 12, (&push as *const PushDrawConstants).cast(), 0);
                     current_transform = Some(transform_index);
                 }
                 let mesh = self.meshes.get(handle).ok_or_else(failure)?;
@@ -1119,7 +1184,7 @@ impl GeometryState {
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
-        let pipeline = self.pipeline.as_ref().unwrap();
+        let pipeline = self.pipeline.as_ref().ok_or_else(failure)?;
         let mesh = self.meshes.get(handle).ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
@@ -1141,14 +1206,14 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         if self.default_lights.is_none() {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
 
         self.recording_resources.extend([
@@ -1169,7 +1234,7 @@ impl GeometryState {
             );
             cmd.SetGraphicsRoot32BitConstants(
                 2,
-                8,
+                12,
                 (push as *const PushDrawConstants).cast(),
                 0,
             );
@@ -1235,14 +1300,14 @@ impl GeometryState {
             };
             self.default_transform = Some(UploadBuffer::new(device, bytes)?);
         }
-        let default_tf = self.default_transform.as_ref().unwrap();
+        let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
         if self.default_lights.is_none() {
             let dummy = [0u8; 64];
             self.default_lights = Some(UploadBuffer::new(device, &dummy)?);
         }
-        let default_lt = self.default_lights.as_ref().unwrap();
+        let default_lt = self.default_lights.as_ref().ok_or_else(failure)?;
         let lt_buf = self.lights.as_ref().unwrap_or(default_lt);
 
         self.recording_resources.extend([
@@ -1263,7 +1328,7 @@ impl GeometryState {
             );
             cmd.SetGraphicsRoot32BitConstants(
                 2,
-                8,
+                12,
                 (push_constants as *const PushDrawConstants).cast(),
                 0,
             );
@@ -1411,6 +1476,8 @@ mod validation_tests {
         assert!(valid_static_mesh_ranges(3, &[0, 1, 2], &ranges));
         assert!(!valid_static_mesh_ranges(3, &[0, 1, 3], &ranges));
         assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 0..2, indices: 0..3 }]));
+        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 2..1, indices: 0..1 }]));
+        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 0..1, indices: 2..1 }]));
         #[cfg(target_pointer_width = "64")]
         {
             assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));

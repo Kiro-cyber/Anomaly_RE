@@ -4,7 +4,7 @@
 
 - Target game: original S.T.A.L.K.E.R. Anomaly installation, preserving compatibility with its existing data, scripts, configs, archives and third-party mods.
 - Initial compatibility baseline: Anomaly 1.5.3 and the user's documented 22-mod set. This list is a regression baseline, **not a maximum supported mod count or a whitelist**.
-- Renderer policy: **DirectX 12 remains a required, supported renderer**; the existing `Dx12Renderer` is not to be removed merely to satisfy the earlier DX11-only wording. DirectX 11 is also required as an additional backend; it must coexist with DX12. DX12 remains the primary backend and must never be removed or downgraded to make room for DX11.
+- Renderer policy: **DirectX 12 is the sole supported graphics backend**. DirectX 11 is out of scope and must not remain as a workspace member, engine dependency, or runtime path. Keep renderer-neutral contracts where they reduce coupling, but do not build a second graphics backend.
 - Script runtime: **LuaJIT 5.1**, with an Anomaly/X-Ray compatibility API.
 - Distribution target: a standalone `Anomaly.exe`-style launcher/runtime that reads an existing game installation. Original game assets are not bundled or modified.
 - Compatibility goal: preserve existing game data and mods wherever possible; document unavoidable exceptions rather than silently emulating them.
@@ -16,7 +16,8 @@ The supplied archive is a Rust workspace with these crates:
 - `xray-core`: LTX/DLTX parsing and configuration resolution.
 - `xray-vfs`: `.db*` / `.xdb*` virtual filesystem and game-data layering.
 - `xray-formats`: parsers/codecs for a range of X-Ray asset and save formats.
-- `xray-render-dx12`: the only renderer crate in the workspace; it is a DirectX 12 implementation.
+- `xray-render-api`: renderer-neutral frame, mesh, material, light and UI contracts.
+- `xray-render-dx12`: the sole DirectX 12 renderer crate.
 - `xray-audio`: audio decoding/mixing and Windows WASAPI output.
 - `xray-net`: networking.
 - `xray-engine`: runtime, gameplay systems, UI and the renderer bridge.
@@ -27,24 +28,24 @@ Important verified gaps:
 2. `crates/xray-engine/src/game_loop.rs` stores `Option<Dx12Renderer>` and constructs `Dx12Renderer` directly.
 3. `crates/xray-engine/src/render_bridge.rs` imports DX12-specific resource types and accepts `&mut Dx12Renderer` throughout its rendering methods.
 4. `camera.rs`, `hud_weapon.rs`, `ui_inventory.rs`, `ui_pda.rs`, `ui_pause.rs`, `ui_pause/layout.rs`, `loading_screen.rs`, and `level_transition.rs` also expose DX12-specific types.
-5. The workspace contains no LuaJIT runtime crate and no `mlua`, `rlua`, or equivalent Lua interpreter dependency. `.scoc` parsing/marshalling is not execution of Lua scripts.
-6. The repository README documents a DX12/Shader Model 6.6 renderer. A DX11 backend does not currently exist in the supplied snapshot.
+5. `xray-scripting` embeds LuaJIT 5.1 through `mlua` with vendored LuaJIT. `ScriptHost` executes loaded chunks in a persistent VM; full X-Ray/Anomaly globals, userdata, callbacks and game-runtime wiring remain incomplete. `.scoc` parsing/marshalling remains separate from Lua execution.
+6. The repository README documents the DX12/Shader Model 6.6 renderer. DX11 scaffolding was incomplete and has been removed from the supported workspace.
 
-Therefore the previous DX12 renderer cannot be switched to DX11 by changing a setting. The renderer-facing API and resource model must be migrated.
+The engine currently constructs DX12 directly. The remaining renderer work is to complete the DX12 frame, resource and UI paths; DX11 is intentionally not part of the target architecture.
 
 ## Required target workspace
 
 ### Renderer
 
-Retain and support `xray-render-dx12` and its `Dx12Renderer` implementation. Do not remove the DX12 backend or make the engine DX11-only. The engine should use renderer-neutral contracts where practical, with backend-specific implementations kept behind that boundary.
+Retain and complete `xray-render-dx12` and its `Dx12Renderer` implementation as the sole graphics backend. Keep renderer-neutral contracts where practical, with DX12-specific implementation details contained behind the engine rendering boundary.
 
-Implement `xray-render-dx11` as an additional backend, not a replacement for DX12. DX12 is the primary backend; both must remain supported and independently validated. Use D3D11 device/context, DXGI swap chain, D3D11 resources, input layouts, shader compilation compatible with the chosen feature level, and explicit state/resource lifetime management.
+Do not implement or reintroduce a DX11 backend. Concentrate renderer work on completing DX12 scene, material, texture, animation, lighting, post-processing and UI paths.
 
-Do not carry over DX12-only concepts such as bindless descriptor heaps, command lists, resource barriers, or transient descriptor indexing as if they were native D3D11 features. Replace them with D3D11-appropriate resource binding and state management.
+Keep DX12-native concepts (descriptor heaps, command lists and resource barriers) inside the DX12 backend; do not expose them through renderer-neutral gameplay and UI contracts.
 
 ### Renderer-neutral engine boundary
 
-Before replacing the renderer implementation, extract renderer-neutral data contracts from the current DX12-specific bridge:
+Preserve and extend renderer-neutral data contracts alongside the DX12-specific bridge:
 
 - camera matrices and frame constants;
 - mesh/vertex/index data;
@@ -56,14 +57,14 @@ Engine/gameplay code should depend on these contracts where backend independence
 
 ### LuaJIT
 
-Add a dedicated scripting crate that embeds LuaJIT 5.1 and owns:
+The existing `xray-scripting` crate embeds LuaJIT 5.1 and must complete:
 
-- VM lifecycle and script search paths through the game VFS;
-- X-Ray/Anomaly global tables and userdata bindings;
+- VM lifecycle and script search paths through the game VFS (implemented: persistent VM, VFS discovery and preload of the script tree);
+- X-Ray/Anomaly global tables and userdata bindings (registration seam exists; domain bindings remain incomplete);
 - callback registration and dispatch;
-- error reporting with script path and stack trace;
+- error reporting with script path and useful Lua diagnostics;
 - deterministic teardown/reload boundaries;
-- compatibility tests using unmodified scripts from a legally supplied Anomaly installation.
+- compatibility tests using unmodified scripts from a legally supplied Anomaly installation.\n\n`EngineRuntime` exposes native-global registration, individual script execution and ordered execution of the available core bootstrap chunks. Bootstrap execution remains explicit until required engine globals are registered.
 
 The `.scoc` serializer/parser remains a separate persistence concern; it must not be mistaken for a script VM.
 
@@ -76,7 +77,8 @@ Keep these separate so each can be tested:
 3. `xray-formats`: binary asset codecs.
 4. `xray-scripting`: LuaJIT and X-Ray/Anomaly script API.
 5. `xray-engine`: gameplay behavior and runtime orchestration.
-6. `xray-render-dx12`: primary rendering backend.\n7. `xray-render-dx11`: additional rendering backend.
+6. `xray-render-dx12`: primary rendering backend.
+7. `xray-render-dx12`: sole rendering backend.
 
 ## Migration sequence and acceptance gates
 
@@ -89,18 +91,18 @@ Keep these separate so each can be tested:
 ### Gate 1 — Renderer backend bring-up
 
 - Preserve and validate the existing DX12 device/queue/swapchain path.
-- Validate DX11's device, immediate context, swap chain, resize and clear/present path independently, while preserving the DX12 path.
+- Validate the DX12 device, queues, swap chain, resize, frame lifecycle and presentation path.
 - Verify each supported backend on Windows; do not claim scene rendering at this gate.
 
 ### Gate 2 — Renderer-neutral interface
 
 - Move camera/frame/mesh/material/UI packet types out of DX12 crate.
 - Port the engine bridge and UI callers to the neutral interface.
-- Remove all direct DX12 imports from `xray-engine`.
+- Keep backend-specific DX12 resource operations inside the render bridge; migrate gameplay/UI packet production to renderer-neutral contracts where practical.
 
 ### Gate 3 — Scene rendering
 
-- Implement and validate scene rendering on both required backends: primary DX12 and additional DX11.
+- Implement and validate complete scene rendering on the sole supported backend: DX12.
 - Implement vertex/index buffers, textures, depth, rasterizer/blend states, shaders, render targets and basic world mesh rendering.
 - Then add skeletal meshes, HUD weapon, particles, wallmarks, weather, shadows and post-processing.
 
@@ -150,10 +152,10 @@ This list is the compatibility target, not proof that any of these mods currentl
 
 ## Current implementation status
 
-- [x] Decisions recorded: DX12 primary + DX11 additional, LuaJIT 5.1, Anomaly 1.5.3 baseline.
+- [x] Decisions recorded: DX12-only renderer, LuaJIT 5.1, Anomaly 1.5.3 baseline.
 - [x] Supplied workspace structure and renderer/script gaps audited.
 - [ ] Windows baseline build/test recorded.
-- [ ] DX12 primary backend validated on Windows.\n- [ ] DX11 additional device/swap-chain backend implemented and tested.
+- [ ] DX12 primary backend validated on Windows.
 - [ ] Renderer-neutral API extracted.
 - [ ] Engine migrated off DX12-specific types.
 - [ ] LuaJIT VM and Anomaly API implemented.
@@ -162,4 +164,4 @@ This list is the compatibility target, not proof that any of these mods currentl
 
 ## Tooling limitation for this audit session
 
-The current execution environment does not have `rustc` or `cargo` installed and is not a Windows/MSVC environment. Source-level changes can be prepared here, but Windows compilation, D3D11 runtime validation and GPU testing must be performed on a Windows development machine. No build or runtime success is claimed in this document.
+The current execution environment does not have `rustc` or `cargo` installed and is not a Windows/MSVC environment. Source-level changes can be prepared here, but Windows compilation, DX12 runtime validation and GPU testing must be performed on a Windows development machine. No build or runtime success is claimed in this document.

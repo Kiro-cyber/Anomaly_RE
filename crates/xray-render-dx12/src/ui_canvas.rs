@@ -289,6 +289,12 @@ impl UiCanvasPipeline {
     }
 }
 
+fn valid_ui_geometry(rect: [f32; 4], color: [f32; 4]) -> bool {
+    rect.iter().chain(color.iter()).all(|value| value.is_finite())
+        && rect[2] >= 0.0
+        && rect[3] >= 0.0
+}
+
 /// Immediate-mode 2D UI Canvas queue
 #[derive(Default)]
 pub struct UiCanvas {
@@ -317,6 +323,9 @@ impl UiCanvas {
 
     /// Queue a solid untextured color rectangle `[x, y, width, height]`
     pub fn fill_rect(&mut self, rect: [f32; 4], color: [f32; 4]) {
+        if !valid_ui_geometry(rect, color) {
+            return;
+        }
         self.quads.push(GpuUiQuad {
             rect,
             uv: [0.0, 0.0, 1.0, 1.0],
@@ -355,6 +364,9 @@ impl UiCanvas {
         color: [f32; 4],
         flags: u32,
     ) {
+        if !valid_ui_geometry(rect, color) || !uv.iter().all(|value| value.is_finite()) {
+            return;
+        }
         self.quads.push(GpuUiQuad {
             rect,
             uv,
@@ -405,6 +417,16 @@ impl UiCanvas {
         bg_color: [f32; 4],
         bar_color: [f32; 4],
     ) {
+        // This immediate-mode path is also used outside FrameSubmit, so apply
+        // the same finite geometry guarantees before writing GPU instance data.
+        if !rect.iter().chain(bg_color.iter()).chain(bar_color.iter()).all(|v| v.is_finite())
+            || !fraction.is_finite()
+            || rect[2] < 0.0
+            || rect[3] < 0.0
+        {
+            return;
+        }
+
         // Background
         self.fill_rect(rect, bg_color);
         // Filled bar
@@ -445,5 +467,57 @@ impl UiCanvas {
                 UI_FONT_MASK,
             );
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::UiCanvas;
+
+    #[test]
+    fn meter_bar_rejects_non_finite_input_without_queuing_gpu_quads() {
+        let mut canvas = UiCanvas::new();
+        canvas.draw_meter_bar(
+            [10.0, 20.0, f32::NAN, 4.0],
+            0.5,
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0; 4],
+        );
+        canvas.draw_meter_bar(
+            [10.0, 20.0, 100.0, 4.0],
+            f32::INFINITY,
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0; 4],
+        );
+        assert!(canvas.is_empty());
+    }
+
+    #[test]
+    fn immediate_ui_primitives_reject_non_finite_geometry() {
+        let mut canvas = UiCanvas::new();
+        canvas.fill_rect([0.0, 0.0, f32::INFINITY, 4.0], [1.0; 4]);
+        canvas.draw_textured_rect(
+            [0.0, 0.0, 10.0, 10.0],
+            [0.0, f32::NAN, 1.0, 1.0],
+            super::DescriptorIndex(0),
+            [1.0; 4],
+        );
+        canvas.fill_rect([0.0, 0.0, 10.0, 10.0], [1.0, f32::NAN, 1.0, 1.0]);
+        assert!(canvas.is_empty());
+    }
+
+    #[test]
+    fn meter_bar_clamps_finite_progress_and_preserves_background() {
+        let mut canvas = UiCanvas::new();
+        canvas.draw_meter_bar(
+            [10.0, 20.0, 100.0, 4.0],
+            2.0,
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0; 4],
+        );
+        assert_eq!(canvas.len(), 2);
+        assert_eq!(canvas.quads[0].rect, [10.0, 20.0, 100.0, 4.0]);
+        assert_eq!(canvas.quads[1].rect, [10.0, 20.0, 100.0, 4.0]);
     }
 }

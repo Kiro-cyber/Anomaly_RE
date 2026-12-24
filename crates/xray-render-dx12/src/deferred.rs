@@ -1349,7 +1349,8 @@ impl DeferredCombinePipeline {
         let csm_va = if let Some(va) = csm_uniforms_va {
             va
         } else {
-            unsafe { self.dummy_csm_buffer.as_ref().unwrap().GetGPUVirtualAddress() }
+            let dummy = self.dummy_csm_buffer.as_ref().ok_or_else(failure)?;
+            unsafe { dummy.GetGPUVirtualAddress() }
         };
 
         unsafe {
