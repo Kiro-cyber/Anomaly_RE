@@ -330,15 +330,33 @@ fn dynamic_visibility_rejects_non_finite_world_and_camera_positions() {
 
 #[cfg(test)]
 #[test]
-fn world_material_cache_separates_texture_links_for_the_same_shader() {
-    use xray_formats::ogf::OgfTextureLink;
+fn world_material_cache_separates_resolved_texture_sets_for_the_same_shader() {
+    use xray_formats::thm::{BumpTextureLinks, ResolvedTextureLinks};
 
-    let first = [OgfTextureLink { shader: "default".into(), texture: "textures/test".into() }];
-    let second = [OgfTextureLink { shader: "default".into(), texture: "textures/other".into() }];
-    let same_first = [OgfTextureLink { shader: "default".into(), texture: "textures/test".into() }];
+    let make_link = |diffuse: &str, bump: &str| ResolvedTextureLinks {
+        diffuse_name: "shared".into(),
+        diffuse_dds: diffuse.into(),
+        bump: Some(BumpTextureLinks {
+            bump_name: "shared_bump".into(),
+            bump_dds: bump.into(),
+            bump_hash_dds: format!("{bump}#"),
+            steep_parallax: false,
+        }),
+        detail_dds: Some("textures/detail.dds".into()),
+        detail_scale: 0.25,
+        use_diffuse_detail: true,
+        use_bump_detail: false,
+        ext_normal_map_dds: None,
+        material_id: 1.0,
+    };
+    let first = [make_link("textures/test.dds", "textures/test_bump.dds")];
+    let other_diffuse = [make_link("textures/other.dds", "textures/test_bump.dds")];
+    let other_bump = [make_link("textures/test.dds", "textures/other_bump.dds")];
+    let same_first = [make_link("textures/test.dds", "textures/test_bump.dds")];
 
     let first_key = world_material_cache_key(Some("deffer"), &first);
-    assert_ne!(first_key, world_material_cache_key(Some("deffer"), &second));
+    assert_ne!(first_key, world_material_cache_key(Some("deffer"), &other_diffuse));
+    assert_ne!(first_key, world_material_cache_key(Some("deffer"), &other_bump));
     assert_eq!(first_key, world_material_cache_key(Some("deffer"), &same_first));
     assert_ne!(first_key, world_material_cache_key(Some("model"), &same_first));
 }
@@ -2291,13 +2309,38 @@ fn model_search_paths(key: &str, level_dir: Option<&str>) -> impl Iterator<Item 
 
 /// Material bindings depend on both the blender/shader and the visual's resolved
 /// texture links. Caching by shader name alone aliases unrelated level materials.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ResolvedTextureCacheKey {
+    diffuse_dds: String,
+    bump_dds: Option<String>,
+    bump_hash_dds: Option<String>,
+    detail_dds: Option<String>,
+    ext_normal_map_dds: Option<String>,
+    bump_steep_parallax: bool,
+    detail_scale_bits: u32,
+    material_id_bits: u32,
+    use_diffuse_detail: bool,
+    use_bump_detail: bool,
+}
+
 fn world_material_cache_key(
     shader_raw: Option<&str>,
-    links: &[xray_formats::ogf::OgfTextureLink],
-) -> (String, Vec<(String, String)>) {
+    links: &[ResolvedTextureLinks],
+) -> (String, Vec<ResolvedTextureCacheKey>) {
     (
         shader_raw.unwrap_or_default().to_owned(),
-        links.iter().map(|link| (link.shader.clone(), link.texture.clone())).collect(),
+        links.iter().map(|link| ResolvedTextureCacheKey {
+            diffuse_dds: link.diffuse_dds.clone(),
+            bump_dds: link.bump.as_ref().map(|bump| bump.bump_dds.clone()),
+            bump_hash_dds: link.bump.as_ref().map(|bump| bump.bump_hash_dds.clone()),
+            detail_dds: link.detail_dds.clone(),
+            ext_normal_map_dds: link.ext_normal_map_dds.clone(),
+            bump_steep_parallax: link.bump.as_ref().is_some_and(|bump| bump.steep_parallax),
+            detail_scale_bits: link.detail_scale.to_bits(),
+            material_id_bits: link.material_id.to_bits(),
+            use_diffuse_detail: link.use_diffuse_detail,
+            use_bump_detail: link.use_bump_detail,
+        }).collect(),
     )
 }
 
