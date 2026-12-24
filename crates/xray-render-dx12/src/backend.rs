@@ -194,10 +194,6 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
         let mesh = skinned.skin_cpu().map_err(|error| Dx12BackendError(error.to_string()))?;
         packet_to_gpu_mesh(&mesh)?;
     }
-    if !frame.ui_text.is_empty() {
-        return Err(Dx12BackendError("DX12 generic UI text requires a resolved font atlas; submit glyph quads through the UI font bridge".into()));
-    }
-
     Ok(())
 }
 
@@ -317,7 +313,26 @@ impl RendererBackend for Dx12Backend {
                 self.renderer.ui_fill_rect([rect.x, rect.y, rect.w, rect.h], rect.color);
             }
         }
-        if !frame.ui.is_empty() {
+        // Text packets carry shaped glyph quads and the resolved atlas VFS path;
+        // the backend only resolves the GPU texture and submits the common glyph geometry.
+        for text in &frame.ui_text {
+            if text.glyphs.is_empty() {
+                continue;
+            }
+            let path = text.font_vpath.as_deref().ok_or_else(|| {
+                Dx12BackendError(format!("UI text '{}' has glyphs but no font atlas path", text.text))
+            })?;
+            let texture = self.renderer.get_texture(path)
+                .ok_or_else(|| Dx12BackendError(format!("UI font atlas '{}' is not loaded in the DX12 texture registry", path)))?;
+            let glyphs: Vec<crate::ui_canvas::GlyphQuad> = text.glyphs.iter().map(|glyph| {
+                crate::ui_canvas::GlyphQuad {
+                    screen_rect: glyph.screen_rect,
+                    uv_rect: glyph.uv_rect,
+                }
+            }).collect();
+            self.renderer.ui_draw_glyph_quads(&glyphs, texture.descriptor_index, text.color);
+        }
+        if !frame.ui.is_empty() || frame.ui_text.iter().any(|text| !text.glyphs.is_empty()) {
             self.renderer.ui_flush(self.renderer.width, self.renderer.height)?;
         }
         Ok(())
