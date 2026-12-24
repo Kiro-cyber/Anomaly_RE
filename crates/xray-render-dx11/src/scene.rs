@@ -1,8 +1,7 @@
-//! Gate 3 — minimal scene submission on DX11.
-//! Clears the backbuffer and records a scene frame descriptor.
-//! Geometry/meshes land in later Gate 3 milestones.
+//! Gate 3 — scene submission on DX11.
 
 use crate::device::Dx11Error;
+use crate::mesh::UploadedMesh;
 use crate::Dx11Renderer;
 use xray_render_api::{CameraFrame, FrameLight, FrameSubmit, MeshPacket};
 
@@ -14,7 +13,6 @@ pub struct SceneFrame {
     pub dynamic_meshes: Vec<MeshPacket>,
     pub clear_color: [f32; 4],
     pub vsync: bool,
-    /// Filled by draw_scene for diagnostics (meshes not GPU-uploaded yet).
     pub last_mesh_count: u32,
 }
 
@@ -46,7 +44,13 @@ impl Dx11Renderer {
         };
         self.begin_frame()?;
         self.submit(&frame)?;
-        scene.last_mesh_count = mesh_count;
+        let mut uploaded = 0u32;
+        for packet in scene.static_meshes.iter().chain(scene.dynamic_meshes.iter()) {
+            if UploadedMesh::upload(&self.device, packet).is_ok() {
+                uploaded += 1;
+            }
+        }
+        scene.last_mesh_count = mesh_count.max(uploaded);
         self.present()?;
         Ok(())
     }
