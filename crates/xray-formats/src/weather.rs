@@ -734,40 +734,33 @@ pub fn parse_hhmmss_seconds(ident: &str) -> Result<f32, FormatError> {
     Ok((h as f32) * 3600.0 + (m as f32) * 60.0 + (s as f32))
 }
 
-fn parse_f32_2(raw: Option<&str>, default: [f32; 2]) -> [f32; 2] {
-    let Some(s) = raw else {
+fn parse_f32_array<const N: usize>(raw: Option<&str>, default: [f32; N]) -> [f32; N] {
+    let Some(raw) = raw else { return default };
+    let parts: Vec<_> = raw.split(',').map(str::trim).collect();
+    if parts.len() != N {
         return default;
-    };
-    let mut it = s.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
-    [
-        it.next().unwrap_or(default[0]),
-        it.next().unwrap_or(default[1]),
-    ]
+    }
+    let mut values = default;
+    for (index, part) in parts.iter().enumerate() {
+        let Ok(value) = part.parse::<f32>() else { return default };
+        if !value.is_finite() {
+            return default;
+        }
+        values[index] = value;
+    }
+    values
+}
+
+fn parse_f32_2(raw: Option<&str>, default: [f32; 2]) -> [f32; 2] {
+    parse_f32_array(raw, default)
 }
 
 fn parse_f32_3(raw: Option<&str>, default: [f32; 3]) -> [f32; 3] {
-    let Some(s) = raw else {
-        return default;
-    };
-    let mut it = s.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
-    [
-        it.next().unwrap_or(default[0]),
-        it.next().unwrap_or(default[1]),
-        it.next().unwrap_or(default[2]),
-    ]
+    parse_f32_array(raw, default)
 }
 
 fn parse_f32_4(raw: Option<&str>, default: [f32; 4]) -> [f32; 4] {
-    let Some(s) = raw else {
-        return default;
-    };
-    let mut it = s.split(',').filter_map(|p| p.trim().parse::<f32>().ok());
-    [
-        it.next().unwrap_or(default[0]),
-        it.next().unwrap_or(default[1]),
-        it.next().unwrap_or(default[2]),
-        it.next().unwrap_or(default[3]),
-    ]
+    parse_f32_array(raw, default)
 }
 
 fn parse_csv_strings(raw: Option<&str>) -> Vec<String> {
@@ -1232,8 +1225,10 @@ impl EnvDescriptor {
         let clouds_color = if let Some(raw) = doc.read_str(identifier, "clouds_color") {
             let mut vals = [1.0, 1.0, 1.0, 1.0, 2.0];
             for (i, tok) in raw.split(',').take(5).enumerate() {
-                if let Ok(v) = tok.trim().parse::<f32>() {
-                    vals[i] = v;
+                if let Ok(value) = tok.trim().parse::<f32>()
+                    && value.is_finite()
+                {
+                    vals[i] = value;
                 }
             }
             let mult = 0.5 * vals[4];
@@ -1256,7 +1251,7 @@ impl EnvDescriptor {
             (0.0, 0.0)
         };
 
-        Ok(Self {
+        let descriptor = Self {
             identifier: identifier.to_string(),
             exec_time,
             exec_time_loaded: exec_time,
@@ -1302,7 +1297,47 @@ impl EnvDescriptor {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string),
-        })
+        };
+        let numeric = [
+            descriptor.exec_time,
+            descriptor.exec_time_loaded,
+            descriptor.sky_rotation,
+            descriptor.far_plane,
+            descriptor.fog_density,
+            descriptor.fog_distance,
+            descriptor.rain_density,
+            descriptor.bolt_period,
+            descriptor.bolt_duration,
+            descriptor.wind_velocity,
+            descriptor.wind_direction,
+            descriptor.volumetric_intensity_factor,
+            descriptor.volumetric_distance_factor,
+            descriptor.sun_shafts_intensity,
+            descriptor.water_intensity,
+            descriptor.hemi_vibrance,
+            descriptor.hemi_contrast,
+            descriptor.wet_surfaces,
+            descriptor.tree_amplitude_intensity,
+            descriptor.bloom_threshold,
+            descriptor.bloom_exposure,
+            descriptor.bloom_sky_intensity,
+        ];
+        let colors = descriptor.clouds_color.iter()
+            .chain(descriptor.sky_color.iter())
+            .chain(descriptor.fog_color.iter())
+            .chain(descriptor.rain_color.iter())
+            .chain(descriptor.ambient_color.iter())
+            .chain(descriptor.hemi_color.iter())
+            .chain(descriptor.sun_color.iter())
+            .chain(descriptor.sun_dir.iter());
+        if numeric.iter().any(|value| !value.is_finite())
+            || colors.any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue(
+                "weather descriptor contains a non-finite value",
+            ));
+        }
+        Ok(descriptor)
     }
 }
 
