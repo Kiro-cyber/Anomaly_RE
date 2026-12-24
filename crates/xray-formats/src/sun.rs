@@ -804,7 +804,14 @@ pub fn compute_sun_cascades(
     smap_size: u32,
     sunshafts_active: bool,
 ) -> Vec<SunCascadeResult> {
-    if config.cascades.is_empty() {
+    if config.cascades.is_empty()
+        || !cam_pos.iter().chain(cam_dir.iter()).chain(sun_pos.iter()).chain(sun_dir.iter())
+            .all(|value| value.is_finite())
+        || config.cascades.iter().any(|cascade| {
+            !cascade.size.is_finite() || cascade.size <= 0.0 || !cascade.bias.is_finite()
+        })
+        || !view.iter().flatten().chain(proj.iter().flatten()).all(|value| value.is_finite())
+    {
         return Vec::new();
     }
     let full = matrix_mul_44(proj, view);
@@ -1126,7 +1133,19 @@ pub fn compute_rain_shadow_setup(
     } else {
         wetness_factor
     };
-    if !rain_factor.is_finite() || rain_factor < EPS_L {
+    if !rain_factor.is_finite()
+        || rain_factor < EPS_L
+        || !cam_pos.iter().chain(cam_dir.iter()).all(|value| value.is_finite())
+        || ![
+            fov_deg, aspect, viewport_near, cfg.near, cfg.far,
+        ].iter().all(|value| value.is_finite())
+        || !(0.0 < fov_deg && fov_deg < 180.0)
+        || aspect <= 0.0
+        || viewport_near <= 0.0
+        || cfg.far <= 0.0
+        || !view.iter().flatten().chain(inv_view.iter().flatten())
+            .chain(full_transform.iter().flatten()).all(|value| value.is_finite())
+    {
         return None;
     }
 
@@ -1766,6 +1785,38 @@ pub fn project_world_to_csm_atlas(
 mod tests {
     use super::*;
     use crate::camera::{matrix_build_camera_dir, matrix_build_projection};
+
+    #[test]
+    fn sun_cascades_and_rain_setup_reject_invalid_configuration() {
+        let mut config = SunCascadeConfig::default();
+        config.cascades[0].size = f32::NAN;
+        assert!(compute_sun_cascades(
+            &config,
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            [0.0; 3],
+            [0.0, -1.0, 0.0],
+            2048,
+            false,
+        ).is_empty());
+
+        let rain = compute_rain_shadow_setup(
+            1.0,
+            1.0,
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            f32::NAN,
+            1.0,
+            0.1,
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            &RainWetSurfConfig::default(),
+        );
+        assert!(rain.is_none());
+    }
 
     #[test]
     fn fixed_caster_rejects_invalid_map_size_without_mutating_rays() {
