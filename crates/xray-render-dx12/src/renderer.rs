@@ -1120,7 +1120,9 @@ impl Dx12Renderer {
         if self.rain_manager.is_none() {
             self.rain_manager = Some(crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS));
         }
-        let rain_mgr = self.rain_manager.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let rain_mgr = self.rain_manager.get_or_insert_with(|| {
+            crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS)
+        });
         rain_mgr.step(cam_pos, wind_direction, wind_velocity, rain_density, dt);
     }
 
