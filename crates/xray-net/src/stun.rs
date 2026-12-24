@@ -77,8 +77,8 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
         return Err("STUN transaction ID mismatch");
     }
 
-    if data.len() < 20 + msg_len {
-        return Err("STUN response truncated");
+    if data.len() != 20 + msg_len {
+        return Err("STUN response length does not match message header");
     }
 
     let mut offset = 20;
@@ -97,17 +97,17 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
 
         let attr_data = &data[offset..offset + attr_len];
 
-        if attr_type == ATTR_XOR_MAPPED_ADDRESS && attr_len >= 8 {
+        if attr_type == ATTR_XOR_MAPPED_ADDRESS && (attr_len == 8 || attr_len == 20) {
             let family = attr_data[1];
             let xor_port = u16::from_be_bytes([attr_data[2], attr_data[3]]);
             let port = xor_port ^ ((STUN_MAGIC_COOKIE >> 16) as u16);
 
-            if family == 1 && attr_len >= 8 {
+            if family == 1 && attr_len == 8 {
                 // IPv4
                 let xor_ip = u32::from_be_bytes([attr_data[4], attr_data[5], attr_data[6], attr_data[7]]);
                 let ip = Ipv4Addr::from(xor_ip ^ STUN_MAGIC_COOKIE);
                 return Ok(SocketAddr::new(IpAddr::V4(ip), port));
-            } else if family == 2 && attr_len >= 20 {
+            } else if family == 2 && attr_len == 20 {
                 // IPv6
                 let mut ip_bytes = [0u8; 16];
                 let cookie_bytes = STUN_MAGIC_COOKIE.to_be_bytes();
@@ -120,7 +120,7 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
                 let ip = Ipv6Addr::from(ip_bytes);
                 return Ok(SocketAddr::new(IpAddr::V6(ip), port));
             }
-        } else if attr_type == ATTR_MAPPED_ADDRESS && attr_len >= 8 {
+        } else if attr_type == ATTR_MAPPED_ADDRESS && (attr_len == 8 || attr_len == 20) {
             let family = attr_data[1];
             let port = u16::from_be_bytes([attr_data[2], attr_data[3]]);
             if family == 1 && attr_len == 8 {
@@ -254,6 +254,19 @@ mod tests {
         assert_eq!(
             parse_binding_response(&truncated, &tx_id),
             Err("STUN attribute or padding is truncated")
+        );
+    }
+
+    #[test]
+    fn rejects_stun_datagrams_with_trailing_bytes() {
+        let tx_id = [7u8; 12];
+        let mut response = build_binding_request(&tx_id);
+        response[0..2].copy_from_slice(&BINDING_RESPONSE.to_be_bytes());
+        response.extend_from_slice(&[0]);
+
+        assert_eq!(
+            parse_binding_response(&response, &tx_id),
+            Err("STUN response length does not match message header")
         );
     }
 
