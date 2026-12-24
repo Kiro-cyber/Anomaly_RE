@@ -1984,7 +1984,8 @@ impl LevelCrossTable {
         let mut cur = ByteCursor::new(bytes);
         let version = cur.read_u32()?;
         let level_vertex_count = cur.read_u32()?;
-        let game_vertex_count = cur.read_u32()? as u16;
+        let game_vertex_count = u16::try_from(cur.read_u32()?)
+            .map_err(|_| FormatError::InvalidValue("cross-table game vertex count exceeds u16"))?;
         let level_guid = [cur.read_u64()?, cur.read_u64()?];
         let game_guid = [cur.read_u64()?, cur.read_u64()?];
         Ok(CrossTableHeader {
