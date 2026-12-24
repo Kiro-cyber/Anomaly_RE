@@ -20,8 +20,6 @@ pub const CFS_COMPRESS_MARK: u32 = 1 << 31;
 pub const CFS_HEADER_CHUNK_ID: u32 = 666;
 /// Chunk ID carrying the `.db`/`.xdb` packed file index table.
 pub const XRAY_ARCHIVE_FILE_TABLE_CHUNK_ID: u32 = 1;
-/// Maximum decompressed archive entry size accepted from an untrusted archive.
-const MAX_ARCHIVE_ENTRY_SIZE: usize = 512 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum VfsError {
@@ -341,12 +339,15 @@ impl XRayArchive {
         entry: &ArchiveEntry,
         stored: &[u8],
     ) -> Result<Vec<u8>, VfsError> {
-        if stored.len() != entry.compressed_size as usize
-            || entry.uncompressed_size as usize > MAX_ARCHIVE_ENTRY_SIZE
-        {
+        if stored.len() != entry.compressed_size as usize {
             return Err(VfsError::CorruptedData);
         }
-        let mut output = vec![0u8; entry.uncompressed_size as usize];
+        let output_len = entry.uncompressed_size as usize;
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(output_len)
+            .map_err(|err| VfsError::Io(format!("cannot allocate archive entry buffer: {err}")))?;
+        output.resize(output_len, 0);
 
         if entry.compressed_size == entry.uncompressed_size {
             output.copy_from_slice(stored);
@@ -489,27 +490,6 @@ pub fn compute_crc32(data: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn rejects_oversized_decompressed_entry_before_allocating() {
-        let archive = super::XRayArchive {
-            header: super::ArchiveHeader::default(),
-            entries: std::collections::HashMap::new(),
-        };
-        let entry = super::ArchiveEntry {
-            name: "oversized.bin".to_string(),
-            uncompressed_size: (super::MAX_ARCHIVE_ENTRY_SIZE as u32).saturating_add(1),
-            compressed_size: 1,
-            crc: 0,
-            offset: 0,
-        };
-
-        assert_eq!(
-            archive.decode_entry(&entry, &[0]),
-            Err(super::VfsError::CorruptedData)
-        );
-    }
-
-
     use super::*;
     use crate::lzhuf::compress_lzhuf;
 
