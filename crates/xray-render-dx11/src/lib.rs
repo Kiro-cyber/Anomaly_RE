@@ -107,6 +107,15 @@ impl RendererBackend for Dx11Renderer {
     }
 
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
+        if !frame.static_meshes.is_empty()
+            || !frame.dynamic_meshes.is_empty()
+            || !frame.ui.is_empty()
+            || !frame.lights.is_empty()
+        {
+            return Err(Dx11Error::NotAvailable(
+                "DX11 frame submission currently supports clear/present only; mesh, UI, and light pipelines are pending",
+            ));
+        }
         if let Some(sc) = self.swapchain.as_mut() {
             sc.set_vsync(frame.vsync);
             sc.clear(&self.device, frame.clear_color)?;
@@ -126,6 +135,17 @@ impl RendererBackend for Dx11Renderer {
 mod tests {
     use super::*;
     use xray_render_api::FrameSubmit;
+
+    #[test]
+    fn frame_submission_rejects_unimplemented_scene_features() {
+        let mut renderer = Dx11Renderer::headless(640, 480);
+        let frame = FrameSubmit {
+            lights: vec![xray_render_api::FrameLight::default()],
+            ..Default::default()
+        };
+        let error = renderer.submit(&frame).unwrap_err();
+        assert!(error.to_string().contains("clear/present only"));
+    }
 
     #[test]
     fn headless_frame_lifecycle() {
