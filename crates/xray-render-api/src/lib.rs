@@ -185,9 +185,51 @@ pub trait RendererBackend {
     fn present(&mut self) -> Result<(), Self::Error>;
 }
 
+/// Object-safe facade for runtime-selected renderers. Concrete backends keep their
+/// native error types through RendererBackend; engine orchestration uses this facade.
+pub trait RendererBackendDyn {
+    fn resize(&mut self, width: u32, height: u32) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    fn begin_frame(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    fn present(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+}
+
+impl<T> RendererBackendDyn for T
+where
+    T: RendererBackend,
+    T::Error: std::error::Error + Send + Sync + 'static,
+{
+    fn resize(&mut self, width: u32, height: u32) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        RendererBackend::resize(self, width, height).map_err(Into::into)
+    }
+    fn begin_frame(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        RendererBackend::begin_frame(self).map_err(Into::into)
+    }
+    fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        RendererBackend::submit(self, frame).map_err(Into::into)
+    }
+    fn present(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        RendererBackend::present(self).map_err(Into::into)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_backend_dyn_is_object_safe() {
+        fn accepts_runtime_backend(_: &mut dyn RendererBackendDyn) {}
+        struct Mock;
+        impl RendererBackend for Mock {
+            type Error = std::io::Error;
+            fn resize(&mut self, _: u32, _: u32) -> Result<(), Self::Error> { Ok(()) }
+            fn begin_frame(&mut self) -> Result<(), Self::Error> { Ok(()) }
+            fn submit(&mut self, _: &FrameSubmit) -> Result<(), Self::Error> { Ok(()) }
+            fn present(&mut self) -> Result<(), Self::Error> { Ok(()) }
+        }
+        accepts_runtime_backend(&mut Mock);
+    }
 
     #[test]
     fn frame_contract_carries_texture_uploads_and_text_ui() {
