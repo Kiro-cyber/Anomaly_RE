@@ -1234,7 +1234,7 @@ impl GeometryState {
             );
             cmd.SetGraphicsRoot32BitConstants(
                 2,
-                8,
+                12,
                 (push as *const PushDrawConstants).cast(),
                 0,
             );
