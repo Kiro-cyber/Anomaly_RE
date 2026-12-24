@@ -1226,7 +1226,7 @@ impl ParticleEffectInstance {
         C: FnMut(&ParticleCollisionHit) -> bool,
     {
         let mut report = ParticleCollisionReport::default();
-        if !self.playing || dt_sec <= 0.0 {
+        if !self.playing || !dt_sec.is_finite() || dt_sec <= 0.0 {
             self.recompute_idle_bounds();
             return report;
         }
