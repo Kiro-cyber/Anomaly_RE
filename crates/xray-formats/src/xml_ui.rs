@@ -1370,7 +1370,7 @@ mod tests {
     fn include_directive_parser_is_safe_for_multibyte_prefixes() {
         assert_eq!(parse_include_directive("#éééé"), None);
         assert_eq!(
-            parse_include_directive("#include \"common\props.xml\""),
+            parse_include_directive("#include \"common/props.xml\""),
             Some("common/props.xml"),
         );
     }
