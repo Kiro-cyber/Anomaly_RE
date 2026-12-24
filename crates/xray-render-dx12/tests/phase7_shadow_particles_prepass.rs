@@ -226,8 +226,7 @@ fn test_depth_prepass_early_z_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware depth prepass test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: depth prepass test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -330,8 +329,7 @@ fn test_directional_shadow_map_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware shadow test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: shadow test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -444,8 +442,7 @@ fn test_particle_billboard_instancing_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware particle test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: particle test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
