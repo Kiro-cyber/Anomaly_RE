@@ -300,6 +300,17 @@ pub fn skin_vertices(
     skin_vertices_with_basis(vertices, palette, None)
 }
 
+fn validate_skinned_output(vertices: Vec<SkinnedVertex>) -> Result<Vec<SkinnedVertex>, FormatError> {
+    if vertices.iter().any(|vertex| {
+        vertex.position.iter().chain(vertex.normal.iter())
+            .chain(vertex.uv.iter()).chain(vertex.tangent.iter())
+            .any(|value| !value.is_finite())
+    }) {
+        return Err(FormatError::InvalidValue("skinning produced non-finite vertex data"));
+    }
+    Ok(vertices)
+}
+
 fn skin_vertices_with_basis(
     vertices: &OgfVertices,
     palette: &BonePalette,
@@ -308,8 +319,12 @@ fn skin_vertices_with_basis(
     let mats = &palette.render_transforms;
 
     let get_mat = |bone_id: usize| -> Result<&XRayMatrix, FormatError> {
-        mats.get(bone_id)
-            .ok_or(FormatError::InvalidValue("vertex references bone index outside BonePalette"))
+        let matrix = mats.get(bone_id)
+            .ok_or(FormatError::InvalidValue("vertex references bone index outside BonePalette"))?;
+        if matrix.iter().flatten().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue("bone palette contains a non-finite render transform"));
+        }
+        Ok(matrix)
     };
 
     match vertices {
@@ -328,7 +343,7 @@ fn skin_vertices_with_basis(
                     return Err(FormatError::InvalidValue("static vertex contains a non-finite UV"));
                 }
             }
-            Ok(static_verts.iter().map(|v| SkinnedVertex {
+            validate_skinned_output(static_verts.iter().map(|v| SkinnedVertex {
                 position: v.position,
                 normal: v.normal,
                 uv: v.uv0,
@@ -356,7 +371,7 @@ fn skin_vertices_with_basis(
                     tangent: normalize_vec3(matrix_transform_dir(m, v.tangent)),
                 });
             }
-            Ok(out)
+            validate_skinned_output(out)
         }
         OgfVertices::Skinned2W(verts) => {
             let mut out = Vec::with_capacity(verts.len());
@@ -2057,6 +2072,25 @@ mod tests {
         omf_w.write_chunk(OGF_S_MOTIONS, &ms.into_bytes());
         let motions = OmfMotions::parse(&omf_w.into_bytes()).unwrap();
         (skel, motions)
+    }
+
+    #[test]
+    fn bone_palette_rejects_non_finite_transforms() {
+        let bind = BonePoseMatrices {
+            local_bind: XRAY_IDENTITY_MATRIX,
+            model_bind: XRAY_IDENTITY_MATRIX,
+            m2b_transform: XRAY_IDENTITY_MATRIX,
+        };
+        let mut world = XRAY_IDENTITY_MATRIX;
+        world[0][0] = f32::NAN;
+        assert!(BonePalette::from_model_transforms_with_bind(&[bind], &[world]).is_err());
+
+        let palette = BonePalette {
+            model_transforms: vec![XRAY_IDENTITY_MATRIX],
+            render_transforms: vec![world],
+        };
+        let vertices = OgfVertices::Static { vertices: vec![], ..Default::default() };
+        assert!(skin_vertices(&vertices, &palette).is_err());
     }
 
     #[test]
