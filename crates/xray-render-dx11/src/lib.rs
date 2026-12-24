@@ -91,11 +91,14 @@ impl RendererBackend for Dx11Renderer {
     type Error = Dx11Error;
 
     fn resize(&mut self, width: u32, height: u32) -> Result<(), Self::Error> {
-        self.width = width.max(1);
-        self.height = height.max(1);
+        let width = width.max(1);
+        let height = height.max(1);
         if let Some(sc) = self.swapchain.as_mut() {
-            sc.resize(&self.device, self.width, self.height)?;
+            sc.resize(&self.device, width, height)?;
         }
+        // Keep the renderer's reported size in sync with the committed swap-chain size.
+        self.width = width;
+        self.height = height;
         Ok(())
     }
 
