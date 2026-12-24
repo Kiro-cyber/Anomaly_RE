@@ -2391,6 +2391,41 @@ impl InventoryManager {
         self.hud_sync_dirty = false;
     }
 
+    /// Persist live HUD magazine counts back into inventory and typed ALife weapon records.
+    pub fn sync_weapon_ammo_from_hud(
+        &mut self,
+        hw: &HudWeaponController,
+        mut alife: Option<&mut AlifeManager>,
+    ) {
+        let mappings = [
+            (EquipmentSlot::NativeSlot(1), 0usize),
+            (EquipmentSlot::Pistol, 1usize),
+            (EquipmentSlot::PrimaryWeapon, 2usize),
+            (EquipmentSlot::SecondaryWeapon, 3usize),
+        ];
+        for (equipment_slot, hud_index) in mappings {
+            let Some(uid) = self.item_in_slot(equipment_slot).map(|item| item.uid) else {
+                continue;
+            };
+            let ammo = i64::from(hw.slots[hud_index].ammo_in_clip);
+            let source_id = if let Some(item) = self.item_mut(uid) {
+                item.ammo_elapsed = Some(ammo);
+                item.source_id
+            } else {
+                None
+            };
+            if let Some(mgr) = alife.as_deref_mut()
+                && let Some(entity_id) = source_id.and_then(|id| u16::try_from(id).ok())
+                && let Some(entity) = mgr.entities.get_mut(&entity_id)
+                && let Some(source) = entity.source_scop.as_mut()
+                && let ScopAlifePayload::Weapon(weapon) = &mut source.payload
+            {
+                weapon.ammo_elapsed = ammo.clamp(0, i64::from(u16::MAX)) as u16;
+                entity.dirty_net_sync = true;
+            }
+        }
+    }
+
     fn configured_bullet_material(&self, weapon: &InventoryItem) -> Option<String> {
         let settings = self.item_settings.as_ref()?;
         let ammo = match weapon.ammo_section.as_deref() {
