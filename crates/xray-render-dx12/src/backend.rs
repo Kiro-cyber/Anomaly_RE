@@ -33,6 +33,23 @@ pub fn gpu_light_from_frame(light: &FrameLight) -> GpuLight {
     }
 }
 
+pub fn camera_constants_from_frame(
+    camera: &xray_render_api::CameraFrame,
+) -> crate::geometry_abi::CameraConstants {
+    crate::geometry_abi::CameraConstants {
+        view: camera.view,
+        proj: camera.projection,
+        view_proj: camera.view_projection,
+        cam_pos: [
+            camera.position[0],
+            camera.position[1],
+            camera.position[2],
+            1.0,
+        ],
+        padding: [0.0; 12],
+    }
+}
+
 pub fn frame_light_from_gpu(light: &GpuLight) -> FrameLight {
     FrameLight {
         position: light.position,
@@ -79,6 +96,11 @@ impl Dx12Backend {
 }
 
 fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
+    if !camera_constants_from_frame(&frame.camera).is_finite() {
+        return Err(Dx12BackendError(
+            "DX12 RendererBackend camera contains non-finite values".into(),
+        ));
+    }
     if !frame.static_meshes.is_empty() || !frame.dynamic_meshes.is_empty() {
         return Err(Dx12BackendError(
             "DX12 RendererBackend does not yet submit scene meshes".into(),
@@ -108,6 +130,7 @@ impl RendererBackend for Dx12Backend {
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
         validate_frame(frame)?;
         self.last_vsync = frame.vsync;
+        self.renderer.update_camera(&camera_constants_from_frame(&frame.camera))?;
         self.renderer.clear_backbuffer(frame.clear_color);
         if !frame.lights.is_empty() {
             let gpu: Vec<GpuLight> = frame.lights.iter().map(gpu_light_from_frame).collect();
@@ -139,6 +162,36 @@ impl std::ops::DerefMut for Dx12Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_frame_is_mapped_to_gpu_constants() {
+        let camera = xray_render_api::CameraFrame {
+            view: [[1.0; 4]; 4],
+            projection: [[2.0; 4]; 4],
+            view_projection: [[3.0; 4]; 4],
+            position: [4.0, 5.0, 6.0],
+            ..Default::default()
+        };
+        let constants = camera_constants_from_frame(&camera);
+        assert_eq!(constants.view, camera.view);
+        assert_eq!(constants.proj, camera.projection);
+        assert_eq!(constants.view_proj, camera.view_projection);
+        assert_eq!(constants.cam_pos, [4.0, 5.0, 6.0, 1.0]);
+        assert!(constants.is_finite());
+    }
+
+    #[test]
+    fn rejects_non_finite_camera_values() {
+        let frame = FrameSubmit {
+            camera: xray_render_api::CameraFrame {
+                position: [f32::NAN, 0.0, 0.0],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let error = validate_frame(&frame).unwrap_err();
+        assert!(error.to_string().contains("camera"));
+    }
 
     #[test]
     fn rejects_scene_meshes_instead_of_silently_dropping_them() {
