@@ -71,6 +71,10 @@ impl GpuLight {
             && self.direction.iter().all(|value| value.is_finite())
             && self.light_type <= LightType::Directional as u32
             && self.spot_params.iter().all(|value| value.is_finite())
+            && (self.light_type != LightType::Spot as u32
+                || (self.direction.iter().map(|value| (*value as f64).powi(2)).sum::<f64>() > 1.0e-10
+                    && self.spot_params.iter().all(|value| (-1.0..=1.0).contains(value))
+                    && self.spot_params[0] >= self.spot_params[1]))
             && self.attenuation.iter().all(|value| value.is_finite() && *value >= 0.0)
     }
 
@@ -110,6 +114,8 @@ impl DynamicLight {
             && self.spot_cone_angles[0] >= 0.0
             && self.spot_cone_angles[1] >= self.spot_cone_angles[0]
             && self.spot_cone_angles[1] <= std::f32::consts::PI
+            && (self.light_type != LightType::Spot
+                || self.direction.iter().map(|value| (*value as f64).powi(2)).sum::<f64>() > 1.0e-10)
             && self.attenuation.iter().all(|v| v.is_finite() && *v >= 0.0)
     }
 
@@ -137,9 +143,14 @@ impl DynamicLight {
         outer_angle_rad: f32,
         color: [f32; 4],
     ) -> Self {
-        let len = (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]).sqrt();
-        let norm_dir = if len > 1.0e-5 {
-            [direction[0] / len, direction[1] / len, direction[2] / len]
+        let len_sq = direction.iter().map(|value| (*value as f64).powi(2)).sum::<f64>();
+        let len = len_sq.sqrt();
+        let norm_dir = if len.is_finite() && len > 1.0e-5 {
+            [
+                (direction[0] as f64 / len) as f32,
+                (direction[1] as f64 / len) as f32,
+                (direction[2] as f64 / len) as f32,
+            ]
         } else {
             [0.0, -1.0, 0.0]
         };
@@ -345,6 +356,30 @@ mod tests {
         light = GpuLight::default();
         light.attenuation[1] = -1.0;
         assert!(!light.is_valid());
+    }
+
+    #[test]
+    fn spot_lights_require_a_valid_nonzero_direction_and_ordered_cone() {
+        let mut light = GpuLight::default();
+        light.light_type = LightType::Spot as u32;
+        light.direction = [0.0; 3];
+        assert!(!light.is_valid());
+
+        light.direction = [0.0, -1.0, 0.0];
+        light.spot_params = [0.4, 0.8];
+        assert!(!light.is_valid());
+
+        let huge_direction = DynamicLight::new_spot(
+            [0.0; 3],
+            [f32::MAX, 0.0, 0.0],
+            10.0,
+            0.2,
+            0.5,
+            [1.0; 4],
+        );
+        assert!(huge_direction.is_valid());
+        assert_eq!(huge_direction.direction, [1.0, 0.0, 0.0]);
+        assert!(huge_direction.evaluate_at(0.0).is_valid());
     }
 
     #[test]
