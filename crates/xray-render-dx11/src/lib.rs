@@ -109,11 +109,13 @@ impl RendererBackend for Dx11Renderer {
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
         if !frame.static_meshes.is_empty()
             || !frame.dynamic_meshes.is_empty()
+            || !frame.skinned_meshes.is_empty()
+            || !frame.particles.is_empty()
             || !frame.ui.is_empty()
             || !frame.lights.is_empty()
         {
             return Err(Dx11Error::NotAvailable(
-                "DX11 frame submission currently supports clear/present only; mesh, UI, and light pipelines are pending",
+                "DX11 frame submission currently supports clear/present only; static/dynamic/skinned mesh, particle, UI, and light pipelines are pending",
             ));
         }
         if let Some(sc) = self.swapchain.as_mut() {
@@ -144,7 +146,7 @@ mod tests {
             ..Default::default()
         };
         let error = renderer.submit(&frame).unwrap_err();
-        assert!(error.to_string().contains("clear/present only"));
+        assert!(error.to_string().contains("skinned mesh"));
     }
 
     #[test]
