@@ -9,14 +9,14 @@ use std::collections::BTreeMap;
 use crate::world_loader::WorldWeatherState;
 use xray_formats::ai_graph::GameGraph;
 use xray_formats::chunk::FormatError;
-use xray_formats::savegames::GameDateTime;
+use xray_formats::savegames::{GameDateTime, SaveObjectRecord};
 use xray_formats::scoc::{ScocFile, ScocInventoryItem, ScocPeerState};
 use xray_formats::scop::{
     classify_alife_section, ScopActorStats, ScopAlifeEntity, ScopAlifeKind, ScopAlifePayload,
     ScopGraphAndQuests, ScopHeader, ScopSaveFile, ScopWeatherState,
 };
 use xray_formats::spawns::{
-    alife_object_flags, AlifeObjectState, LevelSpawnData, INVALID_OBJECT_ID, INVALID_STORY_ID,
+    alife_object_flags, AlifeObjectState, LevelSpawnData, INVALID_OBJECT_ID, INVALID_STORY_ID, M_UPDATE,
 };
 use xray_formats::vfs_bridge::{load_scoc_from_vfs, load_scop_save_from_vfs, AssetLoadError};
 use xray_net::EntityDelta;
@@ -139,6 +139,7 @@ impl LiveAlifeEntity {
     /// Synchronize mutated transform/health back into the preserved [`ScopAlifeEntity`] record.
     pub fn to_scop_entity(&self) -> Option<ScopAlifeEntity> {
         let mut cloned = self.source_scop.clone()?;
+        cloned.spawn.id = self.id;
         cloned.spawn.position = self.position;
         cloned.spawn.angle = self.angle;
         cloned.spawn.parent_id = self.parent_id;
@@ -358,7 +359,13 @@ impl AlifeManager {
     pub fn seed_from_level_spawn(&mut self, level_name: &str, spawn: &LevelSpawnData) {
         self.level_name = level_name.to_string();
         for pkt in &spawn.spawns {
-            let kind = classify_alife_section(pkt.id, &pkt.section);
+            let classified_kind = classify_alife_section(pkt.id, &pkt.section);
+            let source_scop = ScopAlifeEntity::from_save_object(&SaveObjectRecord {
+                spawn: pkt.clone(),
+                update_msg_id: M_UPDATE,
+                update_payload: Vec::new(),
+            }).ok();
+            let kind = source_scop.as_ref().map_or(classified_kind, ScopAlifeEntity::kind);
             let decoded_state = pkt.decode_alife_state().unwrap_or(AlifeObjectState {
                 game_vertex_id: 0,
                 distance: 0.0,
@@ -396,7 +403,7 @@ impl AlifeManager {
                 weapon_state: 0,
                 visual_name: None,
                 dirty_net_sync: false,
-                source_scop: None,
+                source_scop,
             };
             self.insert_entity(live);
         }
@@ -761,5 +768,65 @@ mod tests {
         assert!(manager.find_by_story_id(100).is_none());
         assert_eq!(manager.find_by_story_id(200).map(|entity| entity.id), Some(42));
         assert_eq!(manager.host_actor_id, None);
+    }
+}
+
+
+#[cfg(test)]
+mod level_spawn_tests {
+    use super::*;
+    use xray_formats::spawns::{
+        AlifeDynamicVisualState, AlifeInventoryItemState, ServerVisualState,
+    };
+
+    #[test]
+    fn seeded_level_spawn_preserves_typed_inventory_entity_on_export() {
+        let alife_state = AlifeObjectState {
+            game_vertex_id: 7,
+            distance: 0.0,
+            direct_control: true,
+            level_vertex_id: 700,
+            flags: alife_object_flags::VISIBLE_FOR_AI,
+            custom_data: String::new(),
+            story_id: 77,
+            spawn_story_id: INVALID_STORY_ID,
+            subclass_payload: Vec::new(),
+        };
+        let typed = ScopAlifeEntity::new(
+            71,
+            "medkit_army",
+            "medkit_world",
+            [1.0, 2.0, 3.0],
+            [0.0; 3],
+            ScopAlifePayload::InventoryItem(AlifeInventoryItemState {
+                base: AlifeDynamicVisualState {
+                    alife: alife_state,
+                    visual: ServerVisualState {
+                        visual_name: "items\\medkit.ogf".to_string(),
+                        flags: 0,
+                    },
+                    trailing: Vec::new(),
+                },
+                condition: 0.75,
+                upgrades: vec!["upgrade_test".to_string()],
+                trailing: Vec::new(),
+            }),
+        );
+
+        let spawn = LevelSpawnData { spawns: vec![typed.spawn] };
+        let mut manager = AlifeManager::default();
+        manager.seed_from_level_spawn("l01_escape", &spawn);
+
+        let seeded = manager.entity(71).expect("spawned entity");
+        assert_eq!(seeded.kind, ScopAlifeKind::InventoryItem);
+        assert!(seeded.source_scop.is_some());
+
+        let exported = manager.export_to_scop(None);
+        let saved = exported.entities.iter().find(|entity| entity.id() == 71).unwrap();
+        assert!(matches!(saved.payload, ScopAlifePayload::InventoryItem(_)));
+        if let ScopAlifePayload::InventoryItem(item) = &saved.payload {
+            assert_eq!(item.condition, 0.75);
+            assert_eq!(item.upgrades, vec!["upgrade_test"]);
+        }
     }
 }
