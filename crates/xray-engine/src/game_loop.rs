@@ -26,6 +26,18 @@ use xray_net::{ClientSession, ClientState, EntityDelta, HostSession, LevelChange
 use xray_render_dx12::backend::Dx12Backend;
 use xray_vfs::VirtualFileSystem;
 
+fn finish_render_frame(
+    render_result: windows::core::Result<()>,
+    present: impl FnOnce() -> windows::core::Result<()>,
+) -> windows::core::Result<()> {
+    // Always close and submit the active command list, even if a scene/UI pass
+    // failed midway. Otherwise Dx12Renderer remains permanently in_frame.
+    let present_result = present();
+    render_result?;
+    present_result
+}
+
+
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub window: WindowConfig,
@@ -515,10 +527,10 @@ impl EngineRuntime {
         if let (Some(renderer), Some(bridge)) = (&mut self.renderer, &mut self.render_bridge) {
             renderer.begin_frame()?;
             let cursor = self.pause_menu.pointer_position(self.input.mouse_position());
-            bridge.render_pause_menu(
+            let render_result = bridge.render_pause_menu(
                 renderer, &self.pause_menu, self.vfs.as_deref(), self.network.is_none(), cursor,
-            )?;
-            renderer.end_frame(self.config.vsync)?;
+            );
+            finish_render_frame(render_result, || renderer.end_frame(self.config.vsync))?;
         }
         self.sync_cursor();
         Ok(())
@@ -605,8 +617,8 @@ impl EngineRuntime {
             self.inventory.fit_bag_to_viewport(width, height);
         }
         renderer.begin_frame()?;
-        screen.draw(renderer, vfs, stage)?;
-        renderer.end_frame(self.config.vsync)?;
+        let render_result = screen.draw(renderer, vfs, stage);
+        finish_render_frame(render_result, || renderer.end_frame(self.config.vsync))?;
         Ok(())
     }
 
@@ -679,7 +691,7 @@ impl EngineRuntime {
             rb.queue_ui_cursor((!self.input.is_cursor_locked() && !self.level_transition.is_loading())
                 .then(|| self.input.mouse_position()));
             r.begin_frame()?;
-            rb.render_frame_with_transition(
+            let render_result = rb.render_frame_with_transition(
                 r,
                 animated_camera.as_ref().unwrap_or(&self.camera),
                 self.world.as_ref(),
@@ -692,8 +704,8 @@ impl EngineRuntime {
                 Some(&self.level_transition),
                 dt,
                 self.elapsed_sec,
-            )?;
-            r.end_frame(self.config.vsync)?;
+            );
+            finish_render_frame(render_result, || r.end_frame(self.config.vsync))?;
         }
         self.sync_cursor();
         Ok(())
@@ -1162,7 +1174,7 @@ impl EngineRuntime {
 
             if render_active && let (Some(r), Some(rb)) = (&mut self.renderer, &mut self.render_bridge) {
                 r.begin_frame()?;
-                rb.render_frame_with_transition(
+                let render_result = rb.render_frame_with_transition(
                     r,
                     &self.camera,
                     self.world.as_ref(),
@@ -1175,8 +1187,8 @@ impl EngineRuntime {
                     Some(&self.level_transition),
                     dt,
                     self.elapsed_sec,
-                )?;
-                r.end_frame(self.config.vsync)?;
+                );
+                finish_render_frame(render_result, || r.end_frame(self.config.vsync))?;
             }
             return Ok(true);
         }
@@ -1646,6 +1658,26 @@ impl EngineRuntime {
     }
 }
 
+
+#[cfg(test)]
+mod render_frame_recovery_tests {
+    use super::finish_render_frame;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn present_runs_even_when_render_pass_fails() {
+        let presented = AtomicBool::new(false);
+        let result = finish_render_frame(
+            Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32))),
+            || {
+                presented.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert!(presented.load(Ordering::SeqCst));
+    }
+}
 
 #[cfg(test)]
 mod scripting_integration_tests {
