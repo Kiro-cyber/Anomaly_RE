@@ -360,13 +360,24 @@ impl VirtualFileSystem {
             std::thread::scope(|scope| {
                 let mut handles = Vec::new();
                 for slice in paths.chunks(chunk_size) {
-                    handles.push(scope.spawn(move || {
+                    handles.push((slice, scope.spawn(move || {
                         slice.iter().map(|&p| (p, self.read_bytes(p))).collect()
-                    }));
+                    })));
                 }
                 handles
                     .into_iter()
-                    .map(|h| h.join().expect("VFS batch worker panicked"))
+                    .map(|(slice, handle)| match handle.join() {
+                        Ok(results) => results,
+                        Err(_) => slice
+                            .iter()
+                            .map(|&path| {
+                                (
+                                    path,
+                                    Err(VfsError::Io("VFS batch worker panicked".to_string())),
+                                )
+                            })
+                            .collect(),
+                    })
                     .collect()
             });
 
