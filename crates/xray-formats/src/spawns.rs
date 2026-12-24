@@ -656,6 +656,11 @@ impl AlifeObjectState {
             }
             game_vertex_id = cur.read_u16()?;
             distance = cur.read_f32()?;
+            if !distance.is_finite() || distance < 0.0 {
+                return Err(FormatError::InvalidValue(
+                    "ALife object distance must be finite and non-negative",
+                ));
+            }
         }
 
         if version >= 4 {
@@ -4781,6 +4786,30 @@ mod alife_environment_validation_tests {
     }
 }
 
+
+#[cfg(test)]
+mod alife_object_distance_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_and_negative_alife_object_distance() {
+        let mut state = AlifeObjectState {
+            game_vertex_id: 0,
+            distance: f32::NAN,
+            direct_control: true,
+            level_vertex_id: 0,
+            flags: 0,
+            custom_data: String::new(),
+            story_id: INVALID_STORY_ID,
+            spawn_story_id: INVALID_SPAWN_STORY_ID,
+            subclass_payload: Vec::new(),
+        };
+        assert!(AlifeObjectState::parse(128, &state.to_bytes()).is_err());
+
+        state.distance = -1.0;
+        assert!(AlifeObjectState::parse(128, &state.to_bytes()).is_err());
+    }
+}
 
 #[cfg(test)]
 mod spawn_transform_validation_tests {
