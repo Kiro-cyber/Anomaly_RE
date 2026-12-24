@@ -25,6 +25,11 @@ impl std::error::Error for LzoError {}
 ///
 /// Guaranteed memory-safe: verifies all source slice indices and destination slice offsets before copying.
 /// Matches standard Oberhumer LZO1X decompression (`rt_lzo1x_d.ch`) byte-for-byte.
+#[inline]
+fn range_fits(offset: usize, len: usize, limit: usize) -> bool {
+    offset.checked_add(len).map_or(false, |end| end <= limit)
+}
+
 pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoError> {
     if input.is_empty() {
         return Err(LzoError::UnexpectedEof);
@@ -37,7 +42,7 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
 
     macro_rules! need_ip {
         ($n:expr) => {
-            if ip.checked_add($n).map_or(true, |end| end > in_len) {
+            if !range_fits(ip, $n, in_len) {
                 return Err(LzoError::UnexpectedEof);
             }
         };
@@ -45,7 +50,7 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
 
     macro_rules! need_op {
         ($n:expr) => {
-            if op.checked_add($n).map_or(true, |end| end > out_len) {
+            if !range_fits(op, $n, out_len) {
                 return Err(LzoError::OutputOverrun);
             }
         };
@@ -453,6 +458,15 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn range_fits_rejects_integer_overflow() {
+        assert!(range_fits(0, 0, 0));
+        assert!(range_fits(4, 4, 8));
+        assert!(!range_fits(usize::MAX, 1, usize::MAX));
+        assert!(!range_fits(usize::MAX - 2, 4, usize::MAX));
+        assert!(!range_fits(8, 1, 8));
+    }
 
     #[test]
     fn test_unexpected_eof() {
