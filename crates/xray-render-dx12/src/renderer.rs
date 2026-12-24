@@ -620,13 +620,17 @@ impl Dx12Renderer {
                 std::mem::size_of_val(indices),
             )
         };
+        let index_count = u32::try_from(indices.len())
+            .map_err(|_| windows::core::Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
+        let stride = u32::try_from(std::mem::size_of::<V>())
+            .map_err(|_| windows::core::Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
         self.geometry.create_mesh(
             &self.device_ctx.device,
             v_bytes,
             i_bytes,
-            indices.len() as u32,
+            index_count,
             crate::geometry_abi::INDEX_FORMAT_U16,
-            std::mem::size_of::<V>() as u32,
+            stride,
         )
     }
 
