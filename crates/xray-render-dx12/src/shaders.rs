@@ -223,7 +223,25 @@ impl ShaderCompiler {
 }
 
 fn valid_shader_bytecode(bytes: &[u8]) -> bool {
-    bytes.len() >= 4 && bytes.starts_with(b"DXBC")
+    if bytes.len() < 32 || !bytes.starts_with(b"DXBC") {
+        return false;
+    }
+    let declared_size = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
+    let part_count = u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize;
+    if declared_size != bytes.len()
+        || part_count == 0
+        || 32usize.checked_add(part_count.saturating_mul(4)).is_none_or(|end| end > bytes.len())
+    {
+        return false;
+    }
+    (0..part_count).all(|index| {
+        let offset_pos = 32 + index * 4;
+        let offset = u32::from_le_bytes(bytes[offset_pos..offset_pos + 4].try_into().unwrap()) as usize;
+        let Some(header_end) = offset.checked_add(8) else { return false; };
+        if header_end > bytes.len() { return false; }
+        let chunk_size = u32::from_le_bytes(bytes[offset + 4..header_end].try_into().unwrap()) as usize;
+        header_end.checked_add(chunk_size).is_some_and(|end| end <= bytes.len())
+    })
 }
 
 /// Thread-safe in-memory and disk shader bytecode cache
