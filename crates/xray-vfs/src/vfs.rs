@@ -431,8 +431,12 @@ fn collect_archives_with_ext(
             && let Some(ext) = path.extension().and_then(|e| e.to_str())
         {
             let lower = ext.to_ascii_lowercase();
-            // Matches `.db`, `.db0`, `.dba` or `.xdb`, `.xdb0` etc.
-            if lower.starts_with(ext_prefix) {
+            // X-Ray archive extensions are the exact base extension or that
+            // extension followed only by a numeric volume index (.db0, .xdb1).
+            // A plain starts_with check would incorrectly mount files such as
+            // "backup.dbg" and "textures.xdb-old" as archives.
+            let suffix = lower.strip_prefix(ext_prefix);
+            if suffix.is_some_and(|s| s.is_empty() || s.bytes().all(|b| b.is_ascii_digit())) {
                 out.push(path);
             }
         }
@@ -554,6 +558,31 @@ mod tests {
                 Err(VfsError::Io(message)) if message == "VFS batch worker panicked"
             ));
         }
+    }
+
+    #[test]
+    fn archive_scanner_rejects_non_volume_extensions() {
+        let root = temp_dir("archive_extensions");
+        std::fs::write(root.join("base.db"), b"").unwrap();
+        std::fs::write(root.join("base.db0"), b"").unwrap();
+        std::fs::write(root.join("patch.xdb12"), b"").unwrap();
+        std::fs::write(root.join("backup.dbg"), b"").unwrap();
+        std::fs::write(root.join("textures.xdb-old"), b"").unwrap();
+        std::fs::create_dir(root.join("fake.db1")).unwrap();
+
+        let mut db = Vec::new();
+        collect_archives_with_ext(&root, "db", false, &mut db).unwrap();
+        let db_names: Vec<_> = db.iter().filter_map(|p| p.file_name()).collect();
+        assert_eq!(db_names.len(), 2);
+        assert!(db_names.iter().any(|name| *name == "base.db"));
+        assert!(db_names.iter().any(|name| *name == "base.db0"));
+
+        let mut xdb = Vec::new();
+        collect_archives_with_ext(&root, "xdb", false, &mut xdb).unwrap();
+        assert_eq!(xdb.len(), 1);
+        assert_eq!(xdb[0].file_name().unwrap(), "patch.xdb12");
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
