@@ -235,13 +235,14 @@ impl LevelGraph {
             column_length,
         };
 
+        let record_size = if version == XRAI_CURRENT_VERSION { 23 } else { 25 };
+        let need = (vertex_count as usize)
+            .checked_mul(record_size)
+            .ok_or(FormatError::UnexpectedEof)?;
+        let raw_vertices = cur.read_bytes(need)?;
         let mut vertices = Vec::with_capacity(vertex_count as usize);
         if version == XRAI_CURRENT_VERSION {
-            let need = (vertex_count as usize)
-                .checked_mul(23)
-                .ok_or(FormatError::UnexpectedEof)?;
-            let raw = cur.read_bytes(need)?;
-            for rec in raw.as_chunks::<23>().0 {
+            for rec in raw_vertices.as_chunks::<23>().0 {
                 let d = &rec[0..12];
                 let links = [
                     normalize_link(read_u32_le_unaligned(d, 0) & 0x007F_FFFF, INVALID_AI_LINK_V10),
@@ -275,11 +276,7 @@ impl LevelGraph {
                 });
             }
         } else {
-            let need = (vertex_count as usize)
-                .checked_mul(25)
-                .ok_or(FormatError::UnexpectedEof)?;
-            let raw = cur.read_bytes(need)?;
-            for rec in raw.as_chunks::<25>().0 {
+            for rec in raw_vertices.as_chunks::<25>().0 {
                 let d = &rec[0..13];
                 let mut links = [INVALID_AI_VERTEX; 4];
                 for (i, slot) in links.iter_mut().enumerate() {
@@ -2536,6 +2533,26 @@ impl GameGraph {
         }
 
         out
+    }
+}
+
+#[cfg(test)]
+mod level_graph_count_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_huge_vertex_count_before_reserving_memory() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&XRAI_CURRENT_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        for value in [0.0f32, 0.0, 0.0, 1.0, 1.0, 1.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        assert!(LevelGraph::parse(&bytes).is_err());
     }
 }
 
