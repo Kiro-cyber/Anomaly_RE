@@ -229,38 +229,7 @@ impl HostSession {
             self.peer = None;
         }
 
-        self.update_timeout(Instant::now());
         Ok(deltas)
-    }
-
-    fn update_timeout(&mut self, now: Instant) {
-        if self.state == ClientState::Connected && session_timed_out(self.last_heard, now) {
-            self.state = ClientState::DisconnectedTimeout;
-            self.assigned_slot = None;
-            self.session_id = None;
-            self.incoming_level_notices.clear();
-        }
-    }
-
-    fn send_heartbeat(&mut self) -> std::io::Result<()> {
-        let (ack, ack_bits) = self.reliability.generate_ack();
-        let header = PacketHeader::new(
-            PacketType::Heartbeat,
-            0,
-            self.reliability.next_sequence(),
-            ack,
-            ack_bits,
-        );
-        let mut msg = Vec::new();
-        header.write_to(&mut msg);
-        Heartbeat {
-            client_time_ms: 0,
-            server_time_ms: 0,
-        }
-        .write_to(&mut msg);
-        self.transport.send_to(&msg, self.host_addr)?;
-        self.last_sent_heartbeat = Instant::now();
-        Ok(())
     }
 
     /// Drain queued incoming [`LevelChangeNotice`] packets from the connected peer.
@@ -452,7 +421,38 @@ impl ClientSession {
             }
         }
 
+        self.update_timeout(Instant::now());
         Ok(deltas)
+    }
+
+    fn update_timeout(&mut self, now: Instant) {
+        if self.state == ClientState::Connected && session_timed_out(self.last_heard, now) {
+            self.state = ClientState::DisconnectedTimeout;
+            self.assigned_slot = None;
+            self.session_id = None;
+            self.incoming_level_notices.clear();
+        }
+    }
+
+    fn send_heartbeat(&mut self) -> std::io::Result<()> {
+        let (ack, ack_bits) = self.reliability.generate_ack();
+        let header = PacketHeader::new(
+            PacketType::Heartbeat,
+            0,
+            self.reliability.next_sequence(),
+            ack,
+            ack_bits,
+        );
+        let mut msg = Vec::new();
+        header.write_to(&mut msg);
+        Heartbeat {
+            client_time_ms: 0,
+            server_time_ms: 0,
+        }
+        .write_to(&mut msg);
+        self.transport.send_to(&msg, self.host_addr)?;
+        self.last_sent_heartbeat = Instant::now();
+        Ok(())
     }
 
     /// Drain queued incoming [`LevelChangeNotice`] packets from the host.
