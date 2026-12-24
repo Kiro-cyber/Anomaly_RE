@@ -111,11 +111,13 @@ impl RendererBackend for Dx11Renderer {
             || !frame.dynamic_meshes.is_empty()
             || !frame.skinned_meshes.is_empty()
             || !frame.particles.is_empty()
+            || !frame.texture_uploads.is_empty()
             || !frame.ui.is_empty()
+            || !frame.ui_text.is_empty()
             || !frame.lights.is_empty()
         {
             return Err(Dx11Error::NotAvailable(
-                "DX11 frame submission currently supports clear/present only; static/dynamic/skinned mesh, particle, UI, and light pipelines are pending",
+                "DX11 frame submission currently supports clear/present only; static/dynamic/skinned mesh, particle, texture upload, UI, text, and light pipelines are pending",
             ));
         }
         if let Some(sc) = self.swapchain.as_mut() {
@@ -142,6 +144,7 @@ mod tests {
     fn frame_submission_rejects_unimplemented_scene_features() {
         let mut renderer = Dx11Renderer::headless(640, 480);
         let frame = FrameSubmit {
+            skinned_meshes: vec![xray_render_api::SkinnedMeshPacket::default()],
             lights: vec![xray_render_api::FrameLight::default()],
             ..Default::default()
         };
