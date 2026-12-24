@@ -134,6 +134,11 @@ impl ModManager {
         // Build a fresh snapshot and publish it only after the directory scan
         // succeeds. Silently dropping individual read_dir errors can otherwise
         // produce an incomplete mod load order and hide filesystem failures.
+        let enabled_by_path: std::collections::HashMap<PathBuf, bool> = self
+            .mods
+            .iter()
+            .map(|entry| (entry.path.clone(), entry.enabled))
+            .collect();
         let mut entries = Vec::new();
         for entry in fs::read_dir(&mods_dir).map_err(|e| VfsError::Io(e.to_string()))? {
             let entry = entry.map_err(|e| VfsError::Io(e.to_string()))?;
@@ -156,7 +161,7 @@ impl ModManager {
                     id,
                     path,
                     gamedata_root,
-                    enabled: true,
+                    enabled: enabled_by_path.get(&path).copied().unwrap_or(true),
                     category,
                 }
             })
@@ -336,9 +341,12 @@ mod tests {
         let (vfs, mut mgr) = mount_game_with_mods(&root, true).unwrap();
         assert_eq!(mgr.mods.len(), 1);
         assert!(mgr.mods[0].enabled);
-        // Re-scanning refreshes the snapshot instead of duplicating mounts.
+        // Re-scanning refreshes the snapshot without duplicating mods or
+        // resetting an explicit enable/disable choice.
+        mgr.mods[0].enabled = false;
         assert_eq!(mgr.scan_mods_dir(&root).unwrap(), 1);
         assert_eq!(mgr.mods.len(), 1);
+        assert!(!mgr.mods[0].enabled);
         assert_eq!(mgr.mods[0].category, ModCategory::Configs);
         assert!(vfs.exists("configs\\mcm.ltx"));
         let _ = fs::remove_dir_all(&root);
