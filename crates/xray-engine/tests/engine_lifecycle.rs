@@ -27,6 +27,29 @@ fn test_engine_timer_stepping_and_fixed_accumulator() {
 }
 
 #[test]
+fn test_engine_timer_ignores_invalid_fixed_timestep() {
+    for fixed_dt in [0.0, -0.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut timer = EngineTimer::new();
+        timer.simulate_elapsed(0.1);
+        let mut calls = 0;
+        timer.step_fixed(fixed_dt, |_| calls += 1);
+        assert_eq!(calls, 0, "invalid fixed_dt {fixed_dt:?} must not step simulation");
+    }
+}
+
+#[test]
+fn test_engine_runtime_rejects_invalid_fixed_timestep() {
+    for fixed_dt in [0.0, -0.01, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let config = EngineConfig {
+            fixed_dt,
+            ..EngineConfig::default()
+        };
+        let result = EngineRuntime::new(config, false);
+        assert!(result.is_err(), "runtime must reject fixed_dt {fixed_dt:?}");
+    }
+}
+
+#[test]
 fn test_first_person_camera_math_and_clamping() {
     let mut cam = FirstPersonCamera::new(1920, 1080);
     assert_eq!(cam.position, [0.0, 1.8, 0.0]);
