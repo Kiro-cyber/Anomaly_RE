@@ -422,7 +422,7 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
                 if len <= 7 {
                     out.push((16 | high_distance_bit | len) as u8);
                 } else {
-                    out.push(16 | high_distance_bit);
+                    out.push((16 | high_distance_bit) as u8);
                     len -= 7;
                     while len > 255 {
                         out.push(0);
