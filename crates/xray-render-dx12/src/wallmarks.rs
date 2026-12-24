@@ -451,6 +451,10 @@ impl WallmarksManager {
         let mut mapped = std::ptr::null_mut();
         unsafe {
             res.Map(0, None, Some(&mut mapped))?;
+            if mapped.is_null() {
+                res.Unmap(0, None);
+                return Err(failure());
+            }
             std::ptr::copy_nonoverlapping(
                 vertices.as_ptr().cast::<u8>(),
                 mapped.cast(),
