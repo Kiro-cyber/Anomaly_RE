@@ -768,12 +768,12 @@ mod tests {
     #[test]
     fn texture_upload_validation_checks_uncompressed_and_block_compressed_mips() {
         let rgba = TextureUpload {
-            width: 4, height: 2, mip_levels: 2, format: TextureFormat::Rgba8,
+            name: "test/rgba".into(), width: 4, height: 2, mip_levels: 2, format: TextureFormat::Rgba8,
             pixels: vec![0; 40], ..Default::default()
         };
         assert_eq!(rgba.validate(), Ok(()));
         let bc1 = TextureUpload {
-            width: 5, height: 5, mip_levels: 2, format: TextureFormat::Bc1,
+            name: "test/bc1".into(), width: 5, height: 5, mip_levels: 2, format: TextureFormat::Bc1,
             // 2x2 BC1 blocks at 5x5, then one 2x2 block at 2x2.
             pixels: vec![0; 40], ..Default::default()
         };
@@ -804,15 +804,15 @@ mod tests {
 
     #[test]
     fn texture_upload_validation_rejects_bad_dimensions_mips_and_lengths() {
-        let zero = TextureUpload { width: 0, height: 4, mip_levels: 1, ..Default::default() };
+        let zero = TextureUpload { name: "zero".into(), width: 0, height: 4, mip_levels: 1, ..Default::default() };
         assert_eq!(zero.validate(), Err(TextureUploadError::ZeroDimensions));
         let too_many = TextureUpload {
-            width: 2, height: 2, mip_levels: 3, format: TextureFormat::R8,
+            name: "too-many-mips".into(), width: 2, height: 2, mip_levels: 3, format: TextureFormat::R8,
             pixels: vec![0; 5], ..Default::default()
         };
         assert!(matches!(too_many.validate(), Err(TextureUploadError::TooManyMipLevels { .. })));
         let short = TextureUpload {
-            width: 2, height: 2, mip_levels: 1, format: TextureFormat::R8,
+            name: "short-payload".into(), width: 2, height: 2, mip_levels: 1, format: TextureFormat::R8,
             pixels: vec![0; 3], ..Default::default()
         };
         assert_eq!(short.validate(), Err(TextureUploadError::InvalidByteLength { expected: 4, actual: 3 }));
