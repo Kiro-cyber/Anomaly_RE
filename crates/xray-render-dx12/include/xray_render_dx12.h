@@ -16,6 +16,14 @@ extern "C" {
 typedef struct Dx12Renderer Dx12Renderer;
 typedef uint64_t XRayMeshHandle;
 
+typedef struct RenderStats {
+    uint64_t frame_index;
+    uint32_t width;
+    uint32_t height;
+    uint64_t completed_gpu_fence;
+    uint64_t last_signaled_fence;
+} RenderStats;
+
 typedef struct XRayVertex {
     float position[3];
     float normal[3];
@@ -55,7 +63,7 @@ int32_t xr_dx12_renderer_wait_for_gpu(Dx12Renderer *renderer);
 
 /* Device state: 0 = OK, 1 = Lost, 2 = NeedReset. */
 int32_t xr_dx12_renderer_get_device_state(Dx12Renderer *renderer, int32_t *out_state);
-int32_t xr_dx12_renderer_get_stats(Dx12Renderer *renderer, void *out_stats);
+int32_t xr_dx12_renderer_get_stats(Dx12Renderer *renderer, RenderStats *out_stats);
 
 /* Serialize calls per renderer. All pointers must designate live sized memory.
  * Data is copied before return. On failure a valid out_handle is set to zero.
@@ -76,10 +84,12 @@ int32_t xr_dx12_draw_material_mesh(Dx12Renderer *renderer, XRayMeshHandle mesh_h
 static_assert(sizeof(XRayVertex) == 44, "XRayVertex ABI mismatch");
 static_assert(sizeof(CameraConstants) == 256, "CameraConstants ABI mismatch");
 static_assert(alignof(CameraConstants) == 256, "CameraConstants alignment mismatch");
+static_assert(sizeof(RenderStats) == 32, "RenderStats ABI mismatch");
 #else
 _Static_assert(sizeof(XRayVertex) == 44, "XRayVertex ABI mismatch");
 _Static_assert(sizeof(CameraConstants) == 256, "CameraConstants ABI mismatch");
 _Static_assert(_Alignof(CameraConstants) == 256, "CameraConstants alignment mismatch");
+_Static_assert(sizeof(RenderStats) == 32, "RenderStats ABI mismatch");
 #endif
 
 #undef XR_DX12_ALIGN_256
