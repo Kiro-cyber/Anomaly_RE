@@ -26,6 +26,22 @@ fn valid_relay_datagram(data: &[u8], header: &RelayHeader) -> bool {
         && header.source_slot != header.target_slot
 }
 
+/// Bind a session slot to its first observed endpoint. A later datagram from a
+/// different endpoint must not be able to impersonate or take over that slot.
+fn register_relay_slot(
+    session_slots: &mut HashMap<u8, SocketAddr>,
+    source_slot: u8,
+    sender_addr: SocketAddr,
+) -> bool {
+    match session_slots.get(&source_slot) {
+        Some(&registered_addr) => registered_addr == sender_addr,
+        None => {
+            session_slots.insert(source_slot, sender_addr);
+            true
+        }
+    }
+}
+
 /// 16-byte fixed relay header encapsulating game datagrams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayHeader {
@@ -198,9 +214,16 @@ impl RelayServer {
                         if !relay_session_available(&self.sessions, header.session_id) {
                             continue;
                         }
-                        // Register or update sender's address for this session slot.
+                        // A session slot is bound to its first endpoint; reject
+                        // attempts to replace that endpoint with a spoofed sender.
                         let session_slots = self.sessions.entry(header.session_id).or_default();
-                        session_slots.insert(header.source_slot, sender_addr);
+                        if !register_relay_slot(
+                            session_slots,
+                            header.source_slot,
+                            sender_addr,
+                        ) {
+                            continue;
+                        }
 
                         // If target slot is known, forward packet
                         if let Some(&target_addr) = session_slots.get(&header.target_slot) {
@@ -221,6 +244,18 @@ impl RelayServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_session_slots_cannot_be_taken_over_by_another_endpoint() {
+        let mut slots = HashMap::new();
+        let original: SocketAddr = "127.0.0.1:10001".parse().unwrap();
+        let attacker: SocketAddr = "127.0.0.1:10002".parse().unwrap();
+
+        assert!(register_relay_slot(&mut slots, 0, original));
+        assert!(!register_relay_slot(&mut slots, 0, attacker));
+        assert!(register_relay_slot(&mut slots, 0, original));
+        assert_eq!(slots.get(&0), Some(&original));
+    }
 
     #[test]
     fn relay_session_capacity_is_bounded() {
