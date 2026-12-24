@@ -399,11 +399,11 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
             } else if m_off <= 16384 {
                 let off = m_off - 1;
                 let mut len = m_len - 2;
-                if len <= 33 {
+                if len <= 31 {
                     out.push((32 | len) as u8);
                 } else {
                     out.push(32);
-                    len -= 33;
+                    len -= 31;
                     while len > 255 {
                         out.push(0);
                         len -= 255;
@@ -413,13 +413,17 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
                 out.push((off << 2) as u8);
                 out.push((off >> 6) as u8);
             } else {
-                let off = m_off - 0x4000;
-                let mut len = m_len - 2;
-                if len <= 9 {
-                    out.push((16 | 8 | len) as u8);
+                let (off, high_distance_bit) = if m_off >= 0x8000 {
+                    (m_off - 0x8000, 8)
                 } else {
-                    out.push(16 | 8);
-                    len -= 9;
+                    (m_off - 0x4000, 0)
+                };
+                let mut len = m_len - 2;
+                if len <= 7 {
+                    out.push((16 | high_distance_bit | len) as u8);
+                } else {
+                    out.push(16 | high_distance_bit);
+                    len -= 7;
                     while len > 255 {
                         out.push(0);
                         len -= 255;
