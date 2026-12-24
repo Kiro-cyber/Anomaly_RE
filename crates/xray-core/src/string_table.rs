@@ -90,25 +90,22 @@ impl StringInterner {
             return sym;
         }
 
-        // Keep zero reserved and never wrap the 32-bit symbol index: wrapping would
-        // alias an old symbol and make resolve() return an unrelated string.
-        let index = match self.counter.fetch_update(
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-            |current| current.checked_add(1),
-        ) {
-            Ok(index) => index,
-            Err(_) => return Symbol::NULL,
-        };
-        let sym = Symbol((hash & 0xFFFF_FFFF_0000_0000) | u64::from(index));
-
+        // Allocate and publish the index while holding the registry write lock.
+        // Allocating first via the atomic counter allowed threads on different shards
+        // to acquire this lock out of order, permanently creating gaps in the symbol table.
         let owned = text.to_string();
         let mut sym_vec = self.symbols.write().unwrap_or_else(|error| error.into_inner());
+        let index = self.counter.load(Ordering::Relaxed);
+        let Some(next_index) = index.checked_add(1) else {
+            return Symbol::NULL;
+        };
         if sym_vec.len() != index as usize {
-            // Exhaustion or an inconsistent registry must never publish an aliased ID.
+            // Never publish an ID that cannot be resolved to its corresponding string.
             return Symbol::NULL;
         }
+        let sym = Symbol((hash & 0xFFFF_FFFF_0000_0000) | u64::from(index));
         sym_vec.push(owned.clone());
+        self.counter.store(next_index, Ordering::Relaxed);
         shard.table.insert(owned, sym);
 
         sym
@@ -174,16 +171,17 @@ mod tests {
             let interner_clone = Arc::clone(&interner);
             handles.push(thread::spawn(move || {
                 for i in 0..500 {
-                    // Shared keys across threads to stress concurrent deduplication
+                    // Shared keys across threads to stress concurrent deduplication.
                     let shared_key = format!("shared_section_{}", i % 50);
                     let s_shared1 = interner_clone.intern(&shared_key);
                     let s_shared2 = interner_clone.intern(&shared_key);
                     assert_eq!(s_shared1, s_shared2);
 
-                    let thread_key = format!("thread_{}_section_{}", thread_id, i % 25);
-                    let sym1 = interner_clone.intern(&thread_key);
-                    let sym2 = interner_clone.intern(&thread_key);
-                    assert_eq!(sym1, sym2);
+                    // Unique keys on many shards force index allocation to contend.
+                    let unique_key = format!("thread_{}_section_{}", thread_id, i);
+                    let sym = interner_clone.intern(&unique_key);
+                    assert!(!sym.is_null());
+                    assert_eq!(interner_clone.resolve(sym).as_deref(), Some(unique_key.as_str()));
                 }
             }));
         }
@@ -192,6 +190,6 @@ mod tests {
             handle.join().expect("Worker thread panicked");
         }
 
-        assert_eq!(interner.count(), 50 + (16 * 25));
+        assert_eq!(interner.count(), 50 + (16 * 500));
     }
 }
