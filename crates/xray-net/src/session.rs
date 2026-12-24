@@ -531,7 +531,7 @@ mod session_timing_tests {
         .unwrap();
         let mut client = ClientSession {
             transport,
-            host_addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_COOP_PORT)),
+            host_addr: SocketAddr::from(([127, 0, 0, 1], 5445)),
             lan_id: 1,
             nickname: "timeout-test".to_string(),
             state: ClientState::Connected,
