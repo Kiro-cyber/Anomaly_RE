@@ -210,6 +210,11 @@ impl PatrolPath {
             if !probability.is_finite() || probability < 0.0 {
                 return Err(FormatError::InvalidValue("patrol edge probability must be finite and non-negative"));
             }
+            if from as usize >= pcount || to as usize >= pcount {
+                return Err(FormatError::InvalidValue(
+                    "patrol edge references a point outside the path",
+                ));
+            }
             edges.push(PatrolEdge {
                 from,
                 to,
@@ -300,6 +305,13 @@ impl PatrolPath {
                 game_vertex_id,
             });
         }
+        if points.len() != expected_count {
+            return Err(FormatError::InvalidValue(
+                "patrol graph vertex count does not match its vertex chunk",
+            ));
+        }
+        let vertex_ids: std::collections::HashSet<u32> =
+            points.iter().map(|point| point.vertex_id).collect();
 
         let mut edges = Vec::new();
         if let Some(edge_bytes) = reader.open_chunk(2)? {
@@ -312,6 +324,11 @@ impl PatrolPath {
                     let probability = ecur.read_f32()?;
                     if !probability.is_finite() || probability < 0.0 {
                         return Err(FormatError::InvalidValue("patrol edge probability must be finite and non-negative"));
+                    }
+                    if !vertex_ids.contains(&from) || !vertex_ids.contains(&to) {
+                        return Err(FormatError::InvalidValue(
+                            "patrol edge references an unknown vertex ID",
+                        ));
                     }
                     edges.push(PatrolEdge {
                         from,
@@ -3874,6 +3891,33 @@ impl SpawnPacket {
 mod tests {
     use super::*;
     use crate::ai_graph::{GameEdge, GameGraphHeader, GameLevelInfo, GameVertex};
+
+    #[test]
+    fn rejects_patrol_edges_outside_vertex_graph() {
+        let mut writer = ChunkWriter::new();
+        writer.write_chunk(wayobject_chunks::VERSION, &WAYOBJECT_VERSION.to_le_bytes());
+        writer.write_chunk(wayobject_chunks::NAME, b"bad_path\\0");
+        writer.write_chunk(wayobject_chunks::TYPE, &0u32.to_le_bytes());
+
+        let mut points = Vec::new();
+        points.extend_from_slice(&1u16.to_le_bytes());
+        points.extend_from_slice(&[0.0f32.to_le_bytes(), 0.0f32.to_le_bytes(), 0.0f32.to_le_bytes()].concat());
+        points.extend_from_slice(&0u32.to_le_bytes());
+        points.extend_from_slice(b"p0\\0");
+        writer.write_chunk(wayobject_chunks::POINTS, &points);
+
+        let mut links = Vec::new();
+        links.extend_from_slice(&1u16.to_le_bytes());
+        links.extend_from_slice(&0u16.to_le_bytes());
+        links.extend_from_slice(&1u16.to_le_bytes());
+        links.extend_from_slice(&1.0f32.to_le_bytes());
+        writer.write_chunk(wayobject_chunks::LINKS, &links);
+
+        assert!(matches!(
+            PatrolPath::from_raw_chunk(&writer.into_bytes()),
+            Err(FormatError::InvalidValue("patrol edge references a point outside the path"))
+        ));
+    }
 
     #[test]
     fn test_level_game_rpoints_and_patrol_paths_roundtrip() {
