@@ -367,7 +367,14 @@ impl AudioManager {
     /// Mix `frames` stereo frames synchronously into an interleaved `f32` buffer
     /// (primarily for `--headless` determinism and offline verification tests).
     pub fn mix_headless_frames(&self, frames: usize) -> Vec<f32> {
-        let mut out = vec![0.0f32; frames * 2];
+        let Some(sample_count) = frames.checked_mul(2) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if out.try_reserve_exact(sample_count).is_err() {
+            return Vec::new();
+        }
+        out.resize(sample_count, 0.0f32);
         if let Ok(mut m) = self.mixer.lock() {
             m.mix_frames(&mut out);
         }
