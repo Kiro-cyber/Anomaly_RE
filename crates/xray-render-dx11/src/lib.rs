@@ -1,4 +1,4 @@
-//! DirectX 11 backend for Anomaly_RE (Gate 1).
+//! DirectX 11 backend for Anomaly_RE (Gate 1–3).
 //!
 //! ## Windows
 //! Real `D3D11CreateDevice` + DXGI swap chain (`CreateSwapChainForHwnd` / classic).
@@ -11,9 +11,11 @@
 use xray_render_api::{FrameSubmit, RendererBackend};
 
 mod device;
+mod scene;
 mod swapchain;
 
 pub use device::{Dx11Device, Dx11Error};
+pub use scene::SceneFrame;
 pub use swapchain::Dx11Swapchain;
 
 pub struct Dx11Renderer {
