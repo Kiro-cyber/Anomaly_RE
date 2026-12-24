@@ -155,8 +155,17 @@ fn validate_packet(packet: &MeshPacket) -> Result<(), Dx11Error> {
     {
         return Err(Dx11Error::Other("mesh contains non-finite vertex data".into()));
     }
-    u32::try_from(packet.indices.len())
-        .map_err(|_| Dx11Error::Other("mesh has too many indices for D3D11".into()))?;
+    let index_count = if packet.indices.is_empty() {
+        vertex_count
+    } else {
+        u32::try_from(packet.indices.len())
+            .map_err(|_| Dx11Error::Other("mesh has too many indices for D3D11".into()))?
+    };
+    if index_count < 3 || index_count % 3 != 0 {
+        return Err(Dx11Error::Other(
+            "triangle-list mesh index/vertex count must be a non-zero multiple of three".into(),
+        ));
+    }
     if let Some(index) = packet.indices.iter().copied().find(|&i| i >= vertex_count) {
         return Err(Dx11Error::Other(format!(
             "mesh index {index} is outside vertex range 0..{vertex_count}"
@@ -212,6 +221,25 @@ mod tests {
         let dev = Dx11Device::headless();
         let packet = MeshPacket::default();
         assert!(UploadedMesh::upload(&dev, &packet).is_err());
+    }
+
+    #[test]
+    fn rejects_triangle_lists_with_incomplete_primitives() {
+        let dev = Dx11Device::headless();
+        let non_indexed = MeshPacket {
+            vertices_xyz: vec![[0.0, 0.0, 0.0]; 4],
+            ..Default::default()
+        };
+        assert!(UploadedMesh::upload(&dev, &non_indexed)
+            .unwrap_err().to_string().contains("multiple of three"));
+
+        let indexed = MeshPacket {
+            vertices_xyz: vec![[0.0, 0.0, 0.0]; 3],
+            indices: vec![0, 1, 2, 0],
+            ..Default::default()
+        };
+        assert!(UploadedMesh::upload(&dev, &indexed)
+            .unwrap_err().to_string().contains("multiple of three"));
     }
 
     #[test]
