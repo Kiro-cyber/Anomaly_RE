@@ -91,6 +91,7 @@ fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a:
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_bindless_textured_mesh_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -288,6 +289,7 @@ fn test_bindless_textured_mesh_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_bindless_normal_mapped_mesh_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -546,6 +548,7 @@ fn test_real_repo_cursor_cross_dds_vfs_streaming_and_render() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_bindless_gpu_transform_structured_buffer_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
