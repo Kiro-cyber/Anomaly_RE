@@ -2803,7 +2803,8 @@ impl InventoryManager {
                 remove_item = true;
             }
         }
-        if let Some(mgr) = alife.as_deref_mut()
+        if item.source_scoc.is_none()
+            && let Some(mgr) = alife.as_deref_mut()
             && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
             && let Some(entity) = mgr.entities.get_mut(&entity_id)
             && entity.parent_id == mgr.host_actor_id.unwrap_or(0)
@@ -2819,7 +2820,8 @@ impl InventoryManager {
 
         if remove_item {
             self.items.retain(|it| it.uid != uid);
-            if let Some(mgr) = alife.as_deref_mut()
+            if item.source_scoc.is_none()
+                && let Some(mgr) = alife.as_deref_mut()
                 && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
                 && mgr.entity(entity_id).is_some_and(|entity| {
                     entity.parent_id == mgr.host_actor_id.unwrap_or(0)
