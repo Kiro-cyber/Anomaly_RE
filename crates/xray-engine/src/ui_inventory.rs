@@ -4033,6 +4033,21 @@ mod tests {
         });
         assert!(!inventory.interact_with_target(Some(&mut manager), None));
         assert!(inventory.items.is_empty());
+
+        let mut valid_manager = AlifeManager::default();
+        let mut item_entity = live_target_entity(45, EntityRole::InventoryItem, [0.0, 0.0, 1.0]);
+        item_entity.section = "medkit_army".to_string();
+        valid_manager.insert_entity(item_entity);
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 45,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit".to_string(),
+            distance_m: 1.0,
+        });
+        assert!(inventory.interact_with_target(Some(&mut valid_manager), None));
+        assert_eq!(inventory.items.len(), 1);
+        assert_eq!(valid_manager.entity(45).unwrap().parent_id, 0);
+        assert!(!valid_manager.entity(45).unwrap().online);
     }
 
     #[test]
