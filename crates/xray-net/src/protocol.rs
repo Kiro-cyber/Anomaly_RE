@@ -22,6 +22,8 @@ pub mod flags {
     pub const RELIABLE: u8 = 1 << 0;
     pub const ACK_REQUIRED: u8 = 1 << 1;
     pub const COMPRESSED: u8 = 1 << 2;
+    /// Header carries a meaningful ACK, including the valid sequence number zero.
+    pub const ACK_VALID: u8 = 1 << 3;
 }
 
 /// Enumeration of all network packet types.
