@@ -136,9 +136,9 @@ impl ModManager {
         // produce an incomplete mod load order and hide filesystem failures.
         let mut entries = Vec::new();
         for entry in fs::read_dir(&mods_dir).map_err(|e| VfsError::Io(e.to_string()))? {
-            let path = entry.map_err(|e| VfsError::Io(e.to_string()))?.path();
-            if path.is_dir() {
-                entries.push(path);
+            let entry = entry.map_err(|e| VfsError::Io(e.to_string()))?;
+            if entry.file_type().map_err(|e| VfsError::Io(e.to_string()))?.is_dir() {
+                entries.push(entry.path());
             }
         }
         entries.sort();
@@ -228,7 +228,10 @@ impl ModManager {
 
 fn resolve_gamedata_root(mod_path: &Path) -> PathBuf {
     let nested = mod_path.join("gamedata");
-    if nested.is_dir() {
+    if nested
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_dir())
+    {
         nested
     } else {
         mod_path.to_path_buf()
@@ -299,6 +302,25 @@ mod tests {
     #[test]
     fn matrix_has_22_entries() {
         assert_eq!(anomaly_default_mod_matrix().len(), 22);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_ignores_symlinked_mod_directories() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_mod_tree();
+        let outside = root.with_extension("outside");
+        let external_mod = outside.join("gamedata").join("scripts");
+        fs::create_dir_all(&external_mod).unwrap();
+        symlink(&outside, root.join("mods").join("external-link")).unwrap();
+
+        let mut manager = ModManager::new();
+        assert_eq!(manager.scan_mods_dir(&root).unwrap(), 1);
+        assert!(manager.mods.iter().all(|entry| entry.id == "MCM_test"));
+
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]
