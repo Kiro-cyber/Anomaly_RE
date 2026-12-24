@@ -1787,7 +1787,7 @@ impl InventoryManager {
                     if let Some(settings) = &self.item_settings {
                         let box_size = settings.read_f32(&item.section, "box_size", 0.0);
                         if box_size.is_finite() && box_size > 0.0 {
-                            item.weight_kg *= f32::from(ammo.ammo_left) / box_size;
+                            item.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
                         }
                     }
                 }
@@ -1884,7 +1884,7 @@ impl InventoryManager {
                 if let Some(settings) = &self.item_settings {
                     let box_size = settings.read_f32(&item.section, "box_size", 0.0);
                     if box_size > 0.0 {
-                        item.weight_kg *= f32::from(ammo.ammo_left) / box_size;
+                        item.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
                     }
                 }
             }
@@ -2016,7 +2016,7 @@ impl InventoryManager {
                     if let Some(settings) = &self.item_settings {
                         let box_size = settings.read_f32(&item.section, "box_size", 0.0);
                         if box_size.is_finite() && box_size > 0.0 {
-                            item.weight_kg *= f32::from(ammo.ammo_left) / box_size;
+                            item.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
                         }
                     }
                 }
@@ -2849,7 +2849,7 @@ impl InventoryManager {
                                 if let Some(settings) = &self.item_settings {
                                     let box_size = settings.read_f32(&it.section, "box_size", 0.0);
                                     if box_size.is_finite() && box_size > 0.0 {
-                                        it.weight_kg *= f32::from(ammo.ammo_left) / box_size;
+                                        it.weight_kg *= (f32::from(ammo.ammo_left) / box_size).min(1.0);
                                     }
                                 }
                             }
