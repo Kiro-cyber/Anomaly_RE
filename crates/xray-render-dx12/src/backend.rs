@@ -124,6 +124,9 @@ impl Dx12Backend {
 }
 
 fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
+    if !frame.clear_color.iter().all(|value| value.is_finite()) {
+        return Err(Dx12BackendError("DX12 RendererBackend clear color contains non-finite values".into()));
+    }
     if !camera_constants_from_frame(&frame.camera).is_finite() {
         return Err(Dx12BackendError("DX12 RendererBackend camera contains non-finite values".into()));
     }
@@ -195,6 +198,15 @@ impl std::ops::DerefMut for Dx12Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_non_finite_clear_color() {
+        let frame = FrameSubmit {
+            clear_color: [0.0, f32::NAN, 0.0, 1.0],
+            ..Default::default()
+        };
+        assert!(validate_frame(&frame).unwrap_err().to_string().contains("clear color"));
+    }
 
     #[test]
     fn camera_frame_is_mapped_to_gpu_constants() {
