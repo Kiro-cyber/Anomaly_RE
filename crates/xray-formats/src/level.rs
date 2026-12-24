@@ -1954,7 +1954,7 @@ impl LevelData {
                 .checked_add(sw.offset)
                 .ok_or(FormatError::InvalidValue("SWI ib_base overflow"))?;
             let indices = geom
-                .slice_indices(gc.ib_id, ib_start, sw.num_tris.checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
+                .slice_indices(gc.ib_id, ib_start, u32::from(sw.num_tris).checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
                 .to_vec();
             let all_verts = geom.slice_vertices(gc.vb_id, gc.vb_base, gc.vb_count)?;
             let max_ref = indices.iter().copied().max().map(usize::from).unwrap_or(0);
@@ -1977,7 +1977,7 @@ impl LevelData {
                     .base
                     .checked_add(sw.offset)
                     .ok_or(FormatError::InvalidValue("SWI icontainer base overflow"))?;
-                geom.slice_indices(ic.id, ib_start, sw.num_tris.checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
+                geom.slice_indices(ic.id, ib_start, u32::from(sw.num_tris).checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
                     .to_vec()
             } else {
                 visual.progressive_indices(lod, &geom.swis).to_vec()
@@ -2020,7 +2020,7 @@ impl LevelData {
             .checked_add(sw.offset)
             .ok_or(FormatError::InvalidValue("fastpath SWI ib_base overflow"))?;
         let indices = geomx
-            .slice_indices(gc.ib_id, ib_start, sw.num_tris.checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
+            .slice_indices(gc.ib_id, ib_start, u32::from(sw.num_tris).checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
             .to_vec();
         let all_verts = geomx.slice_vertices(gc.vb_id, gc.vb_base, gc.vb_count)?;
         let max_ref = indices.iter().copied().max().map(usize::from).unwrap_or(0);
