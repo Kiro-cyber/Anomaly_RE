@@ -913,7 +913,16 @@ impl CameraMotionPlayer {
         if !self.playing {
             return None;
         }
+        if !dt.is_finite() || dt < 0.0 || !self.speed.is_finite() || self.speed < 0.0
+            || !self.elapsed_sec.is_finite()
+        {
+            return None;
+        }
         let duration = motion.duration();
+        if !duration.is_finite() || duration < 0.0 {
+            self.stop();
+            return None;
+        }
         let t_eval = if duration > 0.0 && self.looping {
             self.elapsed_sec.rem_euclid(duration)
         } else if duration > 0.0 {
@@ -1051,6 +1060,9 @@ impl PostprocessPlayer {
     }
 
     pub fn stop(&mut self, speed: f32) {
+        if !speed.is_finite() || speed < 0.0 {
+            return;
+        }
         if !self.stopping {
             self.stopping = true;
             self.factor_speed = speed;
@@ -1064,7 +1076,16 @@ impl PostprocessPlayer {
     /// Advance by `dt` seconds and return blended `PostprocessState`, or `None` once expired
     /// (`CPostprocessAnimator::Process`, `PostprocessAnimator.cpp:190-248`).
     pub fn step(&mut self, dt: f32) -> Option<PostprocessState> {
-        if !self.is_valid() {
+        if !self.is_valid()
+            || !dt.is_finite()
+            || dt < 0.0
+            || !self.elapsed_sec.is_finite()
+            || !self.length.is_finite()
+            || !self.factor.is_finite()
+            || !self.dest_factor.is_finite()
+            || !self.factor_speed.is_finite()
+            || self.factor_speed < 0.0
+        {
             return None;
         }
         if self.cyclic {
@@ -1197,6 +1218,22 @@ impl CameraManagerState {
         position_rigid: bool,
         direction_rigid: bool,
     ) {
+        if !dt.is_finite()
+            || dt < 0.0
+            || target_pos.iter().chain(target_dir.iter()).chain(target_up.iter()).any(|v| !v.is_finite())
+            || !fov_dest_deg.is_finite()
+            || !aspect_dest.is_finite()
+            || !far_dest.is_finite()
+            || !self.cam_inert.is_finite()
+            || self.cam_info.position.iter().chain(self.cam_info.direction.iter())
+                .chain(self.cam_info.normal.iter()).chain(self.cam_info.right.iter())
+                .any(|v| !v.is_finite())
+            || !self.cam_info.fov_deg.is_finite()
+            || !self.cam_info.aspect.is_finite()
+            || !self.cam_info.far_plane.is_finite()
+        {
+            return;
+        }
         let inert = if position_rigid {
             0.0
         } else {
@@ -1266,6 +1303,40 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn camera_animation_and_postprocess_reject_non_finite_time_and_parameters() {
+        let motion = ObjectMotion {
+            name: "finite_guard".to_string(),
+            frame_start: 0,
+            frame_end: 30,
+            fps: 30.0,
+            version: 5,
+            envelopes: std::array::from_fn(|_| const_env(0.0)),
+        };
+        let mut player = CameraMotionPlayer::from_single(motion);
+        player.play(false, None);
+        player.speed = f32::NAN;
+        assert!(player.update(0.016).is_none());
+        assert_eq!(player.elapsed_sec, 0.0);
+
+        let effect = PostprocessEffect {
+            version: 2,
+            base_color: PostprocessColorCurve { base: 0.0, red: const_env(0.0), green: const_env(0.0), blue: const_env(0.0) },
+            add_color: PostprocessColorCurve { base: 0.0, red: const_env(0.0), green: const_env(0.0), blue: const_env(0.0) },
+            gray_color: PostprocessColorCurve { base: 0.0, red: const_env(0.0), green: const_env(0.0), blue: const_env(0.0) },
+            gray: const_env(0.0), blur: const_env(0.0), duality_h: const_env(0.0), duality_v: const_env(0.0),
+            noise_intensity: Envelope::default(), noise_granularity: Envelope::default(),
+            noise_fps: Envelope::default(), cm_influence: const_env(0.0), cm_tex1: String::new(),
+        };
+        let mut pp = PostprocessPlayer::new(1, effect, true, true);
+        assert!(pp.step(f32::NAN).is_none());
+        assert_eq!(pp.elapsed_sec, 0.0);
+
+        let mut manager = CameraManagerState::default();
+        manager.update(f32::INFINITY, [0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], 75.0, 1.0, 100.0, true, true);
+        assert_eq!(manager.cam_info.position, [0.0; 3]);
     }
 
     #[test]
