@@ -163,9 +163,24 @@ impl LightAnimItem {
         (self.length_sec() * 1000.0).floor().max(0.0) as u32
     }
 
+    /// Set the playback rate when it is finite and non-negative.
+    ///
+    /// The infallible legacy setter preserves the current rate for invalid input; callers
+    /// that need error reporting can use `try_set_framerate`.
     #[inline]
     pub fn set_framerate(&mut self, fps: f32) {
+        let _ = self.try_set_framerate(fps);
+    }
+
+    #[inline]
+    pub fn try_set_framerate(&mut self, fps: f32) -> Result<(), FormatError> {
+        if !fps.is_finite() || fps < 0.0 {
+            return Err(FormatError::InvalidValue(
+                "light animation FPS must be finite and non-negative",
+            ));
+        }
         self.fps = fps;
+        Ok(())
     }
 
     #[inline]
@@ -429,6 +444,27 @@ mod tests {
 
         assert_eq!(item.next_key_frame(u32::MAX), Some(0));
         assert_eq!(item.interpolate_rgb(u32::MAX), color);
+    }
+
+    #[test]
+    fn framerate_setters_reject_non_finite_and_negative_values() {
+        let mut item = LightAnimItem::new("setter_validation");
+        item.set_framerate(24.0);
+        assert_eq!(item.fps, 24.0);
+
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            assert!(matches!(
+                item.try_set_framerate(invalid),
+                Err(FormatError::InvalidValue(
+                    "light animation FPS must be finite and non-negative"
+                ))
+            ));
+            item.set_framerate(invalid);
+            assert_eq!(item.fps, 24.0);
+        }
+
+        assert!(item.try_set_framerate(0.0).is_ok());
+        assert_eq!(item.fps, 0.0);
     }
 
     #[test]
