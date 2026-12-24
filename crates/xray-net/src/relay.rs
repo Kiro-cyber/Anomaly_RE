@@ -79,7 +79,7 @@ pub struct RelayClient {
     relay_addr: SocketAddr,
     session_id: u64,
     local_slot: u8,
-    recv_buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD],
+    recv_buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
 }
 
 impl RelayClient {
