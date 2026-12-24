@@ -78,6 +78,20 @@ impl Dx12Backend {
     }
 }
 
+fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
+    if !frame.static_meshes.is_empty() || !frame.dynamic_meshes.is_empty() {
+        return Err(Dx12BackendError(
+            "DX12 RendererBackend does not yet submit scene meshes".into(),
+        ));
+    }
+    if !frame.ui.is_empty() {
+        return Err(Dx12BackendError(
+            "DX12 RendererBackend does not yet submit UI packets".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl RendererBackend for Dx12Backend {
     type Error = Dx12BackendError;
 
@@ -92,6 +106,7 @@ impl RendererBackend for Dx12Backend {
     }
 
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
+        validate_frame(frame)?;
         self.last_vsync = frame.vsync;
         self.renderer.clear_backbuffer(frame.clear_color);
         if !frame.lights.is_empty() {
@@ -124,6 +139,35 @@ impl std::ops::DerefMut for Dx12Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_scene_meshes_instead_of_silently_dropping_them() {
+        let frame = FrameSubmit {
+            static_meshes: vec![xray_render_api::MeshPacket::default()],
+            ..Default::default()
+        };
+        let error = validate_frame(&frame).unwrap_err();
+        assert!(error.to_string().contains("scene meshes"));
+    }
+
+    #[test]
+    fn rejects_ui_packets_instead_of_silently_dropping_them() {
+        let frame = FrameSubmit {
+            ui: vec![xray_render_api::UiDrawPacket::default()],
+            ..Default::default()
+        };
+        let error = validate_frame(&frame).unwrap_err();
+        assert!(error.to_string().contains("UI packets"));
+    }
+
+    #[test]
+    fn accepts_clear_and_light_only_frames() {
+        let frame = FrameSubmit {
+            lights: vec![FrameLight::default()],
+            ..Default::default()
+        };
+        assert!(validate_frame(&frame).is_ok());
+    }
 
     #[test]
     fn light_roundtrip_preserves_fields() {
