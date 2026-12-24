@@ -661,6 +661,9 @@ impl LevelGraph {
         access_mask: Option<&LevelAccessMask>,
         workspace: &mut AiSearchWorkspace,
     ) -> Option<AiSearchOutcome> {
+        if !enemy_pos.iter().all(|value| value.is_finite()) || !cover_weight.is_finite() {
+            return None;
+        }
         self.find_path_astar_internal(
             start,
             goal,
@@ -692,6 +695,9 @@ impl LevelGraph {
     where
         F: FnMut(u32, [f32; 3], f32) -> f32,
     {
+        if !valid_search_params(params) {
+            return None;
+        }
         let count = self.vertices.len() as u32;
         if start >= count || goal >= count {
             return None;
@@ -790,6 +796,9 @@ impl LevelGraph {
         workspace: &mut AiSearchWorkspace,
     ) -> Vec<(u32, f32)> {
         let mut out = Vec::new();
+        if !valid_search_params(params) {
+            return out;
+        }
         let count = self.vertices.len() as u32;
         if start >= count {
             return out;
@@ -857,6 +866,9 @@ impl LevelGraph {
     where
         P: FnMut(u32, &AiVertex) -> bool,
     {
+        if !valid_search_params(params) {
+            return None;
+        }
         let count = self.vertices.len() as u32;
         if start >= count {
             return None;
@@ -1012,6 +1024,9 @@ impl LevelGraph {
         finish_pos: [f32; 3],
         add_first_point: bool,
     ) -> Option<(Vec<u32>, Vec<[f32; 3]>)> {
+        if !start_pos.iter().chain(finish_pos.iter()).all(|value| value.is_finite()) {
+            return None;
+        }
         let count = self.vertices.len() as u32;
         if start_vertex_id >= count {
             return None;
@@ -1199,6 +1214,15 @@ pub struct AiSearchParams {
     pub use_bucket_queue: bool,
     pub bucket_max_value: f32,
     pub heuristic_weight: f32,
+}
+
+fn valid_search_params(params: &AiSearchParams) -> bool {
+    !params.max_range.is_nan()
+        && params.max_range >= 0.0
+        && params.heuristic_weight.is_finite()
+        && params.heuristic_weight >= 0.0
+        && (!params.use_bucket_queue
+            || (params.bucket_max_value.is_finite() && params.bucket_max_value > 0.0))
 }
 
 impl Default for AiSearchParams {
@@ -3258,6 +3282,24 @@ mod tests {
 
 #[cfg(test)]
 mod graph_numeric_validation_tests {
+    #[test]
+    fn search_params_reject_nan_and_invalid_bucket_ranges() {
+        let mut params = AiSearchParams::default();
+        params.max_range = f32::NAN;
+        assert!(!valid_search_params(&params));
+
+        params = AiSearchParams::default();
+        params.heuristic_weight = f32::INFINITY;
+        assert!(!valid_search_params(&params));
+
+        params = AiSearchParams { use_bucket_queue: true, bucket_max_value: f32::NAN, ..Default::default() };
+        assert!(!valid_search_params(&params));
+
+        params = AiSearchParams::default();
+        assert!(valid_search_params(&params));
+    }
+
+    
     #[test]
     fn packed_normal_compression_rejects_non_finite_components() {
         for normal in [
