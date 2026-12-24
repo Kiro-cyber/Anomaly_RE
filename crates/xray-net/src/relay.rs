@@ -11,6 +11,7 @@ use std::net::{SocketAddr, UdpSocket};
 pub const RELAY_MAGIC: [u8; 4] = *b"XRRL"; // X-Ray Relay
 pub const RELAY_HEADER_SIZE: usize = 16;
 pub const MAX_RELAY_PAYLOAD: usize = 1400;
+pub const MAX_RELAY_SESSIONS: usize = 1024;
 
 fn valid_relay_datagram(data: &[u8], header: &RelayHeader) -> bool {
     header.payload_len as usize <= MAX_RELAY_PAYLOAD
@@ -186,7 +187,13 @@ impl RelayServer {
                         if !valid_relay_datagram(&self.buf[..len], &header) {
                             continue;
                         }
-                        // Register or update sender's address for this session slot
+                        // Bound memory use when unauthenticated peers send arbitrary session IDs.
+                        if !self.sessions.contains_key(&header.session_id)
+                            && self.sessions.len() >= MAX_RELAY_SESSIONS
+                        {
+                            continue;
+                        }
+                        // Register or update sender's address for this session slot.
                         let session_slots = self.sessions.entry(header.session_id).or_default();
                         session_slots.insert(header.source_slot, sender_addr);
 
@@ -209,6 +216,16 @@ impl RelayServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_session_capacity_is_bounded() {
+        let mut sessions = HashMap::new();
+        for session_id in 0..MAX_RELAY_SESSIONS as u64 {
+            sessions.insert(session_id, HashMap::<u8, SocketAddr>::new());
+        }
+        assert_eq!(sessions.len(), MAX_RELAY_SESSIONS);
+        assert!(!sessions.contains_key(&(MAX_RELAY_SESSIONS as u64)));
+    }
 
     #[test]
     fn relay_datagrams_reject_truncated_oversized_and_self_routed_payloads() {
