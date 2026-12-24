@@ -514,6 +514,10 @@ impl RainManager {
         let mut mapped = std::ptr::null_mut();
         unsafe {
             res.Map(0, None, Some(&mut mapped))?;
+            if mapped.is_null() {
+                res.Unmap(0, None);
+                return Err(failure());
+            }
             if self.active_count > 0 {
                 let count = self.active_count as usize;
                 std::ptr::copy_nonoverlapping(
