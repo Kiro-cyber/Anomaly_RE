@@ -3615,3 +3615,20 @@ fn loading_empty_scop_clears_previous_inventory() {
     assert!(inventory.native_inventory.is_none());
     assert!(inventory.hud_sync_dirty);
 }
+
+
+#[cfg(test)]
+#[test]
+fn hydrating_empty_alife_world_clears_previous_inventory() {
+    let mut inventory = InventoryManager::new();
+    inventory.add_item("medkit_army");
+    assert_eq!(inventory.items.len(), 1);
+
+    inventory.hydrate_from_alife(&AlifeManager::default(), None);
+
+    assert!(inventory.items.is_empty());
+    assert!(inventory.selected_uid.is_none());
+    assert!(inventory.drag.is_none());
+    assert!(inventory.native_inventory.is_none());
+    assert!(inventory.hud_sync_dirty);
+}
