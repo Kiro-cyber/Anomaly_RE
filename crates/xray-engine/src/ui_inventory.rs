@@ -3019,9 +3019,9 @@ impl InventoryManager {
                         entity.online
                             && entity.parent_id == INVALID_OBJECT_ID
                             && if is_trader {
-                                entity.role == EntityRole::Trader
+                                matches!(&entity.role, EntityRole::Trader)
                             } else {
-                                matches!(entity.role, EntityRole::Stalker | EntityRole::RemotePeerActor { .. })
+                                matches!(&entity.role, EntityRole::Stalker | EntityRole::RemotePeerActor { .. })
                             }
                     });
                 if !valid_target {
@@ -3075,7 +3075,7 @@ impl InventoryManager {
                 if !source_entity.online
                     || source_entity.parent_id != INVALID_OBJECT_ID
                     || source_entity.section != section
-                    || !matches!(source_entity.role, EntityRole::InventoryItem | EntityRole::Weapon)
+                    || !matches!(&source_entity.role, EntityRole::InventoryItem | EntityRole::Weapon)
                 {
                     self.hover_target = None;
                     return false;
