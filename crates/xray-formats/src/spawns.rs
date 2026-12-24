@@ -3443,6 +3443,9 @@ impl AlifeCarState {
         if health > 1.0 {
             health /= 100.0;
         }
+        if !health.is_finite() {
+            return Err(FormatError::InvalidValue("ALife car health is not finite"));
+        }
         let trailing = state_bytes[cur.position()..].to_vec();
         Ok(Self {
             base,
