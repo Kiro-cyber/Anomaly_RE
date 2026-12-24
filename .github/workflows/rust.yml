@@ -2,7 +2,7 @@ name: Rust workspace
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/port-parity]
   pull_request:
     branches: [main]
   workflow_dispatch:
