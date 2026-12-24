@@ -4672,3 +4672,106 @@ mod alife_health_validation_tests {
         assert!(AlifeObjectBreakableState::parse(128, &breakable.to_bytes()).is_err());
     }
 }
+
+
+#[cfg(test)]
+mod alife_environment_validation_tests {
+    use super::*;
+
+    fn base_alife() -> AlifeObjectState {
+        AlifeObjectState {
+            game_vertex_id: 0,
+            distance: 0.0,
+            direct_control: true,
+            level_vertex_id: 0,
+            flags: 0,
+            custom_data: String::new(),
+            story_id: INVALID_STORY_ID,
+            spawn_story_id: INVALID_SPAWN_STORY_ID,
+            subclass_payload: Vec::new(),
+        }
+    }
+
+    fn dynamic_visual() -> AlifeDynamicVisualState {
+        AlifeDynamicVisualState {
+            alife: base_alife(),
+            visual: ServerVisualState::default(),
+            trailing: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_zone_level_changer_and_physics_values() {
+        let restrictor = AlifeSpaceRestrictorState {
+            alife: base_alife(),
+            shapes: Vec::new(),
+            restrictor_type: 0,
+            trailing: Vec::new(),
+        };
+        let custom_zone = AlifeCustomZoneState {
+            restrictor: restrictor.clone(),
+            max_power: f32::NAN,
+            owner_id: INVALID_OBJECT_ID.into(),
+            enabled_time: 0,
+            disabled_time: 0,
+            start_time_shift: 0,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeCustomZoneState::parse(128, &custom_zone.to_bytes()).is_err());
+
+        let anomalous_zone = AlifeAnomalousZoneState {
+            zone: AlifeCustomZoneState {
+                max_power: 1.0,
+                ..custom_zone.clone()
+            },
+            offline_interactive_radius: f32::INFINITY,
+            artefact_spawn_count: 0,
+            artefact_position_offset: 0,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeAnomalousZoneState::parse(128, &anomalous_zone.to_bytes()).is_err());
+
+        let level_changer = AlifeLevelChangerState {
+            restrictor,
+            next_graph_vertex: 0,
+            next_level_vertex: 0,
+            next_position: [f32::NAN, 0.0, 0.0],
+            next_angles: [0.0; 3],
+            level_to_change: "l02_garbage".to_string(),
+            level_point_to_change: "start".to_string(),
+            silent_mode: false,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeLevelChangerState::parse(128, &level_changer.to_bytes()).is_err());
+
+        let physic = AlifeObjectPhysicState {
+            base: dynamic_visual(),
+            skeleton: ServerPhSkeletonState::default(),
+            physic_type: 0,
+            mass: f32::NAN,
+            fixed_bones: String::new(),
+            trailing: Vec::new(),
+        };
+        assert!(AlifeObjectPhysicState::parse(128, &physic.to_bytes()).is_err());
+    }
+
+    #[test]
+    fn rejects_non_finite_smart_cover_and_hanging_lamp_values() {
+        let smart_cover = AlifeSmartCoverState {
+            alife: base_alife(),
+            shapes: Vec::new(),
+            description: String::new(),
+            hold_position_time: f32::NAN,
+            enter_min_enemy_distance: 0.0,
+            exit_min_enemy_distance: 0.0,
+            is_combat_cover: false,
+            can_fire: false,
+            trailing: Vec::new(),
+        };
+        assert!(AlifeSmartCoverState::parse(128, &smart_cover.to_bytes()).is_err());
+
+        let mut lamp = AlifeObjectHangingLampState::default();
+        lamp.brightness = f32::INFINITY;
+        assert!(AlifeObjectHangingLampState::parse(128, &lamp.to_bytes()).is_err());
+    }
+}
