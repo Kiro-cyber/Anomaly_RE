@@ -210,6 +210,10 @@ impl ShaderCompiler {
     }
 }
 
+fn valid_shader_bytecode(bytes: &[u8]) -> bool {
+    bytes.len() >= 4 && bytes.starts_with(b"DXBC")
+}
+
 /// Thread-safe in-memory and disk shader bytecode cache
 pub struct ShaderBytecodeCache {
     memory_cache: Mutex<HashMap<u64, Vec<u8>>>,
@@ -237,7 +241,7 @@ impl ShaderBytecodeCache {
 
         // 1. Check in-memory cache
         {
-            let cache = self.memory_cache.lock().unwrap();
+            let cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(bc) = cache.get(&hash) {
                 return Ok(bc.clone());
             }
@@ -248,15 +252,23 @@ impl ShaderBytecodeCache {
             let disk_file = dir.join(format!("{:016x}.cso", hash));
             if disk_file.exists() {
                 if let Ok(bytes) = std::fs::read(&disk_file) {
-                    let mut cache = self.memory_cache.lock().unwrap();
-                    cache.insert(hash, bytes.clone());
-                    return Ok(bytes);
+                    if valid_shader_bytecode(&bytes) {
+                        let mut cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        cache.insert(hash, bytes.clone());
+                        return Ok(bytes);
+                    }
+                    let _ = std::fs::remove_file(&disk_file);
                 }
             }
         }
 
         // 3. Compile via DXC
         let bytecode = compiler.compile(req)?;
+        if !valid_shader_bytecode(&bytecode) {
+            return Err(ShaderError::CompilationFailed(
+                "DXC returned an empty or invalid DXBC/DXIL container".to_string(),
+            ));
+        }
 
         // 4. Save to disk cache
         if let Some(ref dir) = self.disk_cache_dir {
@@ -265,7 +277,7 @@ impl ShaderBytecodeCache {
         }
 
         // 5. Save to memory cache
-        let mut cache = self.memory_cache.lock().unwrap();
+        let mut cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         cache.insert(hash, bytecode.clone());
 
         Ok(bytecode)
@@ -273,12 +285,20 @@ impl ShaderBytecodeCache {
 
     /// Count of currently cached bytecodes in memory
     pub fn cached_count(&self) -> usize {
-        self.memory_cache.lock().unwrap().len()
+        self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shader_cache_rejects_empty_and_non_container_bytecode() {
+        assert!(!valid_shader_bytecode(&[]));
+        assert!(!valid_shader_bytecode(b"bad!"));
+        assert!(!valid_shader_bytecode(b"DXB"));
+        assert!(valid_shader_bytecode(b"DXBC\0\0\0\0"));
+    }
+
     use super::*;
 
     #[test]
