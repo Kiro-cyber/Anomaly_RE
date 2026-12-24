@@ -190,6 +190,10 @@ impl ReliabilityTracker {
         self.srtt_ms
     }
 
+    pub fn clear_pending_reliable(&mut self) {
+        self.pending_reliable.clear();
+    }
+
     pub fn pending_reliable_count(&self) -> usize {
         self.pending_reliable.len()
     }
