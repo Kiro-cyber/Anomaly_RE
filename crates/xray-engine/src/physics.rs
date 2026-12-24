@@ -451,6 +451,15 @@ impl StalkerController {
         if self.velocity[1] > 0.0 {
             // Rising (e.g., jumping): integrate upwards and clamp against overhead ceilings
             let next_y = self.feet_position[1] + desired_dy;
+            if !next_y.is_finite() {
+                self.feet_position = previous_position;
+                self.velocity = previous_velocity;
+                self.grounded = previous_grounded;
+                self.crouching = previous_crouching;
+                self.ground_normal = previous_ground_normal;
+                self.ground_material = previous_ground_material;
+                return;
+            }
             if let Some(ceiling_feet_y) = check_ceiling_hit(
                 bvh,
                 [self.feet_position[0], self.feet_position[1], self.feet_position[2]],
@@ -460,16 +469,8 @@ impl StalkerController {
             ) {
                 self.feet_position[1] = ceiling_feet_y;
                 self.velocity[1] = 0.0;
-            } else if next_y.is_finite() {
-                self.feet_position[1] = next_y;
             } else {
-                self.feet_position = previous_position;
-                self.velocity = previous_velocity;
-                self.grounded = previous_grounded;
-                self.crouching = previous_crouching;
-                self.ground_normal = previous_ground_normal;
-                self.ground_material = previous_ground_material;
-                return;
+                self.feet_position[1] = next_y;
             }
             self.grounded = false;
             self.ground_material = None;
