@@ -3641,6 +3641,76 @@ mod tests {
         let peer = exported.extract_peer_state();
         assert_eq!(peer.item_remaining_uses.get(&4001), Some(&2));
     }
+
+    #[test]
+    fn hud_magazine_ammo_is_written_back_to_inventory() {
+        let mut inv = InventoryManager::new();
+        let uid = inv.add_item("wpn_ak74");
+        let mut hw = HudWeaponController::default();
+        assert!(inv.equip_item(uid, EquipmentSlot::PrimaryWeapon, Some(&mut hw), None));
+        hw.slots[2].ammo_in_clip = 7;
+
+        inv.sync_weapon_ammo_from_hud(&hw, None);
+
+        assert_eq!(inv.item(uid).unwrap().ammo_elapsed, Some(7));
+        let peer = inv.export_to_scoc().extract_peer_state();
+        assert_eq!(peer.inventory[0].ammo_elapsed, Some(7));
+    }
+
+    #[test]
+    fn consuming_last_use_removes_owned_alife_item() {
+        let mut inv = InventoryManager::new();
+        let uid = inv.add_item("medkit_army");
+        inv.item_mut(uid).unwrap().source_id = Some(5);
+
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 5,
+            parent_id: 0,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "medkit".to_string(),
+            section: "medkit_army".to_string(),
+            role: EntityRole::InventoryItem,
+            kind: ScopAlifeKind::InventoryItem,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: false,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+
+        assert!(inv.use_item(uid, None, Some(&mut alife), None).is_some());
+        assert!(inv.item(uid).is_none());
+        assert!(alife.entity(5).is_none());
+    }
 }
 
 
