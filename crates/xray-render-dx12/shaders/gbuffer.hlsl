@@ -69,7 +69,7 @@ PSInput vs_main(VSInput input)
         : float3(1.0, 0.0, 0.0);
     float3 tangent_fallback = safe_normalize(cross(fallback_axis, normal), float3(1.0, 0.0, 0.0));
     output.normal_ws = normal;
-    output.tangent_ws = float4(safe_normalize(tangent_raw, tangent_fallback), input.tangent.w);
+    output.tangent_ws = float4(safe_normalize(tangent_raw, tangent_fallback), input.tangent.w < 0.0 ? -1.0 : 1.0);
     output.uv = input.uv;
     return output;
 }
