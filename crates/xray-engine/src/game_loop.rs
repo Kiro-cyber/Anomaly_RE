@@ -121,8 +121,8 @@ pub struct EngineRuntime {
     pub world: Option<LoadedWorld>,
     pub alife: Option<AlifeManager>,
     pub vfs: Option<Arc<VirtualFileSystem>>,
-    /// Scripts discovered from the mounted game data. The current host stages source;
-    /// execution remains gated on the LuaJIT runtime implementation.
+    /// Persistent LuaJIT state and scripts discovered from the mounted game data.
+    /// X-Ray globals are registered incrementally as engine subsystems become available.
     pub script_host: Option<xray_scripting::ScriptHost>,
     pub item_grid_index: Option<Arc<ItemGridIndex>>,
     pub elapsed_sec: f32,
@@ -226,6 +226,17 @@ impl EngineRuntime {
     pub fn attach_vfs(&mut self, vfs: Arc<VirtualFileSystem>) {
         self.attach_title_vfs(Arc::clone(&vfs));
         self.load_gameplay_assets(&vfs);
+    }
+
+    /// Execute a previously discovered Anomaly script in the runtime's persistent LuaJIT state.
+    ///
+    /// Script sources are staged during VFS attachment; execution is explicit so bootstrap
+    /// chunks are not run before their engine-facing X-Ray globals and subsystems are ready.
+    pub fn execute_script(&mut self, vfs_path: &str) -> Result<(), xray_scripting::ScriptError> {
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.do_file(vfs_path)
     }
 
     /// Attach the assets and preferences needed before showing the title menu.
