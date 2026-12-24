@@ -391,11 +391,14 @@ fn dynamic_visibility_tolerates_incomplete_cascade_plans() {
     plan.slots[0].cull_frustum = ClipFrustum {
         planes: vec![Plane { n: [1.0, 0.0, 0.0], d: 0.0 }],
     };
+    let camera_frustum = ClipFrustum {
+        planes: vec![Plane { n: [-1.0, 0.0, 0.0], d: 0.0 }],
+    };
 
     let visibility = classify_dynamic_visibility(
         [8.0, 1.0, 15.0],
         camera.position,
-        &plan.slots[0].cull_frustum,
+        &camera_frustum,
         Some(&plan),
     ).unwrap();
     assert_eq!(visibility.shadows, [false, false, false]);
