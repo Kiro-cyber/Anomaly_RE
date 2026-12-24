@@ -3761,7 +3761,14 @@ mod tests {
 
     #[test]
     fn stacked_consumables_reset_uses_for_each_new_unit() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
         let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "items.ltx".to_owned(),
+            depth: 0,
+            text: "[medkit_army]\\nmax_uses = 3\\n".to_owned(),
+        }])));
         let uid = inventory.add_item("medkit_army");
         {
             let item = inventory.item_mut(uid).unwrap();
@@ -3775,7 +3782,7 @@ mod tests {
 
         assert!(inventory.use_item(uid, None, None, None).is_some());
         assert_eq!(inventory.item(uid).unwrap().quantity, 1);
-        assert_eq!(inventory.item(uid).unwrap().remaining_uses, Some(1));
+        assert_eq!(inventory.item(uid).unwrap().remaining_uses, Some(3));
     }
 
     #[test]
