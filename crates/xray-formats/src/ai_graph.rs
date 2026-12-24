@@ -67,6 +67,10 @@ pub fn pv_decompress_normal(packed: u16) -> [f32; 3] {
 
 /// Compress a 3D normal into X-Ray's 16-bit packed normal (`pvCompress` in `_compressed_normal.cpp`).
 pub fn pv_compress_normal(vec: [f32; 3]) -> u16 {
+    // Invalid source normals must not be converted into arbitrary packed directions.
+    if !vec.iter().all(|component| component.is_finite()) {
+        return 0;
+    }
     let mut m_vec: u16 = 0;
     let mut tx = vec[0];
     let mut ty = vec[1];
@@ -3254,6 +3258,18 @@ mod tests {
 
 #[cfg(test)]
 mod graph_numeric_validation_tests {
+    #[test]
+    fn packed_normal_compression_rejects_non_finite_components() {
+        for normal in [
+            [f32::NAN, 0.0, 1.0],
+            [0.0, f32::INFINITY, 1.0],
+            [0.0, 1.0, f32::NEG_INFINITY],
+        ] {
+            assert_eq!(pv_compress_normal(normal), 0);
+        }
+    }
+
+    
     use super::*;
 
     fn game_graph_header(vertex_count: u16, edge_count: u32, death_point_count: u32) -> Vec<u8> {
