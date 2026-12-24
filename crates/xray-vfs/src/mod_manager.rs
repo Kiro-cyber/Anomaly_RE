@@ -183,9 +183,9 @@ impl ModManager {
 
         for m in &mut self.mods {
             let id_l = m.id.to_ascii_lowercase();
-            m.enabled = needles
-                .iter()
-                .any(|needle| id_l.contains(needle) || needle.contains(&id_l));
+            m.enabled = needles.iter().any(|needle| {
+                id_l.contains(needle.as_str()) || needle.contains(id_l.as_str())
+            });
         }
     }
 
