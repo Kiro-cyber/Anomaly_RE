@@ -2390,7 +2390,7 @@ pub(crate) fn load_ui_font(
     let (cfg, atlas) = load_font_from_vfs(vfs, fonts, section, screen_height).ok()?;
     let texture_index = try_load_vfs_texture(renderer, Some(vfs), &cfg.texture_dds_vpath)?;
     let texture = renderer.get_texture_by_index(texture_index)?;
-    Some(UiFontResource { atlas, texture_index, texture_size: [texture.width, texture.height] })
+    Some(UiFontResource { atlas, texture_index, texture_size: [texture.width, texture.height], atlas_vpath: cfg.texture_dds_vpath })
 }
 
 fn load_solid_dds(
