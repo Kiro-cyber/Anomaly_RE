@@ -57,7 +57,9 @@ impl TransientHeapPlanner {
 
     /// Register a transient resource request with its active pass lifetime
     pub fn add_request(&mut self, id: u32, size_bytes: u64, alignment: u64, first_pass: u32, last_pass: u32) {
-        assert!(first_pass <= last_pass, "first_pass must be <= last_pass");
+        if first_pass > last_pass || size_bytes == 0 || self.requests.iter().any(|request| request.id == id) {
+            return;
+        }
         let align = if alignment == 0 { DEFAULT_ALIGNMENT } else { alignment };
         self.requests.push(TransientResourceRequest {
             id,
@@ -92,10 +94,15 @@ impl TransientHeapPlanner {
                 // Align candidate offset
                 let remainder = candidate_offset % req.alignment;
                 if remainder != 0 {
-                    candidate_offset += req.alignment - remainder;
+                    let Some(aligned) = candidate_offset.checked_add(req.alignment - remainder) else {
+                        return (Vec::new(), Vec::new(), 0);
+                    };
+                    candidate_offset = aligned;
                 }
 
-                let candidate_end = candidate_offset + req.size_bytes;
+                let Some(candidate_end) = candidate_offset.checked_add(req.size_bytes) else {
+                    return (Vec::new(), Vec::new(), 0);
+                };
 
                 // Check conflict with existing placements
                 let mut conflict = false;
@@ -103,7 +110,9 @@ impl TransientHeapPlanner {
                     // Check lifetime overlap
                     let lifetimes_overlap = !(req.last_pass < existing.first_pass || req.first_pass > existing.last_pass);
                     if lifetimes_overlap {
-                        let existing_end = existing.heap_offset + existing.size_bytes;
+                        let Some(existing_end) = existing.heap_offset.checked_add(existing.size_bytes) else {
+                            return (Vec::new(), Vec::new(), 0);
+                        };
                         let memory_overlaps = !(candidate_end <= existing.heap_offset || candidate_offset >= existing_end);
                         if memory_overlaps {
                             // Advance candidate offset past the conflicting allocation
@@ -119,7 +128,9 @@ impl TransientHeapPlanner {
                 }
             }
 
-            let end = candidate_offset + req.size_bytes;
+            let Some(end) = candidate_offset.checked_add(req.size_bytes) else {
+                return (Vec::new(), Vec::new(), 0);
+            };
             if end > total_heap_size {
                 total_heap_size = end;
             }
@@ -136,7 +147,10 @@ impl TransientHeapPlanner {
         // Align total heap size to 64 KB boundary
         let remainder = total_heap_size % DEFAULT_ALIGNMENT;
         if remainder != 0 {
-            total_heap_size += DEFAULT_ALIGNMENT - remainder;
+            let Some(aligned) = total_heap_size.checked_add(DEFAULT_ALIGNMENT - remainder) else {
+                return (Vec::new(), Vec::new(), 0);
+            };
+            total_heap_size = aligned;
         }
 
         // Generate aliasing transitions: whenever an allocation starts, find if an earlier
@@ -150,8 +164,12 @@ impl TransientHeapPlanner {
                 let prev = &placements[j];
                 if prev.last_pass < current.first_pass {
                     // Check if they share overlapping memory
-                    let current_end = current.heap_offset + current.size_bytes;
-                    let prev_end = prev.heap_offset + prev.size_bytes;
+                    let (Some(current_end), Some(prev_end)) = (
+                        current.heap_offset.checked_add(current.size_bytes),
+                        prev.heap_offset.checked_add(prev.size_bytes),
+                    ) else {
+                        return (Vec::new(), Vec::new(), 0);
+                    };
                     if !(current_end <= prev.heap_offset || current.heap_offset >= prev_end) {
                         previous_occupant = Some(prev.resource_id);
                     }
@@ -181,8 +199,13 @@ pub struct TransientHeapManager {
 impl TransientHeapManager {
     /// Create hardware transient heap with D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES (Tier 2)
     pub fn new(device: &ID3D12Device, capacity_bytes: u64) -> WinResult<Self> {
-        let aligned_capacity = if capacity_bytes % DEFAULT_ALIGNMENT != 0 {
-            capacity_bytes + (DEFAULT_ALIGNMENT - (capacity_bytes % DEFAULT_ALIGNMENT))
+        if capacity_bytes == 0 {
+            return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057u32 as i32)));
+        }
+        let remainder = capacity_bytes % DEFAULT_ALIGNMENT;
+        let aligned_capacity = if remainder != 0 {
+            capacity_bytes.checked_add(DEFAULT_ALIGNMENT - remainder)
+                .ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057u32 as i32)))?
         } else {
             capacity_bytes
         };
@@ -241,6 +264,25 @@ impl TransientHeapManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn planner_ignores_invalid_requests_and_rejects_arithmetic_overflow() {
+        let mut planner = TransientHeapPlanner::new();
+        planner.add_request(1, 0, DEFAULT_ALIGNMENT, 0, 1);
+        planner.add_request(2, 64, DEFAULT_ALIGNMENT, 2, 1);
+        planner.add_request(3, u64::MAX, 1, 0, 1);
+        let (placements, transitions, size) = planner.plan();
+        assert!(placements.is_empty());
+        assert!(transitions.is_empty());
+        assert_eq!(size, 0);
+
+        let mut duplicates = TransientHeapPlanner::new();
+        duplicates.add_request(7, 64, DEFAULT_ALIGNMENT, 0, 0);
+        duplicates.add_request(7, 128, DEFAULT_ALIGNMENT, 1, 1);
+        let (placements, _, _) = duplicates.plan();
+        assert_eq!(placements.len(), 1);
+        assert_eq!(placements[0].size_bytes, 64);
+    }
 
     #[test]
     fn test_disjoint_lifetime_aliasing_reuses_heap_offset() {
