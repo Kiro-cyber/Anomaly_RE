@@ -2539,7 +2539,8 @@ impl InventoryManager {
                     Some(rounds) => u32::try_from(rounds).unwrap_or(0),
                     None => box_size.unwrap_or(0),
                 };
-                let rounds_per_box = box_size.map_or(rounds_per_box, |size| rounds_per_box.min(size));
+                let rounds_per_box = box_size.map_or(rounds_per_box, |size| rounds_per_box.min(size))
+                    .min(u32::from(u16::MAX));
                 rounds_per_box.saturating_mul(item.quantity.max(1))
             })
             .fold(0u32, u32::saturating_add)
@@ -2602,7 +2603,8 @@ impl InventoryManager {
                 Some(value) => u32::try_from(value).unwrap_or(0),
                 None => configured_box_size.unwrap_or(0),
             };
-            let per_box = configured_box_size.map_or(per_box, |size| per_box.min(size));
+            let per_box = configured_box_size.map_or(per_box, |size| per_box.min(size))
+                .min(u32::from(u16::MAX));
             if per_box == 0 { continue; }
             let quantity = snapshot.quantity.max(1);
             let available = per_box.saturating_mul(quantity);
