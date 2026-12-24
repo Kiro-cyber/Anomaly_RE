@@ -586,13 +586,26 @@ impl Dx12Renderer {
         self.textures.get_by_index(index)
     }
 
-    /// Create a GPU vertex & index buffer mesh from typed XRay vertices and 16-bit indices
+    /// Create a GPU mesh from XRay vertices and 16-bit indices.
     pub fn create_mesh(
         &mut self,
         vertices: &[crate::geometry_abi::XRayVertex],
         indices: &[u16],
     ) -> WinResult<crate::geometry_abi::MeshHandle> {
         self.create_typed_mesh(vertices, indices)
+    }
+
+    /// Create a GPU mesh with 32-bit indices for large world geometry.
+    pub fn create_mesh_u32(
+        &mut self,
+        vertices: &[crate::geometry_abi::XRayVertex],
+        indices: &[u32],
+    ) -> WinResult<crate::geometry_abi::MeshHandle> {
+        self.create_typed_mesh_with_index_format(
+            vertices,
+            indices,
+            crate::geometry_abi::INDEX_FORMAT_U32,
+        )
     }
 
     pub fn create_hud_mesh(
@@ -607,6 +620,19 @@ impl Dx12Renderer {
         &mut self,
         vertices: &[V],
         indices: &[u16],
+    ) -> WinResult<crate::geometry_abi::MeshHandle> {
+        self.create_typed_mesh_with_index_format(
+            vertices,
+            indices,
+            crate::geometry_abi::INDEX_FORMAT_U16,
+        )
+    }
+
+    fn create_typed_mesh_with_index_format<V, I>(
+        &mut self,
+        vertices: &[V],
+        indices: &[I],
+        index_format: u32,
     ) -> WinResult<crate::geometry_abi::MeshHandle> {
         let v_bytes = unsafe {
             std::slice::from_raw_parts(
@@ -629,7 +655,7 @@ impl Dx12Renderer {
             v_bytes,
             i_bytes,
             index_count,
-            crate::geometry_abi::INDEX_FORMAT_U16,
+            index_format,
             stride,
         )
     }
