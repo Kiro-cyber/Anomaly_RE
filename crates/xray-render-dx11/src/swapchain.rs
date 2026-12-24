@@ -8,7 +8,9 @@ mod win {
     use super::super::device::{Dx11Device, Dx11Error};
     use windows::core::Interface;
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11Texture2D};
+    use windows::Win32::Graphics::Direct3D11::{
+        ID3D11RenderTargetView, ID3D11Texture2D, D3D11_VIEWPORT,
+    };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_MODE_DESC, DXGI_MODE_SCALING_UNSPECIFIED,
         DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
@@ -150,6 +152,14 @@ mod win {
             let rtv = self.rtv.as_ref().ok_or_else(|| Dx11Error::Swapchain("no RTV".into()))?;
             unsafe {
                 real.context.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+                real.context.RSSetViewports(&[D3D11_VIEWPORT {
+                    TopLeftX: 0.0,
+                    TopLeftY: 0.0,
+                    Width: self.width as f32,
+                    Height: self.height as f32,
+                    MinDepth: 0.0,
+                    MaxDepth: 1.0,
+                }]);
                 real.context.ClearRenderTargetView(rtv, &color);
             }
             Ok(())
