@@ -302,7 +302,11 @@ impl EngineRuntime {
             let host = self.script_host.as_mut().ok_or_else(|| {
                 xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
             })?;
-            host.do_file(vfs_path)?;
+            if let Err(error) = host.do_file(vfs_path) {
+                // A failed Lua chunk must not leak queued UI actions into a later script.
+                let _ = host.drain_runtime_commands();
+                return Err(error);
+            }
         }
         self.apply_script_runtime_commands()?;
         Ok(())
@@ -315,7 +319,14 @@ impl EngineRuntime {
             let host = self.script_host.as_mut().ok_or_else(|| {
                 xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
             })?;
-            host.execute_bootstrap()?
+            match host.execute_bootstrap() {
+                Ok(executed) => executed,
+                Err(error) => {
+                    // Bootstrap is one logical operation: discard partial queued commands.
+                    let _ = host.drain_runtime_commands();
+                    return Err(error);
+                }
+            }
         };
         self.apply_script_runtime_commands()?;
         Ok(executed)
@@ -1683,6 +1694,37 @@ mod render_frame_recovery_tests {
 mod scripting_integration_tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn failed_script_does_not_leak_queued_runtime_commands() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let failed_path = std::env::temp_dir().join(format!("xr_engine_failed_{nonce}.script"));
+        let next_path = std::env::temp_dir().join(format!("xr_engine_next_{nonce}.script"));
+        std::fs::write(
+            &failed_path,
+            "xr_engine.commands.toggle_inventory(); error('intentional script failure')",
+        ).unwrap();
+        std::fs::write(&next_path, "local ok = true").unwrap();
+
+        let mut runtime = EngineRuntime::new(EngineConfig::default(), false).unwrap();
+        let mut host = xray_scripting::ScriptHost::new(xray_scripting::ScriptHostConfig::default());
+        host.load_file(&failed_path).unwrap();
+        host.load_file(&next_path).unwrap();
+        let failed_key = failed_path.to_string_lossy().into_owned();
+        let next_key = next_path.to_string_lossy().into_owned();
+        runtime.script_host = Some(host);
+
+        assert!(runtime.execute_script(&failed_key).is_err());
+        assert!(!runtime.inventory.open);
+        runtime.execute_script(&next_key).unwrap();
+        assert!(!runtime.inventory.open);
+
+        let _ = std::fs::remove_file(failed_path);
+        let _ = std::fs::remove_file(next_path);
+    }
 
     #[test]
     fn execute_script_receives_refreshed_runtime_snapshot() {
