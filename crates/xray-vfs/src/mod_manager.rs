@@ -212,11 +212,15 @@ impl ModManager {
     }
 
     pub fn set_status(&mut self, name_substr: &str, status: CompatStatus, notes: impl Into<String>) {
-        let key = name_substr.to_ascii_lowercase();
+        let key = name_substr.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        let notes = notes.into();
         for row in &mut self.matrix {
             if row.name.to_ascii_lowercase().contains(&key) {
                 row.status = status;
-                row.notes = notes.into();
+                row.notes = notes;
                 return;
             }
         }
@@ -334,6 +338,13 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn set_status_ignores_blank_selector() {
+        let mut manager = ModManager::new();
+        manager.set_status("", CompatStatus::Pass, "must not match every row");
+        assert!(manager.matrix.iter().all(|row| row.status == CompatStatus::NotYetTested));
     }
 
     #[test]
