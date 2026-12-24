@@ -768,8 +768,20 @@ impl PauseMenu {
 
     fn select_group(&mut self, id: usize) {
         let Some(catalog) = &self.catalog else { return };
+        if id >= catalog.groups.len() {
+            return;
+        }
+
+        // Catalogs are loaded from user-provided configuration. Guard both
+        // invalid parent indices and cycles instead of indexing/panicking.
         let mut path = vec![id];
-        while let Some(parent) = catalog.groups[*path.last().unwrap()].parent {
+        loop {
+            let Some(&current) = path.last() else { return };
+            let Some(group) = catalog.groups.get(current) else { return };
+            let Some(parent) = group.parent else { break };
+            if parent >= catalog.groups.len() || path.contains(&parent) || path.len() >= catalog.groups.len() {
+                return;
+            }
             path.push(parent);
         }
         path.reverse();
@@ -777,6 +789,9 @@ impl PauseMenu {
             let Some(child) = catalog.children(path.last().copied()).next() else { break };
             path.push(child);
         }
+        let Some(&selected_group) = path.last() else { return };
+        let Some(group) = catalog.groups.get(selected_group) else { return };
+
         self.family = std::array::from_fn(|index| path.get(index).copied());
         self.settings_offset = 0;
         self.catalog_controls.clear();
@@ -787,7 +802,7 @@ impl PauseMenu {
                 Control::Group { id, column, row }
             }));
         }
-        self.catalog_controls.extend_from_slice(&catalog.groups[*path.last().unwrap()].rows);
+        self.catalog_controls.extend_from_slice(&group.rows);
         self.catalog_controls.extend([Control::Apply, Control::Reset, Control::Default, Control::Cancel]);
         self.focused = self.catalog_controls.iter().position(|control| {
             matches!(control, Control::Group { id: index, .. } if *index == id)
