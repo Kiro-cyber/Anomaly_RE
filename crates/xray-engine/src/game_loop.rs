@@ -1256,6 +1256,8 @@ impl EngineRuntime {
             self.alife.as_mut(),
             Some(&mut self.audio),
         );
+        self.inventory
+            .sync_weapon_ammo_from_hud(&self.hud_weapon, self.alife.as_mut());
         let moving_on_ground = moving_intent && self.physics.grounded
             && self.physics.velocity[0].hypot(self.physics.velocity[2]) > 0.01;
         self.hud_weapon.step_locomotion(
