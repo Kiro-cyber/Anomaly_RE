@@ -244,7 +244,7 @@ impl LightAnimItem {
 
     pub fn next_key_frame(&self, frame: u32) -> Option<u32> {
         self.keys
-            .range((frame + 1)..)
+            .range((frame.saturating_add(1))..)
             .next()
             .map(|(&k, _)| k)
             .or_else(|| self.last_key_frame())
@@ -262,7 +262,7 @@ impl LightAnimItem {
             // Safely clamp to earliest key if frame precedes the first defined key
             return self.keys.values().next().copied().unwrap_or(0);
         };
-        let Some((&b_frame, &b_col)) = self.keys.range((frame + 1)..).next() else {
+        let Some((&b_frame, &b_col)) = self.keys.range((frame.saturating_add(1))..).next() else {
             // No subsequent key -> return last key color
             return a_col;
         };
@@ -418,6 +418,18 @@ impl LightAnimLibrary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maximum_frame_index_does_not_overflow_key_ranges() {
+        let mut item = LightAnimItem::new("max_frame");
+        item.frame_count = u32::MAX;
+        item.keys.clear();
+        let color = pack_argb(0xFF, 0x12, 0x34, 0x56);
+        item.keys.insert(0, color);
+
+        assert_eq!(item.next_key_frame(u32::MAX), Some(0));
+        assert_eq!(item.interpolate_rgb(u32::MAX), color);
+    }
 
     #[test]
     fn rejects_non_finite_light_animation_fps() {
