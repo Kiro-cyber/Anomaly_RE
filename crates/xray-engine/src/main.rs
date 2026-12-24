@@ -388,9 +388,9 @@ fn run_engine(args: LaunchArgs) -> Result<(), Box<dyn std::error::Error>> {
     if !args.headless && args.level.is_none() && args.save.is_none()
         && args.connect.is_none() && args.host_port.is_none()
     {
-        runtime.attach_title_vfs(Arc::clone(&vfs));
+        runtime.attach_title_vfs(Arc::clone(&vfs))?;
     } else {
-        runtime.attach_vfs(Arc::clone(&vfs));
+        runtime.attach_vfs(Arc::clone(&vfs))?;
     }
     if let Some(path) = preferences {
         runtime.load_extras_preferences(path);
