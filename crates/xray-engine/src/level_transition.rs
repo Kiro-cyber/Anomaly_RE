@@ -405,6 +405,12 @@ pub fn point_in_server_shape(point: [f32; 3], origin: [f32; 3], shape: &ServerSh
     }
 }
 
+fn advance_transition_elapsed(elapsed: f32, dt: f32) -> f32 {
+    let elapsed = if elapsed.is_finite() && elapsed >= 0.0 { elapsed } else { 0.0 };
+    let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
+    (f64::from(elapsed) + f64::from(dt)).min(f64::from(f32::MAX)) as f32
+}
+
 /// Interactive confirmation dialog shown when stepping inside a non-silent level changer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TravelPrompt {
@@ -1079,7 +1085,7 @@ impl LevelTransitionManager {
             self.state = TransitionState::Idle;
             return out;
         };
-        active.elapsed_sec += dt.max(0.0);
+        active.elapsed_sec = advance_transition_elapsed(active.elapsed_sec, dt);
 
         match self.state {
             TransitionState::Idle => {
@@ -1548,6 +1554,16 @@ impl LevelTransitionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transition_elapsed_rejects_invalid_deltas_and_saturates_safely() {
+        assert_eq!(advance_transition_elapsed(1.0, f32::NAN), 1.0);
+        assert_eq!(advance_transition_elapsed(1.0, f32::INFINITY), 1.0);
+        assert_eq!(advance_transition_elapsed(1.0, -1.0), 1.0);
+        assert_eq!(advance_transition_elapsed(f32::NAN, 0.5), 0.5);
+        assert_eq!(advance_transition_elapsed(1.0, 0.25), 1.25);
+        assert_eq!(advance_transition_elapsed(f32::MAX, f32::MAX), f32::MAX);
+    }
 
     #[test]
     fn transition_ids_never_wrap_or_reuse_after_exhaustion() {
