@@ -476,7 +476,7 @@ impl RainManager {
     }
 
     /// Upload an immutable per-submission snapshot of active raindrops.
-    /// The caller must take and retain the returned resource until its GPU fence completes.
+    /// The caller must drain and retain all returned resources until their GPU fences complete.
     pub fn upload(&mut self, device: &ID3D12Device) -> WinResult<u64> {
         let size = self.max_capacity
             .checked_mul(std::mem::size_of::<GpuRainDrop>())
@@ -530,7 +530,7 @@ impl RainManager {
         Ok(va)
     }
 
-    /// Transfer the latest upload resource to the renderer's fence-tracked lifetime queue.
+    /// Transfer all pending upload resources to the renderer's fence-tracked lifetime queue.
     pub fn take_upload_resources(&mut self) -> Vec<ID3D12Resource> {
         std::mem::take(&mut self.pending_uploads)
     }
