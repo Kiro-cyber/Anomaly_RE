@@ -39,8 +39,10 @@ fn valid_static_mesh_ranges(
 ) -> bool {
     ranges.iter().all(|range| {
         !range.vertices.is_empty()
+            && range.vertices.start <= range.vertices.end
             && range.vertices.end <= vertex_count
             && !range.indices.is_empty()
+            && range.indices.start <= range.indices.end
             && range.indices.end <= indices.len()
             && indices[range.indices.clone()]
                 .iter()
@@ -1466,6 +1468,8 @@ mod validation_tests {
         assert!(valid_static_mesh_ranges(3, &[0, 1, 2], &ranges));
         assert!(!valid_static_mesh_ranges(3, &[0, 1, 3], &ranges));
         assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 0..2, indices: 0..3 }]));
+        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 2..1, indices: 0..1 }]));
+        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 0..1, indices: 2..1 }]));
         #[cfg(target_pointer_width = "64")]
         {
             assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));
