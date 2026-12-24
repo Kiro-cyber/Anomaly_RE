@@ -102,6 +102,9 @@ pub fn collect_ltx_sources<P: LtxFileProvider>(
     sorted_mods.sort_by_key(|s| s.to_ascii_lowercase());
 
     for mod_path in sorted_mods {
+        if !is_safe_rel_path(&mod_path) {
+            continue;
+        }
         let key = mod_path.to_ascii_lowercase();
         if !visited.insert(key) {
             continue;
@@ -124,6 +127,11 @@ fn collect_recursive<P: LtxFileProvider>(
     visited: &mut HashSet<String>,
     out: &mut Vec<LoadedLtxSource>,
 ) -> Result<(), P::Error> {
+    // Includes and provider-supplied wildcard matches must stay within the
+    // virtual root even when the provider is backed by std::fs rather than VFS.
+    if !is_safe_rel_path(raw_path) {
+        return Ok(());
+    }
     let norm = normalize_rel_path(raw_path);
     let key = norm.to_ascii_lowercase();
     if !visited.insert(key) {
@@ -273,6 +281,17 @@ fn normalize_rel_path(path: &str) -> String {
         .to_string()
 }
 
+/// Reject paths that could escape a provider's virtual root. Leading separators
+/// are normalized as root-relative by normalize_rel_path; parent components,
+/// drive-qualified paths, and embedded NULs are never valid include targets.
+fn is_safe_rel_path(path: &str) -> bool {
+    let normalized = normalize_rel_path(path);
+    !normalized.is_empty()
+        && !normalized.contains('\0')
+        && !normalized.split('\\').any(|part| part == "..")
+        && !normalized.split('\\').next().is_some_and(|part| part.contains(':'))
+}
+
 fn join_rel_path(base_dir: &str, child: &str) -> String {
     let clean_child = normalize_rel_path(child);
     if base_dir.is_empty() || clean_child.starts_with('$') {
@@ -314,6 +333,32 @@ mod tests {
             }
             Ok(out)
         }
+    }
+
+    #[test]
+    fn recursive_includes_and_dltx_paths_cannot_escape_provider_root() {
+        let mut files = HashMap::new();
+        files.insert(
+            "root.ltx".to_string(),
+            "#include \"../../outside.ltx\"\n#include \"safe.ltx\"\n".to_string(),
+        );
+        files.insert("safe.ltx".to_string(), "[safe]\nvalue = 1\n".to_string());
+        files.insert(
+            "outside.ltx".to_string(),
+            "[outside]\nvalue = escaped\n".to_string(),
+        );
+        let provider = MemoryProvider(files);
+
+        let sources = collect_ltx_sources(
+            &provider,
+            "root.ltx",
+            &["../../outside_mod.ltx", "C:\\outside_mod.ltx"],
+        )
+        .unwrap();
+
+        assert_eq!(sources.len(), 2);
+        assert!(sources.iter().any(|source| source.virtual_path == "safe.ltx"));
+        assert!(!sources.iter().any(|source| source.text.contains("escaped")));
     }
 
     #[test]
