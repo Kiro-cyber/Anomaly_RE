@@ -122,7 +122,7 @@ pub struct EngineRuntime {
     pub alife: Option<AlifeManager>,
     pub vfs: Option<Arc<VirtualFileSystem>>,
     /// Persistent LuaJIT state and scripts discovered from the mounted game data.
-    /// Full X-Ray/Anomaly global bindings are still being integrated.
+    /// The `xr_engine` runtime snapshot is live; legacy X-Ray object bindings remain in progress.
     pub script_host: Option<xray_scripting::ScriptHost>,
     pub item_grid_index: Option<Arc<ItemGridIndex>>,
     pub elapsed_sec: f32,
@@ -1575,5 +1575,37 @@ impl EngineRuntime {
         }
 
         Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod scripting_integration_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn execute_script_receives_refreshed_runtime_snapshot() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let script_path = std::env::temp_dir().join(format!("xr_engine_snapshot_{nonce}.script"));
+        std::fs::write(
+            &script_path,
+            "assert(xr_engine.api_version == 1); assert(xr_engine.world_loaded == false); assert(xr_engine.level_name == nil); assert(xr_engine.alife_entity_count == 0); assert(xr_engine.online_entity_count == 0)",
+        )
+        .unwrap();
+
+        let mut runtime = EngineRuntime::new(EngineConfig::default(), false).unwrap();
+        let mut host = xray_scripting::ScriptHost::new(
+            xray_scripting::ScriptHostConfig::default(),
+        );
+        host.load_file(&script_path).unwrap();
+        let key = script_path.to_string_lossy().into_owned();
+        runtime.script_host = Some(host);
+
+        runtime.execute_script(&key).unwrap();
+        let _ = std::fs::remove_file(script_path);
     }
 }
