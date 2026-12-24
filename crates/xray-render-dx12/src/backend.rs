@@ -201,6 +201,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rejects_invalid_ui_packet_numbers_before_feature_dispatch() {
+        let frame = FrameSubmit {
+            ui: vec![xray_render_api::UiDrawPacket { h: f32::INFINITY, ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&frame).unwrap_err().to_string().contains("UI rectangle"));
+    }
+
+    #[test]
     fn rejects_non_finite_clear_color() {
         let frame = FrameSubmit {
             clear_color: [0.0, f32::NAN, 0.0, 1.0],
