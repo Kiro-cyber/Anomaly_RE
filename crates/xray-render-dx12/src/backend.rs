@@ -223,15 +223,21 @@ impl RendererBackend for Dx12Backend {
             let transform_index = u32::try_from(transforms.len())
                 .map_err(|_| Dx12BackendError("too many mesh transforms in one frame".into()))?;
             transforms.push(world);
-            let material = packet.material.as_ref().map(|material| {
-                let albedo = material.diffuse_vpath.as_deref()
-                    .and_then(|path| self.renderer.get_texture(path))
-                    .map(|texture| texture.descriptor_index);
-                let normal = material.bump_vpath.as_deref()
-                    .and_then(|path| self.renderer.get_texture(path))
-                    .map(|texture| texture.descriptor_index);
-                (albedo, normal)
-            });
+            let material = if let Some(material) = packet.material.as_ref() {
+                let albedo = material.diffuse_vpath.as_deref().map(|path| {
+                    self.renderer.get_texture(path)
+                        .map(|texture| texture.descriptor_index)
+                        .ok_or_else(|| Dx12BackendError(format!("material '{}' diffuse texture '{}' is not loaded", material.name, path)))
+                }).transpose()?;
+                let normal = material.bump_vpath.as_deref().map(|path| {
+                    self.renderer.get_texture(path)
+                        .map(|texture| texture.descriptor_index)
+                        .ok_or_else(|| Dx12BackendError(format!("material '{}' bump texture '{}' is not loaded", material.name, path)))
+                }).transpose()?;
+                Some((albedo, normal))
+            } else {
+                None
+            };
             draws.push((handle, transform_index, material));
         }
         if !transforms.is_empty() {
