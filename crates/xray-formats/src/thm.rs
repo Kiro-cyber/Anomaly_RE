@@ -989,7 +989,8 @@ impl DdsSubresourceSlice {
 
 #[inline]
 fn read_le_u32(bytes: &[u8], off: usize) -> Result<u32, FormatError> {
-    let slice = bytes.get(off..off + 4).ok_or(FormatError::UnexpectedEof)?;
+    let end = off.checked_add(4).ok_or(FormatError::UnexpectedEof)?;
+    let slice = bytes.get(off..end).ok_or(FormatError::UnexpectedEof)?;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
@@ -1072,6 +1073,12 @@ impl DdsCubemapLayout {
         } else {
             1
         };
+        let max_mip_count = 32 - width.max(height).leading_zeros();
+        if mip_count > max_mip_count {
+            return Err(FormatError::InvalidValue(
+                "DDS cubemap mip count exceeds the dimension-derived maximum",
+            ));
+        }
 
         let pf_flags = read_le_u32(dds_bytes, 80)?;
         let pf_fourcc = read_le_u32(dds_bytes, 84)?;
@@ -1166,7 +1173,10 @@ impl DdsCubemapLayout {
 
         let is_bc = format.is_block_compressed();
         let bpp_or_block = format.bytes_per_block_or_pixel();
-        let mut subresources = Vec::with_capacity(6 * (mip_count as usize));
+        let subresource_count = 6usize
+            .checked_mul(mip_count as usize)
+            .ok_or(FormatError::InvalidValue("DDS subresource count overflow"))?;
+        let mut subresources = Vec::with_capacity(subresource_count);
         let mut cursor = data_offset;
 
         for face in CubemapFace::ALL {
@@ -1237,24 +1247,33 @@ impl DdsCubemapLayout {
         if mip_level >= self.mip_count {
             return None;
         }
-        let idx = face.as_index() * (self.mip_count as usize) + (mip_level as usize);
+        let idx = face
+            .as_index()
+            .checked_mul(self.mip_count as usize)?
+            .checked_add(mip_level as usize)?;
         self.subresources.get(idx)
     }
 
     #[inline]
     pub fn face_mips(&self, face: CubemapFace) -> &[DdsSubresourceSlice] {
         let m = self.mip_count as usize;
-        let start = face.as_index() * m;
-        self.subresources.get(start..start + m).unwrap_or(&[])
+        let Some(start) = face.as_index().checked_mul(m) else {
+            return &[];
+        };
+        let Some(end) = start.checked_add(m) else {
+            return &[];
+        };
+        self.subresources.get(start..end).unwrap_or(&[])
     }
 
     #[inline]
     pub const fn d3d12_subresource_index(&self, face: CubemapFace, mip_level: u32) -> Option<u32> {
-        if mip_level < self.mip_count {
-            Some(face.d3d12_subresource_index(mip_level, self.mip_count))
-        } else {
-            None
+        if mip_level >= self.mip_count {
+            return None;
         }
+        (face.as_index() as u32)
+            .checked_mul(self.mip_count)?
+            .checked_add(mip_level)
     }
 }
 
@@ -1429,6 +1448,22 @@ mod tests {
             }
         }
         hdr
+    }
+
+    #[test]
+    fn rejects_dds_mip_count_larger_than_dimensions_allow() {
+        let mut dds = build_synthetic_cubemap_dds(
+            1,
+            1,
+            1,
+            FOURCC_DXT1,
+            None,
+            dds_caps2::CUBEMAP | dds_caps2::CUBEMAP_ALLFACES,
+            0,
+        );
+        dds[8..12].copy_from_slice(&(0x1 | 0x2 | 0x4 | 0x1000 | DDSD_MIPMAPCOUNT).to_le_bytes());
+        dds[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(DdsCubemapLayout::parse(&dds).is_err());
     }
 
     #[test]
