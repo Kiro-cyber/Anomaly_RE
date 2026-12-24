@@ -523,6 +523,26 @@ mod tests {
     use crate::lzhuf::compress_lzhuf;
 
     #[test]
+    fn rejects_duplicate_archive_paths_after_normalization() {
+        let mut table = Vec::new();
+        for name in [b"Textures\\UI\\Cursor.dds".as_slice(), b"textures/ui/cursor.dds".as_slice()] {
+            let mut record = Vec::new();
+            record.extend_from_slice(&0u32.to_le_bytes()); // uncompressed size
+            record.extend_from_slice(&0u32.to_le_bytes()); // compressed size
+            record.extend_from_slice(&0u32.to_le_bytes()); // CRC
+            record.extend_from_slice(name);
+            record.extend_from_slice(&0u32.to_le_bytes()); // data offset
+            table.extend_from_slice(&(record.len() as u16).to_le_bytes());
+            table.extend_from_slice(&record);
+        }
+        let mut archive = Vec::new();
+        archive.extend_from_slice(&XRAY_ARCHIVE_FILE_TABLE_CHUNK_ID.to_le_bytes());
+        archive.extend_from_slice(&(table.len() as u32).to_le_bytes());
+        archive.extend_from_slice(&table);
+        assert!(matches!(XRayArchive::parse(&archive), Err(VfsError::InvalidPath(_))));
+    }
+
+    #[test]
     fn rejects_truncated_archive_table_record_headers() {
         let mut archive = Vec::new();
         archive.extend_from_slice(&1u32.to_le_bytes());
