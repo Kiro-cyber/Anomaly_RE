@@ -13,6 +13,10 @@ use windows::Win32::Graphics::Gdi::{ClientToScreen, DEVMODEW, ENUM_DISPLAY_SETTI
     MonitorFromWindow, ScreenToClient, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::{GetRawInputData, RegisterRawInputDevices, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE};
+fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement, IsIconic, PeekMessageW, PostQuitMessage,
@@ -26,6 +30,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::input::{EngineInput, MouseButton};
+
+#[cfg(test)]
+#[test]
+fn poisoned_window_event_queue_lock_is_recovered() {
+    let events = std::sync::Arc::new(Mutex::new(Vec::<WindowEvent>::new()));
+    let worker_events = std::sync::Arc::clone(&events);
+    let _ = std::thread::spawn(move || {
+        let _guard = worker_events.lock().unwrap();
+        panic!("poison event queue mutex for regression test");
+    })
+    .join();
+
+    assert!(lock_recover(&events).is_empty());
+}
 
 #[cfg(test)]
 #[test]
@@ -518,7 +536,7 @@ impl EngineWindow {
         let raw_menu = mode.raw_menu() && self.is_foreground();
         let mut raw_delta = None;
         let mut resync_pointer = false;
-        let mut events_guard = self.state.events.lock().unwrap();
+        let mut events_guard = lock_recover(&self.state.events);
         for event in events_guard.drain(..) {
             match event {
                 WindowEvent::Resized { width, height } => {
@@ -626,7 +644,7 @@ unsafe extern "system" fn wnd_proc(
                 return LRESULT(1);
             }
             WM_CLOSE => {
-                let mut guard = state.events.lock().unwrap();
+                let mut guard = lock_recover(&state.events);
                 guard.push(WindowEvent::CloseRequested);
                 return LRESULT(0);
             }
