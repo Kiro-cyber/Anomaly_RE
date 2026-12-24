@@ -591,12 +591,22 @@ impl HomMesh {
         }
 
         let count = chunk.len() / HOM_POLY_SIZE;
+        if count > u32::MAX as usize {
+            return Err(FormatError::InvalidValue(
+                "level.hom triangle count exceeds the u32 index space",
+            ));
+        }
         let mut raw = Vec::with_capacity(count);
         let mut cur = ByteCursor::new(&chunk);
         for _ in 0..count {
             let v0 = cur.read_f32_3()?;
             let v1 = cur.read_f32_3()?;
             let v2 = cur.read_f32_3()?;
+            if v0.iter().chain(v1.iter()).chain(v2.iter()).any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue(
+                    "level.hom triangle contains non-finite vertex data",
+                ));
+            }
             let flags = cur.read_u32()?;
             raw.push((v0, v1, v2, flags));
         }
@@ -1650,5 +1660,28 @@ mod tests {
         assert_eq!(occ_frustum.planes.len(), 4);
         assert!(occ_frustum.test_sphere([0.0, 0.0, 8.0], 0.5));
         assert!(!occ_frustum.test_sphere([0.0, 0.0, 3.0], 0.5));
+    }
+}
+
+
+#[cfg(test)]
+mod parser_input_safety_tests {
+    use super::*;
+    use crate::chunk::ChunkWriter;
+
+    #[test]
+    fn rejects_non_finite_hom_triangle_vertices() {
+        let mut triangle = Vec::new();
+        for value in [
+            f32::NAN, 0.0, 0.0,
+            1.0, 0.0, 0.0,
+            0.0, 1.0, 0.0,
+        ] {
+            triangle.extend_from_slice(&value.to_le_bytes());
+        }
+        triangle.extend_from_slice(&0u32.to_le_bytes());
+        let mut writer = ChunkWriter::new();
+        writer.write_chunk(1, &triangle);
+        assert!(HomMesh::parse(&writer.into_bytes()).is_err());
     }
 }
