@@ -765,6 +765,19 @@ fn parse_csv_strings(raw: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+fn parse_finite_csv_f32(raw: Option<&str>) -> Vec<f32> {
+    parse_csv_strings(raw)
+        .into_iter()
+        .map(|value| {
+            value
+                .parse::<f32>()
+                .ok()
+                .filter(|number| number.is_finite())
+                .unwrap_or(0.0)
+        })
+        .collect()
+}
+
 /// Ambient sound channel definition (`sound_channels.ltx`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnvSoundChannelDef {
@@ -951,18 +964,9 @@ impl LensFlareDef {
         if has_flares {
             let shader = doc.read_str(section, "flare_shader").unwrap_or("").trim().to_string();
             let textures = parse_csv_strings(doc.read_str(section, "flare_textures"));
-            let radii: Vec<f32> = parse_csv_strings(doc.read_str(section, "flare_radius"))
-                .into_iter()
-                .map(|s| s.parse::<f32>().unwrap_or(0.0))
-                .collect();
-            let opacities: Vec<f32> = parse_csv_strings(doc.read_str(section, "flare_opacity"))
-                .into_iter()
-                .map(|s| s.parse::<f32>().unwrap_or(0.0))
-                .collect();
-            let positions: Vec<f32> = parse_csv_strings(doc.read_str(section, "flare_position"))
-                .into_iter()
-                .map(|s| s.parse::<f32>().unwrap_or(0.0))
-                .collect();
+            let radii: Vec<f32> = parse_finite_csv_f32(doc.read_str(section, "flare_radius"));
+            let opacities: Vec<f32> = parse_finite_csv_f32(doc.read_str(section, "flare_opacity"));
+            let positions: Vec<f32> = parse_finite_csv_f32(doc.read_str(section, "flare_position"));
 
             for (i, texture) in textures.into_iter().enumerate() {
                 flares.push(LensFlareElement {
