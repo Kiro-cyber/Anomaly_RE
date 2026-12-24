@@ -51,50 +51,86 @@ impl SoundClip {
         self.frame_count() as f32 / self.sample_rate.max(1) as f32
     }
 
-    /// Sample clip cleanly using linear interpolation across fractional source frame position.
+    /// Read one interleaved channel with linear interpolation at a fractional frame position.
     #[inline]
-    fn sample_mono_at(&self, frame_pos: f64) -> f32 {
+    fn sample_channel_at(&self, frame_pos: f64, channel: usize) -> f32 {
         let frames = self.frame_count();
         if frames == 0 {
             return 0.0;
         }
-        let ch = usize::from(self.channels.max(1));
+        let channels = usize::from(self.channels.max(1));
         let idx0 = (frame_pos.floor() as usize).min(frames - 1);
         let idx1 = (idx0 + 1).min(frames - 1);
         let frac = (frame_pos - frame_pos.floor()) as f32;
-
-        let s0 = if ch == 1 {
-            self.samples[idx0]
-        } else {
-            0.5 * (self.samples[idx0 * ch] + self.samples[idx0 * ch + 1])
-        };
-        let s1 = if ch == 1 {
-            self.samples[idx1]
-        } else {
-            0.5 * (self.samples[idx1 * ch] + self.samples[idx1 * ch + 1])
-        };
+        let s0 = self.samples[idx0 * channels + channel];
+        let s1 = self.samples[idx1 * channels + channel];
         s0 + (s1 - s0) * frac
     }
 
+    /// Downmix the Vorbis channel order to mono for spatialized emitters.
+    #[inline]
+    fn sample_mono_at(&self, frame_pos: f64) -> f32 {
+        let [left, right] = self.sample_stereo_at(frame_pos);
+        (left + right) * 0.5
+    }
+
+    /// Downmix Vorbis channel layouts to stereo. Channel order follows the Vorbis I mapping:
+    /// L/R, center, rear/side, rear-center, then LFE as applicable.
     #[inline]
     fn sample_stereo_at(&self, frame_pos: f64) -> [f32; 2] {
-        let frames = self.frame_count();
-        if frames == 0 {
-            return [0.0, 0.0];
+        let channels = usize::from(self.channels.max(1));
+        let sample = |channel| self.sample_channel_at(frame_pos, channel);
+        const SURROUND: f32 = 0.707_106_77;
+        const LFE: f32 = 0.5;
+
+        match channels {
+            1 => {
+                let mono = sample(0);
+                [mono, mono]
+            }
+            2 => [sample(0), sample(1)],
+            3 => {
+                let center = sample(1) * SURROUND;
+                [sample(0) + center, sample(2) + center]
+            }
+            4 => [
+                sample(0) + sample(2) * SURROUND,
+                sample(1) + sample(3) * SURROUND,
+            ],
+            5 => {
+                let center = sample(1) * SURROUND;
+                [
+                    sample(0) + center + sample(3) * SURROUND,
+                    sample(2) + center + sample(4) * SURROUND,
+                ]
+            }
+            6 => {
+                let center = sample(1) * SURROUND;
+                [
+                    sample(0) + center + sample(3) * SURROUND + sample(5) * LFE,
+                    sample(2) + center + sample(4) * SURROUND + sample(5) * LFE,
+                ]
+            }
+            7 => {
+                let center = sample(1) * SURROUND + sample(5) * 0.5;
+                [
+                    sample(0) + center + sample(3) * SURROUND + sample(6) * LFE,
+                    sample(2) + center + sample(4) * SURROUND + sample(6) * LFE,
+                ]
+            }
+            8 => {
+                let center = sample(1) * SURROUND;
+                [
+                    sample(0) + center + sample(3) * SURROUND + sample(5) * SURROUND + sample(7) * LFE,
+                    sample(2) + center + sample(4) * SURROUND + sample(6) * SURROUND + sample(7) * LFE,
+                ]
+            }
+            // Unknown layouts are folded to mono rather than silently dropping channels.
+            _ => {
+                let mono = (0..channels).map(sample).sum::<f32>() / channels as f32;
+                [mono, mono]
+            }
         }
-        let ch = usize::from(self.channels.max(1));
-        if ch == 1 {
-            let s = self.sample_mono_at(frame_pos);
-            return [s, s];
-        }
-        let idx0 = (frame_pos.floor() as usize).min(frames - 1);
-        let idx1 = (idx0 + 1).min(frames - 1);
-        let frac = (frame_pos - frame_pos.floor()) as f32;
-        let l0 = self.samples[idx0 * ch];
-        let r0 = self.samples[idx0 * ch + 1];
-        let l1 = self.samples[idx1 * ch];
-        let r1 = self.samples[idx1 * ch + 1];
-        [l0 + (l1 - l0) * frac, r0 + (r1 - r0) * frac]
     }
 }
 
@@ -442,5 +478,36 @@ mod robustness_tests {
         assert_eq!(last, VoiceId(u64::MAX));
         assert_eq!(mixer.play(clip, AudioCategory::Sfx, AudioEmitter3D::default(), false), VoiceId(0));
         assert_eq!(mixer.active_voice_count(), 1);
+    }
+}
+
+
+#[cfg(test)]
+mod multichannel_downmix_tests {
+    use super::*;
+
+    fn clip(channels: u8, samples: Vec<f32>) -> SoundClip {
+        SoundClip {
+            name: "multichannel".into(),
+            sample_rate: 48_000,
+            channels,
+            samples,
+            xray_params: OggXRayParams::default(),
+        }
+    }
+
+    #[test]
+    fn center_channel_is_mixed_into_both_stereo_outputs() {
+        let sound = clip(3, vec![0.0, 1.0, 0.0]);
+        let [left, right] = sound.sample_stereo_at(0.0);
+        assert!(left > 0.7 && right > 0.7);
+        assert!((sound.sample_mono_at(0.0) - left).abs() < 1e-6);
+    }
+
+    #[test]
+    fn surround_and_lfe_channels_are_not_discarded() {
+        let sound = clip(6, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        let [left, right] = sound.sample_stereo_at(0.0);
+        assert!(left > 1.0 && right > 1.0);
     }
 }
