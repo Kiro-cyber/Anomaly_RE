@@ -152,7 +152,14 @@ impl ScriptHost {
                     .map_err(|error| ScriptError::Io(format!("{path}: {error}")))?;
                 let bytes = usize::try_from(bytes)
                     .map_err(|_| ScriptError::Io(format!("{path}: script size exceeds address space")))?;
-                discovered.insert(path, bytes);
+                // Keep the historical public script key shape while VFS stores paths
+                // relative to gamedata (and therefore lists "scripts/..." here).
+                let canonical_path = if path.starts_with("gamedata/") {
+                    path
+                } else {
+                    format!("gamedata/{}", path.replace('\\', "/"))
+                };
+                discovered.insert(canonical_path, bytes);
             }
         }
 
