@@ -21,6 +21,7 @@ use xray_net::{ClientSession, HostSession};
 use xray_vfs::VirtualFileSystem;
 
 pub const DEFAULT_COOP_PORT: u16 = 5445;
+const MAX_RENDER_DIMENSION: u32 = 16_384;
 
 /// Parsed command-line launch options for `xray-engine.exe`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,17 +146,23 @@ where
             }
             "--width" => {
                 let val = take_next_arg(&raw, &mut i, arg)?;
-                parsed.width = val
+                let width = val
                     .parse::<u32>()
-                    .map_err(|_| format!("invalid width '{val}'"))?
-                    .max(64);
+                    .map_err(|_| format!("invalid width '{val}'"))?;
+                if width > MAX_RENDER_DIMENSION {
+                    return Err(format!("width must not exceed {MAX_RENDER_DIMENSION} pixels"));
+                }
+                parsed.width = width.max(64);
             }
             "--height" => {
                 let val = take_next_arg(&raw, &mut i, arg)?;
-                parsed.height = val
+                let height = val
                     .parse::<u32>()
-                    .map_err(|_| format!("invalid height '{val}'"))?
-                    .max(64);
+                    .map_err(|_| format!("invalid height '{val}'"))?;
+                if height > MAX_RENDER_DIMENSION {
+                    return Err(format!("height must not exceed {MAX_RENDER_DIMENSION} pixels"));
+                }
+                parsed.height = height.max(64);
             }
             "--no-vsync" | "-novsync" => {
                 parsed.vsync = false;
@@ -467,6 +474,13 @@ fn main() {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn cli_rejects_dimensions_beyond_dx12_texture_limit() {
+        assert!(parse_args(["--width", "16385"]).is_err());
+        assert!(parse_args(["--height", "4294967295"]).is_err());
+        assert_eq!(parse_args(["--width", "1"]).unwrap().width, 64);
+    }
 
     #[test]
     fn test_cli_arg_parsing_xray_flags() {
