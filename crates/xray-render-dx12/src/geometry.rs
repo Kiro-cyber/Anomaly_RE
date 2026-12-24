@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Error, HRESULT, Result as WinResult, s};
 
-use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, matrices_are_finite, vertices_are_finite};
+use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, float_components_are_finite, indices_in_bounds, matrices_are_finite};
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
 fn failure() -> Error {
@@ -49,14 +49,71 @@ fn valid_static_mesh_ranges(
 }
 
 fn valid_mesh_upload(vertex_size: usize, index_size: usize, count: u32, format: u32, stride: u32) -> bool {
+    let index_stride = match format {
+        crate::geometry_abi::INDEX_FORMAT_U16 => std::mem::size_of::<u16>(),
+        crate::geometry_abi::INDEX_FORMAT_U32 => std::mem::size_of::<u32>(),
+        _ => return false,
+    };
     valid_upload_sizes(vertex_size, index_size, stride)
         && vertex_size != 0
         && index_size != 0
         && vertex_size % stride as usize == 0
         && count != 0
-        && format == crate::geometry_abi::INDEX_FORMAT_U16
-        && index_size % std::mem::size_of::<u16>() == 0
-        && count as usize <= index_size / std::mem::size_of::<u16>()
+        && index_size % index_stride == 0
+        && count as usize <= index_size / index_stride
+}
+
+fn valid_mesh_upload_data(
+    vertices: &[u8],
+    indices: &[u8],
+    count: u32,
+    format: u32,
+    stride: u32,
+) -> bool {
+    valid_mesh_upload(vertices.len(), indices.len(), count, format, stride)
+        && float_components_are_finite(vertices)
+        && indices_in_bounds(indices, format, (vertices.len() / stride as usize) as u32)
+}
+
+#[cfg(test)]
+mod upload_validation_tests {
+    use super::*;
+    use crate::geometry_abi::{INDEX_FORMAT_U16, INDEX_FORMAT_U32};
+
+    #[test]
+    fn typed_hud_vertices_and_indices_are_validated_by_their_actual_stride() {
+        let vertices = vec![0u8; 3 * std::mem::size_of::<crate::geometry_abi::HudVertex>()];
+        let indices = [0u16, 1, 2];
+        let index_bytes = unsafe {
+            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), std::mem::size_of_val(&indices))
+        };
+        assert_eq!(vertices.len(), 3 * 56);
+        assert!(valid_mesh_upload_data(
+            &vertices, index_bytes, 3, INDEX_FORMAT_U16, 56
+        ));
+
+        let out_of_range = [0u16, 1, 3];
+        let out_of_range_bytes = unsafe {
+            std::slice::from_raw_parts(out_of_range.as_ptr().cast::<u8>(), std::mem::size_of_val(&out_of_range))
+        };
+        assert!(!valid_mesh_upload_data(
+            &vertices, out_of_range_bytes, 3, INDEX_FORMAT_U16, 56
+        ));
+    }
+
+    #[test]
+    fn typed_mesh_validation_accepts_u32_indices_and_rejects_non_finite_vertices() {
+        let vertices = vec![0u8; 3 * 44];
+        let indices = [0u32, 1, 2];
+        let index_bytes = unsafe {
+            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), std::mem::size_of_val(&indices))
+        };
+        assert!(valid_mesh_upload_data(&vertices, index_bytes, 3, INDEX_FORMAT_U32, 44));
+
+        let mut invalid_vertices = vertices;
+        invalid_vertices[12..16].copy_from_slice(&f32::NAN.to_ne_bytes());
+        assert!(!valid_mesh_upload_data(&invalid_vertices, index_bytes, 3, INDEX_FORMAT_U32, 44));
+    }
 }
 
 pub(crate) struct UploadBuffer(pub(crate) ID3D12Resource);
@@ -558,9 +615,7 @@ impl GeometryState {
         format: u32,
         stride: u32,
     ) -> WinResult<MeshHandle> {
-        if !valid_mesh_upload(vertices.len(), indices.len(), count, format, stride)
-            || !vertices_are_finite(vertices)
-        {
+        if !valid_mesh_upload_data(vertices, indices, count, format, stride) {
             return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
         }
         let vertices_buffer = UploadBuffer::new(device, vertices)?;
