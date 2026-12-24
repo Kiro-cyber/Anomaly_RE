@@ -252,7 +252,7 @@ impl RendererBackend for Dx12Backend {
                         .map(|texture| texture.descriptor_index)
                         .ok_or_else(|| Dx12BackendError(format!("material '{}' bump texture '{}' is not loaded", material.name, path)))
                 }).transpose()?;
-                Some((albedo, normal))
+                Some((albedo, normal, material.base_color))
             } else {
                 None
             };
@@ -261,9 +261,9 @@ impl RendererBackend for Dx12Backend {
         if !transforms.is_empty() {
             self.renderer.update_transforms(&transforms)?;
             for (handle, transform_index, material) in draws {
-                if let Some((albedo, normal)) = material {
+                if let Some((albedo, normal, base_color)) = material {
                     self.renderer.draw_textured_material_mesh_with_transform(
-                        handle, albedo, normal, None, transform_index,
+                        handle, albedo, normal, None, transform_index, base_color,
                     )?;
                 } else {
                     self.renderer.draw_mesh_with_transform(handle, transform_index)?;
