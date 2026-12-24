@@ -304,6 +304,9 @@ impl Control {
         fraction: Option<f32>,
         direction: f32,
     ) -> bool {
+        if !direction.is_finite() || fraction.is_some_and(|value| !value.is_finite()) {
+            return false;
+        }
         let Some([min, max, step]) = self.slider() else {
             return false;
         };
@@ -317,6 +320,9 @@ impl Control {
             |t| min + (max - min) * self.track_fraction(t.clamp(0.0, 1.0)),
         );
         let value = (min + ((value - min) / step).round() * step).clamp(min, max);
+        if !value.is_finite() {
+            return false;
+        }
         match self {
             Self::Fov => settings.fov = value,
             Self::HudFov => settings.hud_fov = value,
