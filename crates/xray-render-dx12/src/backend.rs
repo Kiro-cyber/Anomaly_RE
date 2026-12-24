@@ -96,6 +96,11 @@ impl Dx12Backend {
 }
 
 fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
+    for texture in &frame.texture_uploads {
+        texture.validate().map_err(|error| {
+            Dx12BackendError(format!("invalid texture upload '{}': {error}", texture.name))
+        })?;
+    }
     if !camera_constants_from_frame(&frame.camera).is_finite() {
         return Err(Dx12BackendError(
             "DX12 RendererBackend camera contains non-finite values".into(),
