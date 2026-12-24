@@ -97,6 +97,42 @@ pub struct SkinnedMeshPacket {
     pub bone_weights: Vec<[f32; 4]>,
 }
 
+/// Transform a normal with the inverse-transpose of the bone's linear transform.
+/// Translation is intentionally ignored. A singular transform contributes a zero
+/// vector; the caller's normalization fallback then supplies a stable normal.
+fn transform_normal(matrix: Mat4, normal: Vec3) -> Vec3 {
+    let a = matrix;
+    let cofactors = [
+        [
+            a[1][1] * a[2][2] - a[1][2] * a[2][1],
+            a[1][2] * a[2][0] - a[1][0] * a[2][2],
+            a[1][0] * a[2][1] - a[1][1] * a[2][0],
+        ],
+        [
+            a[0][2] * a[2][1] - a[0][1] * a[2][2],
+            a[0][0] * a[2][2] - a[0][2] * a[2][0],
+            a[0][1] * a[2][0] - a[0][0] * a[2][1],
+        ],
+        [
+            a[0][1] * a[1][2] - a[0][2] * a[1][1],
+            a[0][2] * a[1][0] - a[0][0] * a[1][2],
+            a[0][0] * a[1][1] - a[0][1] * a[1][0],
+        ],
+    ];
+    let determinant = a[0][0] * cofactors[0][0]
+        + a[0][1] * cofactors[0][1]
+        + a[0][2] * cofactors[0][2];
+    if !determinant.is_finite() || determinant.abs() <= f32::EPSILON {
+        return [0.0; 3];
+    }
+    let inverse_determinant = determinant.recip();
+    [
+        (cofactors[0][0] * normal[0] + cofactors[0][1] * normal[1] + cofactors[0][2] * normal[2]) * inverse_determinant,
+        (cofactors[1][0] * normal[0] + cofactors[1][1] * normal[1] + cofactors[1][2] * normal[2]) * inverse_determinant,
+        (cofactors[2][0] * normal[0] + cofactors[2][1] * normal[1] + cofactors[2][2] * normal[2]) * inverse_determinant,
+    ]
+}
+
 impl SkinnedMeshPacket {
     /// CPU skinning fallback shared by renderer backends without a GPU bone palette.
     pub fn skin_cpu(&self) -> Result<MeshPacket, FrameValidationError> {
@@ -147,11 +183,11 @@ impl SkinnedMeshPacket {
                 let bone = usize::from(self.bone_indices[vertex][influence]);
                 let matrix = self.bone_matrices.get(bone).ok_or(FrameValidationError("skinned mesh bone index is outside its palette"))?;
                 let source_normal = self.mesh.normals.get(vertex).copied().unwrap_or([0.0, 1.0, 0.0]);
+                let transformed_normal = transform_normal(matrix, source_normal);
                 for row in 0..3 {
                     let p = matrix[row][0] * self.mesh.vertices_xyz[vertex][0] + matrix[row][1] * self.mesh.vertices_xyz[vertex][1] + matrix[row][2] * self.mesh.vertices_xyz[vertex][2] + matrix[row][3];
-                    let n = matrix[row][0] * source_normal[0] + matrix[row][1] * source_normal[1] + matrix[row][2] * source_normal[2];
                     position[row] += p * weight;
-                    normal[row] += n * weight;
+                    normal[row] += transformed_normal[row] * weight;
                 }
             }
             let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
@@ -542,6 +578,29 @@ mod skinning_contract_tests {
         assert_eq!(result.vertices_xyz[0], [3.0, 0.0, 0.0]);
         assert_eq!(result.normals[0], [0.0, 1.0, 0.0]);
     }
+    #[test]
+    fn cpu_skinning_uses_inverse_transpose_for_non_uniform_scale() {
+        let mut matrix = CameraFrame::identity().view;
+        matrix[0][0] = 2.0;
+        let packet = SkinnedMeshPacket {
+            mesh: MeshPacket {
+                vertices_xyz: vec![[0.0,  0.0, 0.0]; 3],
+                normals: vec![[1.0, 1.0, 0.0]; 3],
+                indices: vec![0, 1, 2],
+                ..Default::default()
+            },
+            bone_matrices: vec![matrix],
+            bone_indices: vec![[0; 4]; 3],
+            bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+        };
+        let result = packet.skin_cpu().unwrap();
+        let normal = result.normals[0];
+        let expected = 1.0 / 5.0_f32.sqrt();
+        assert!((normal[0] - expected).abs() < 1.0e-5);
+        assert!((normal[1] - 2.0 * expected).abs() < 1.0e-5);
+        assert!(normal[2].abs() < 1.0e-5);
+    }
+
     #[test]
     fn cpu_skinning_rejects_bad_bone_indices_and_zero_weights() {
         let packet = SkinnedMeshPacket { mesh: MeshPacket { vertices_xyz: vec![[0.0; 3]], ..Default::default() }, bone_matrices: vec![CameraFrame::identity().view], bone_indices: vec![[1, 0, 0, 0]], bone_weights: vec![[1.0, 0.0, 0.0, 0.0]] };
