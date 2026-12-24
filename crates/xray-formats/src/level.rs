@@ -1227,7 +1227,9 @@ impl ResolvedLevelMesh {
     /// Sub-slice this mesh using an `FSlideWindow` progressive LOD record.
     pub fn slice_window(&self, window: SlideWindow) -> Result<Self, FormatError> {
         let start = window.offset as usize;
-        let len = (window.num_tris as usize) * 3;
+        let len = (window.num_tris as usize)
+            .checked_mul(3)
+            .ok_or(FormatError::InvalidValue("SWI window triangle count overflow"))?;
         let end = start
             .checked_add(len)
             .ok_or(FormatError::InvalidValue("SWI window index overflow"))?;
