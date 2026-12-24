@@ -119,6 +119,29 @@ pub struct MaterialDesc {
     pub base_color: ColorRgba,
 }
 
+/// CPU-side texture upload description. Pixels are tightly packed in the declared format; backends own GPU allocation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextureUpload {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub mip_levels: u32,
+    pub format: TextureFormat,
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextureFormat {
+    #[default]
+    Rgba8,
+    Bgra8,
+    R8,
+    Bc1,
+    Bc3,
+    Bc5,
+    Bc7,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct UiDrawPacket {
     pub x: f32,
@@ -130,6 +153,16 @@ pub struct UiDrawPacket {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct UiTextPacket {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub size_px: f32,
+    pub color: ColorRgba,
+    pub font_vpath: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct FrameSubmit {
     pub camera: CameraFrame,
     pub lights: Vec<FrameLight>,
@@ -137,7 +170,9 @@ pub struct FrameSubmit {
     pub dynamic_meshes: Vec<MeshPacket>,
     pub skinned_meshes: Vec<SkinnedMeshPacket>,
     pub particles: Vec<ParticlePacket>,
+    pub texture_uploads: Vec<TextureUpload>,
     pub ui: Vec<UiDrawPacket>,
+    pub ui_text: Vec<UiTextPacket>,
     pub clear_color: ColorRgba,
     pub vsync: bool,
 }
@@ -153,6 +188,23 @@ pub trait RendererBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_contract_carries_texture_uploads_and_text_ui() {
+        let frame = FrameSubmit {
+            texture_uploads: vec![TextureUpload {
+                name: "ui/frame".into(), width: 4, height: 4, mip_levels: 1,
+                format: TextureFormat::Rgba8, pixels: vec![255; 64],
+            }],
+            ui_text: vec![UiTextPacket {
+                text: "Loading".into(), x: 10.0, y: 20.0, size_px: 18.0,
+                color: [1.0; 4], font_vpath: Some("fonts/ui.fnt".into()),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(frame.texture_uploads[0].pixels.len(), 64);
+        assert_eq!(frame.ui_text[0].text, "Loading");
+    }
 
     #[test]
     fn frame_contract_carries_skinning_particles_and_materials() {
