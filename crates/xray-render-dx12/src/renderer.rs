@@ -31,6 +31,10 @@ use crate::texture::{GpuTexture, TextureRegistry};
 
 const ASSET_STAGING_BUDGET: u64 = 32 * 1024 * 1024;
 
+fn checked_next_counter(value: u64) -> Option<u64> {
+    value.checked_add(1)
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceState {
@@ -305,14 +309,18 @@ impl Dx12Renderer {
         unsafe {
             cmd.ResourceBarrier(&[barrier]);
         }
+        let next_frame_index = checked_next_counter(self.frame_index)
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         self.submit_command_list(cmd)?;
-        self.frame_index += 1;
+        self.frame_index = next_frame_index;
         self.in_frame = false;
         // Submission is tracked before Present: failure must not release live buffers.
         self.swapchain.as_ref().unwrap().present(vsync)
     }
 
     fn submit_command_list(&mut self, cmd: ID3D12GraphicsCommandList) -> WinResult<()> {
+        let next_fence_value = checked_next_counter(self.fence_value)
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         unsafe {
             cmd.Close()?;
             // Retain both draw and upload buffers even if signaling fails.
@@ -322,12 +330,13 @@ impl Dx12Renderer {
                 .ExecuteCommandLists(&[Some(cmd.cast()?)]);
         }
 
-        // Signal GPU fence
-        self.fence_value += 1;
+        // Signal GPU fence. Publish the next value before signaling so a later
+        // wait can recover if the queue rejects this signal after execution.
+        self.fence_value = next_fence_value;
         unsafe {
             self.device_ctx
                 .direct_queue
-                .Signal(&self.fence, self.fence_value)?;
+                .Signal(&self.fence, next_fence_value)?;
         }
         self.command_mgr
             .worker(0)
@@ -348,13 +357,15 @@ impl Dx12Renderer {
 
     /// Stall CPU until GPU finishes all submitted work
     pub fn wait_for_gpu(&mut self) -> WinResult<()> {
-        self.fence_value += 1;
+        let next_fence_value = checked_next_counter(self.fence_value)
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        self.fence_value = next_fence_value;
         unsafe {
             self.device_ctx
                 .direct_queue
-                .Signal(&self.fence, self.fence_value)?;
+                .Signal(&self.fence, next_fence_value)?;
         }
-        self.wait_for_fence(self.fence_value).map(|_| ())
+        self.wait_for_fence(next_fence_value).map(|_| ())
     }
 
     fn wait_for_fence(&mut self, value: u64) -> WinResult<u64> {
@@ -2116,6 +2127,13 @@ impl Drop for Dx12Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_and_frame_counters_never_wrap() {
+        assert_eq!(checked_next_counter(0), Some(1));
+        assert_eq!(checked_next_counter(u64::MAX - 1), Some(u64::MAX));
+        assert_eq!(checked_next_counter(u64::MAX), None);
+    }
 
     #[test]
     fn test_renderer_initialization_and_stats() {
