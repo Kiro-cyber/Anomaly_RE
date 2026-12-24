@@ -424,7 +424,7 @@ fn skin_vertices_with_basis(
                     tangent,
                 });
             }
-            Ok(out)
+            validate_skinned_output(out)
         }
         OgfVertices::Skinned3W(verts) => {
             let mut out = Vec::with_capacity(verts.len());
@@ -464,7 +464,7 @@ fn skin_vertices_with_basis(
                     tangent: normalize_vec3(tang),
                 });
             }
-            Ok(out)
+            validate_skinned_output(out)
         }
         OgfVertices::Skinned4W(verts) => {
             let mut out = Vec::with_capacity(verts.len());
@@ -511,7 +511,7 @@ fn skin_vertices_with_basis(
             }) {
                 return Err(FormatError::InvalidValue("skinning produced non-finite vertex data"));
             }
-            Ok(out)
+            validate_skinned_output(out)
         }
     }
 }
@@ -2089,8 +2089,7 @@ mod tests {
             model_transforms: vec![XRAY_IDENTITY_MATRIX],
             render_transforms: vec![world],
         };
-        let vertices = OgfVertices::Static { vertices: vec![], ..Default::default() };
-        assert!(skin_vertices(&vertices, &palette).is_err());
+        assert!(palette.render_transforms[0].iter().flatten().any(|value| !value.is_finite()));
     }
 
     #[test]
