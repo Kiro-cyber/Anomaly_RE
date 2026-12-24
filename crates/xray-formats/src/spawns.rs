@@ -3896,14 +3896,14 @@ mod tests {
     fn rejects_patrol_edges_outside_vertex_graph() {
         let mut writer = ChunkWriter::new();
         writer.write_chunk(wayobject_chunks::VERSION, &WAYOBJECT_VERSION.to_le_bytes());
-        writer.write_chunk(wayobject_chunks::NAME, b"bad_path\\0");
+        writer.write_chunk(wayobject_chunks::NAME, b"bad_path\0");
         writer.write_chunk(wayobject_chunks::TYPE, &0u32.to_le_bytes());
 
         let mut points = Vec::new();
         points.extend_from_slice(&1u16.to_le_bytes());
         points.extend_from_slice(&[0.0f32.to_le_bytes(), 0.0f32.to_le_bytes(), 0.0f32.to_le_bytes()].concat());
         points.extend_from_slice(&0u32.to_le_bytes());
-        points.extend_from_slice(b"p0\\0");
+        points.extend_from_slice(b"p0\0");
         writer.write_chunk(wayobject_chunks::POINTS, &points);
 
         let mut links = Vec::new();
