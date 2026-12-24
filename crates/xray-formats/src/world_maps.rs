@@ -96,16 +96,20 @@ fn parse_f32_4(s: &str) -> Option<[f32; 4]> {
 
 /// Parse `r, g, b[, a]` integer color matching `CInifile::r_color`: omitted 4th component defaults to `255`.
 pub fn parse_ltx_color_argb(s: &str) -> Option<u32> {
-    let mut it = s
-        .split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .filter_map(|p| p.parse::<i32>().ok());
-    let r = it.next()?.clamp(0, 255) as u8;
-    let g = it.next()?.clamp(0, 255) as u8;
-    let b = it.next()?.clamp(0, 255) as u8;
-    let a = it.next().unwrap_or(255).clamp(0, 255) as u8;
-    Some(color_argb(a, r, g, b))
+    let components: Vec<_> = s.split(',').map(str::trim).collect();
+    if !(components.len() == 3 || components.len() == 4) {
+        return None;
+    }
+    let mut values = [255i32; 4];
+    for (index, component) in components.iter().enumerate() {
+        values[index] = component.parse::<i32>().ok()?.clamp(0, 255);
+    }
+    Some(color_argb(
+        values[3] as u8,
+        values[0] as u8,
+        values[1] as u8,
+        values[2] as u8,
+    ))
 }
 
 /// Level ID mode stored in `[levelNN] id = ...` (`game_levels.ltx`).
@@ -766,6 +770,25 @@ label_offset_y = -8.0
 #[cfg(test)]
 mod finite_vector_parser_tests {
     use super::*;
+
+    #[test]
+    fn ltx_color_parser_rejects_malformed_components_without_shifting_channels() {
+        assert_eq!(
+            parse_ltx_color_argb("210, 220, 230"),
+            Some(color_argb(255, 210, 220, 230))
+        );
+        assert_eq!(
+            parse_ltx_color_argb("210, 220, 230, 128"),
+            Some(color_argb(128, 210, 220, 230))
+        );
+        assert_eq!(
+            parse_ltx_color_argb("-1, 256, 12, 300"),
+            Some(color_argb(255, 0, 255, 12))
+        );
+        for malformed in ["210,,230", "210, bad, 230", "210,220,230,", "1,2,3,4,5"] {
+            assert_eq!(parse_ltx_color_argb(malformed), None, "{malformed}");
+        }
+    }
 
     #[test]
     fn rejects_non_finite_malformed_and_wrong_length_vectors() {
