@@ -337,9 +337,7 @@ impl FrameSubmit {
                 return Err(FrameValidationError("light contains invalid numeric values"));
             }
         }
-        for mesh in self.static_meshes.iter().chain(&self.dynamic_meshes)
-            .chain(self.skinned_meshes.iter().map(|skinned| &skinned.mesh))
-        {
+        for mesh in self.static_meshes.iter().chain(&self.dynamic_meshes) {
             if mesh.vertices_xyz.iter().flatten().any(|v| !v.is_finite())
                 || mesh.normals.iter().flatten().any(|v| !v.is_finite())
                 || mesh.uvs.iter().flatten().any(|v| !v.is_finite())
@@ -366,6 +364,22 @@ impl FrameSubmit {
             }
         }
         for skinned in &self.skinned_meshes {
+            let mesh = &skinned.mesh;
+            let vertex_count = mesh.vertices_xyz.len();
+            if vertex_count < 3 {
+                return Err(FrameValidationError("skinned mesh must contain at least three vertices"));
+            }
+            if (!mesh.normals.is_empty() && mesh.normals.len() != vertex_count)
+                || (!mesh.uvs.is_empty() && mesh.uvs.len() != vertex_count)
+            {
+                return Err(FrameValidationError("skinned mesh normal/UV counts must match vertex count"));
+            }
+            let index_count = if mesh.indices.is_empty() { vertex_count } else { mesh.indices.len() };
+            if index_count < 3 || index_count % 3 != 0
+                || mesh.indices.iter().any(|index| *index as usize >= vertex_count)
+            {
+                return Err(FrameValidationError("skinned mesh has invalid triangle-list indices"));
+            }
             if skinned.bone_matrices.iter().flatten().flatten().any(|v| !v.is_finite()) {
                 return Err(FrameValidationError("skinned mesh contains non-finite bone transforms"));
             }
