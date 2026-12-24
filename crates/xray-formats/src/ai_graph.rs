@@ -303,6 +303,14 @@ impl LevelGraph {
             }
         }
 
+        if vertices.iter().flat_map(|vertex| vertex.links).any(|link| {
+            link != INVALID_AI_VERTEX && link >= vertex_count
+        }) {
+            return Err(FormatError::InvalidValue(
+                "level.ai contains a link outside the vertex array",
+            ));
+        }
+
         Ok(Self { header, vertices })
     }
 
@@ -2650,6 +2658,26 @@ mod tests {
         assert_eq!(lg.find_vertex_by_position(pos1), Some(1));
         assert_eq!(lg.find_path_astar(0, 2), Some(vec![0, 1, 2]));
         assert!((lg.vertex_plane_y(1, 3.0, 1.0).unwrap() - pos1[1]).abs() < 0.05);
+    }
+
+    #[test]
+    fn rejects_level_ai_links_outside_vertex_array() {
+        for version in [XRAI_CURRENT_VERSION, XRAI_LARGE_VERSION] {
+            let mut bytes = Vec::new();
+            write_ai_header(&mut bytes, version, 1, 1.0);
+            let invalid_links = [1, INVALID_AI_VERTEX, INVALID_AI_VERTEX, INVALID_AI_VERTEX];
+            if version == XRAI_CURRENT_VERSION {
+                bytes.extend_from_slice(&pack_links_v10(invalid_links));
+                bytes.extend_from_slice(&[0u8; 11]);
+            } else {
+                bytes.extend_from_slice(&pack_links_v13(invalid_links));
+                bytes.extend_from_slice(&[0u8; 12]);
+            }
+            assert!(matches!(
+                LevelGraph::parse(&bytes),
+                Err(FormatError::InvalidValue("level.ai contains a link outside the vertex array"))
+            ));
+        }
     }
 
     #[test]
