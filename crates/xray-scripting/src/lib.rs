@@ -130,6 +130,7 @@ pub enum RuntimeCommand {
     TogglePda,
     CloseInventory,
     ClosePda,
+    SelectPdaTab(String),
 }
 
 /// Snapshot of engine-owned state exposed to Lua as the namespaced `xr_engine` API.
@@ -346,6 +347,19 @@ impl ScriptHost {
             }).map_err(lua_snapshot_error)?;
             commands.set(name, callback).map_err(lua_snapshot_error)?;
         }
+        let queue = Arc::clone(&self.runtime_commands);
+        let select_pda_tab = lua.create_function(move |_, tab: String| {
+            let tab = tab.to_ascii_lowercase();
+            if !matches!(tab.as_str(), "map" | "quests" | "contacts") {
+                return Err(mlua::Error::RuntimeError(format!("unknown PDA tab: {tab}")));
+            }
+            let mut pending = queue.lock().map_err(|_| mlua::Error::RuntimeError(
+                "engine command queue is poisoned".to_string()
+            ))?;
+            pending.push(RuntimeCommand::SelectPdaTab(tab));
+            Ok(())
+        }).map_err(lua_snapshot_error)?;
+        commands.set("select_pda_tab", select_pda_tab).map_err(lua_snapshot_error)?;
         table.set("commands", commands).map_err(lua_snapshot_error)?;
 
         lua.globals().set("xr_engine", table)
@@ -609,7 +623,7 @@ mod tests {
         }).unwrap();
         host.loaded.insert(
             "scripts/commands.script".into(),
-            "xr_engine.commands.toggle_inventory(); xr_engine.commands.close_pda(); xr_engine.commands.toggle_pda()".into(),
+            "xr_engine.commands.toggle_inventory(); xr_engine.commands.close_pda(); xr_engine.commands.toggle_pda(); xr_engine.commands.select_pda_tab('QUESTS')".into(),
         );
         host.do_file("scripts/commands.script").unwrap();
         assert_eq!(
@@ -618,6 +632,7 @@ mod tests {
                 RuntimeCommand::ToggleInventory,
                 RuntimeCommand::ClosePda,
                 RuntimeCommand::TogglePda,
+                RuntimeCommand::SelectPdaTab("quests".into()),
             ]
         );
         assert!(host.drain_runtime_commands().unwrap().is_empty());
