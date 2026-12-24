@@ -357,6 +357,11 @@ impl Dx12Renderer {
 
     /// Stall CPU until GPU finishes all submitted work
     pub fn wait_for_gpu(&mut self) -> WinResult<()> {
+        // At counter exhaustion, wait for the last submitted fence instead of
+        // failing before the renderer's Drop path can drain in-flight work.
+        if self.fence_value == u64::MAX {
+            return self.wait_for_fence(self.fence_value).map(|_| ());
+        }
         let next_fence_value = checked_next_counter(self.fence_value)
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         self.fence_value = next_fence_value;
