@@ -152,7 +152,7 @@ pub struct RelayServer {
     socket: UdpSocket,
     // session_id -> (slot -> SocketAddr)
     sessions: HashMap<u64, HashMap<u8, SocketAddr>>,
-    buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD],
+    buf: [u8; RELAY_HEADER_SIZE + MAX_RELAY_PAYLOAD + 1],
 }
 
 impl RelayServer {
