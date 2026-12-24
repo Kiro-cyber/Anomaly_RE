@@ -1460,6 +1460,11 @@ impl ParticleGroupDef {
         } else {
             0.0
         };
+        if !time_limit.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "particle group time limit must be finite",
+            ));
+        }
         let dont_calc_timelimit = time_limit > 0.0;
 
         let mut effects = Vec::new();
