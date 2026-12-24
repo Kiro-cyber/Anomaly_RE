@@ -440,6 +440,12 @@ impl FrameSubmit {
             {
                 return Err(FrameValidationError("mesh contains non-finite vertex, transform, or material data"));
             }
+            if mesh.material.as_ref().is_some_and(|material| {
+                material.diffuse_vpath.as_deref().is_some_and(|path| path.trim().is_empty())
+                    || material.bump_vpath.as_deref().is_some_and(|path| path.trim().is_empty())
+            }) {
+                return Err(FrameValidationError("mesh material contains an empty texture path"));
+            }
             let vertex_count = mesh.vertices_xyz.len();
             if vertex_count < 3 {
                 return Err(FrameValidationError("mesh must contain at least three vertices"));
@@ -512,12 +518,18 @@ impl FrameSubmit {
             {
                 return Err(FrameValidationError("particle contains invalid numeric values"));
             }
+            if particle.texture_vpath.as_deref().is_some_and(|path| path.trim().is_empty()) {
+                return Err(FrameValidationError("particle contains an empty texture path"));
+            }
         }
         for rect in &self.ui {
             if !finite(&[rect.x, rect.y, rect.w, rect.h])
                 || !finite(&rect.color) || rect.w < 0.0 || rect.h < 0.0
             {
                 return Err(FrameValidationError("UI rectangle contains invalid numeric values"));
+            }
+            if rect.texture_vpath.as_deref().is_some_and(|path| path.trim().is_empty()) {
+                return Err(FrameValidationError("UI rectangle contains an empty texture path"));
             }
         }
         for text in &self.ui_text {
@@ -532,6 +544,11 @@ impl FrameSubmit {
                     || glyph.uv_rect.iter().any(|uv| !(0.0..=1.0).contains(uv))
             }) {
                 return Err(FrameValidationError("UI text contains invalid glyph geometry"));
+            }
+            if !text.glyphs.is_empty()
+                && text.font_vpath.as_deref().is_none_or(|path| path.trim().is_empty())
+            {
+                return Err(FrameValidationError("UI text glyphs require a non-empty font atlas path"));
             }
         }
         let mut texture_names = std::collections::HashSet::with_capacity(self.texture_uploads.len());
@@ -749,6 +766,41 @@ mod tests {
             ..Default::default()
         };
         assert!(bad_material.validate().unwrap_err().to_string().contains("material"));
+    }
+
+    #[test]
+    fn frame_validation_rejects_empty_render_resource_paths() {
+        let material = FrameSubmit {
+            static_meshes: vec![MeshPacket {
+                vertices_xyz: vec![[0.0; 3]; 3],
+                material: Some(MaterialDesc { diffuse_vpath: Some("  ".into()), ..Default::default() }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(material.validate().unwrap_err().to_string().contains("material"));
+
+        let particle = FrameSubmit {
+            particles: vec![ParticlePacket { texture_vpath: Some(String::new()), ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(particle.validate().unwrap_err().to_string().contains("particle"));
+
+        let rectangle = FrameSubmit {
+            ui: vec![UiDrawPacket { texture_vpath: Some(" ".into()), ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(rectangle.validate().unwrap_err().to_string().contains("UI rectangle"));
+
+        let text = FrameSubmit {
+            ui_text: vec![UiTextPacket {
+                size_px: 16.0,
+                glyphs: vec![UiGlyphPacket { screen_rect: [0.0, 0.0, 1.0, 1.0], uv_rect: [0.0, 0.0, 1.0, 1.0] }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(text.validate().unwrap_err().to_string().contains("font atlas"));
     }
 
     #[test]
