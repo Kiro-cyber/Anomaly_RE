@@ -98,6 +98,10 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
         let attr_data = &data[offset..offset + attr_len];
 
         if attr_type == ATTR_XOR_MAPPED_ADDRESS && (attr_len == 8 || attr_len == 20) {
+            if attr_data[0] != 0 {
+                offset += padded_len;
+                continue;
+            }
             let family = attr_data[1];
             let xor_port = u16::from_be_bytes([attr_data[2], attr_data[3]]);
             let port = xor_port ^ ((STUN_MAGIC_COOKIE >> 16) as u16);
@@ -121,6 +125,10 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
                 return Ok(SocketAddr::new(IpAddr::V6(ip), port));
             }
         } else if attr_type == ATTR_MAPPED_ADDRESS && (attr_len == 8 || attr_len == 20) {
+            if attr_data[0] != 0 {
+                offset += padded_len;
+                continue;
+            }
             let family = attr_data[1];
             let port = u16::from_be_bytes([attr_data[2], attr_data[3]]);
             if family == 1 && attr_len == 8 {
@@ -254,6 +262,26 @@ mod tests {
         assert_eq!(
             parse_binding_response(&truncated, &tx_id),
             Err("STUN attribute or padding is truncated")
+        );
+    }
+
+    #[test]
+    fn ignores_mapped_address_with_nonzero_reserved_byte() {
+        let tx_id = [9u8; 12];
+        let mut response = Vec::new();
+        response.extend_from_slice(&BINDING_RESPONSE.to_be_bytes());
+        response.extend_from_slice(&12u16.to_be_bytes());
+        response.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+        response.extend_from_slice(&tx_id);
+        response.extend_from_slice(&ATTR_MAPPED_ADDRESS.to_be_bytes());
+        response.extend_from_slice(&8u16.to_be_bytes());
+        response.extend_from_slice(&[1, 1]);
+        response.extend_from_slice(&54321u16.to_be_bytes());
+        response.extend_from_slice(&[203, 0, 113, 7]);
+
+        assert_eq!(
+            parse_binding_response(&response, &tx_id),
+            Err("no mapped address attribute found in STUN response")
         );
     }
 
