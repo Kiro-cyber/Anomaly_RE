@@ -998,6 +998,11 @@ impl RuntimeAction {
 
 /// Stateful CPU simulator for a single `ParticleEffectDef` (`CParticleEffect`).
 #[derive(Debug, Clone)]
+fn valid_parent_transform(xform: &XRayMatrix, velocity: [f32; 3]) -> bool {
+    xform.iter().flatten().all(|value| value.is_finite())
+        && velocity.iter().all(|value| value.is_finite())
+}
+
 pub struct ParticleEffectInstance {
     pub def: ParticleEffectDef,
     actions: Vec<RuntimeAction>,
@@ -1108,6 +1113,9 @@ impl ParticleEffectInstance {
         velocity: [f32; 3],
         use_world_xform: bool,
     ) {
+        if !valid_parent_transform(&xform, velocity) {
+            return;
+        }
         self.use_world_xform = use_world_xform;
         if use_world_xform {
             self.world_xform = xform;
@@ -2690,6 +2698,9 @@ impl ParticleGroupInstance {
     }
 
     pub fn update_parent(&mut self, xform: XRayMatrix, velocity: [f32; 3], use_world_xform: bool) {
+        if !valid_parent_transform(&xform, velocity) {
+            return;
+        }
         self.initial_position = [xform[3][0], xform[3][1], xform[3][2]];
         for item in &mut self.items {
             if let Some(eff) = &mut item.effect {
@@ -3195,6 +3206,54 @@ fn merge_aabb(dst_min: &mut [f32; 3], dst_max: &mut [f32; 3], src_min: [f32; 3],
 mod tests {
     use super::*;
     use crate::particles::{GroupEffectItem, ParticleSpriteFrame};
+
+    #[test]
+    fn parent_update_ignores_non_finite_transform_and_velocity() {
+        let def = ParticleEffectDef {
+            name: "test\\parent".to_string(),
+            flags: ped_flags::DF_SPRITE,
+            max_particles: 1,
+            update_step_ms: 10,
+            shader: None,
+            texture: None,
+            frame: None,
+            time_limit: None,
+            collision: None,
+            velocity_scale: None,
+            align_to_path_rotation: None,
+            actions: Vec::new(),
+        };
+        let mut instance = ParticleEffectInstance::new(def, 1);
+        let mut invalid_xform = XRAY_IDENTITY_MATRIX;
+        invalid_xform[3][0] = f32::NAN;
+        instance.update_parent(invalid_xform, [0.0; 3], true);
+        instance.play();
+        instance.particles.push(ParticleState {
+            pos: [1.0, 2.0, 3.0],
+            pos_b: [1.0, 2.0, 3.0],
+            vel: [0.0; 3],
+            size: [1.0; 3],
+            rot: [0.0; 3],
+            color_rgba: [1.0; 4],
+            age: 0.0,
+            frame_q8: 0,
+            animate_ccw: false,
+        });
+        let billboards = instance.emit_billboards(
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        assert_eq!(billboards[0].center, [1.0, 2.0, 3.0]);
+
+        instance.update_parent(XRAY_IDENTITY_MATRIX, [f32::INFINITY, 0.0, 0.0], true);
+        let billboards = instance.emit_billboards(
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        assert_eq!(billboards[0].center, [1.0, 2.0, 3.0]);
+    }
 
     #[test]
     fn fixed_dt_steps_ignore_non_finite_delta_time() {
