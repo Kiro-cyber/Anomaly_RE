@@ -1714,8 +1714,8 @@ impl Dx12Renderer {
         )?;
         let lighting_va = self.geometry.upload_lighting_uniforms(&self.device_ctx.device, light_params)?;
 
-        let gbuffer = self.gbuffer.as_mut().unwrap();
-        let targets = gbuffer.targets.as_ref().unwrap();
+        let gbuffer = self.gbuffer.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let targets = gbuffer.targets.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         targets.begin_combine_pass(cmd);
         targets.clear_hdr(cmd);
@@ -1738,7 +1738,7 @@ impl Dx12Renderer {
         let height = self.height;
         let hdr_srv = targets.hdr_srv;
 
-        let combine = gbuffer.combine_pipeline.as_mut().unwrap();
+        let combine = gbuffer.combine_pipeline.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
         combine.render(
             &self.device_ctx.device,
             cmd,
@@ -1753,7 +1753,8 @@ impl Dx12Renderer {
             height,
         )?;
 
-        let targets = self.gbuffer.as_ref().unwrap().targets.as_ref().unwrap();
+        let targets = self.gbuffer.as_ref().and_then(|gbuffer| gbuffer.targets.as_ref())
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         targets.end_combine_pass(cmd);
 
         Ok(hdr_srv)
@@ -2167,7 +2168,7 @@ impl Dx12Renderer {
         }
 
         let quad_gpu_va = unsafe { upload_res.GetGPUVirtualAddress() };
-        let pipeline = self.ui_canvas_pipeline.as_ref().unwrap();
+        let pipeline = self.ui_canvas_pipeline.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         let push_constants = crate::ui_canvas::UiPushConstants {
             screen_width: self.width,
