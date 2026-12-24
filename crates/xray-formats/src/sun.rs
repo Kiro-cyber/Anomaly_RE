@@ -1287,7 +1287,7 @@ pub fn compute_rain_shadow_setup(
     let wx_v = normalize3_or(matrix_transform_dir(view, [1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
     let wz_v = normalize3_or(matrix_transform_dir(view, [0.0, 0.0, 1.0]), [0.0, 0.0, 1.0]);
 
-    Some(RainShadowResult {
+    let result = RainShadowResult {
         rain_factor,
         bounding_sphere_radius,
         cull_frustum,
@@ -1301,7 +1301,21 @@ pub fn compute_rain_shadow_setup(
         world_z: [wz_v[0], wz_v[1], wz_v[2], 0.0],
         rain_falloff: [cfg.near, cfg.far, 0.0, 0.0],
         clip_d_z,
-    })
+    };
+    let finite = result.rain_factor.is_finite()
+        && result.bounding_sphere_radius.is_finite()
+        && result.cull_cop.iter().all(|value| value.is_finite())
+        && result.cull_xform.iter().flatten().all(|value| value.is_finite())
+        && result.m_shadow.iter().flatten().all(|value| value.is_finite())
+        && result.m_sunmask.iter().flatten().all(|value| value.is_finite())
+        && result.l_dynamic_dir.iter().chain(result.world_x.iter())
+            .chain(result.world_z.iter()).chain(result.rain_falloff.iter())
+            .all(|value| value.is_finite())
+        && result.clip_d_z.is_finite()
+        && result.cull_frustum.planes.iter().all(|plane| {
+            plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
+        });
+    finite.then_some(result)
 }
 
 /// Shader element indices for `s_accum_mask` and `s_accum_direct` (`r2_types.h:158-172`).
@@ -1785,6 +1799,24 @@ pub fn project_world_to_csm_atlas(
 mod tests {
     use super::*;
     use crate::camera::{matrix_build_camera_dir, matrix_build_projection};
+
+    #[test]
+    fn rain_setup_rejects_overflow_from_finite_camera_coordinates() {
+        let result = compute_rain_shadow_setup(
+            1.0,
+            1.0,
+            [f32::MAX, f32::MAX, f32::MAX],
+            [0.0, 0.0, 1.0],
+            75.0,
+            1.0,
+            0.1,
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            &XRAY_IDENTITY_MATRIX,
+            &RainWetSurfConfig::default(),
+        );
+        assert!(result.is_none());
+    }
 
     #[test]
     fn sun_cascades_and_rain_setup_reject_invalid_configuration() {
