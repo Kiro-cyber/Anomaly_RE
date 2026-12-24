@@ -188,7 +188,7 @@ fn lua_snapshot_error(error: mlua::Error) -> ScriptError {
 
 impl ScriptHost {
     #[cfg(feature = "lua")]
-    fn ensure_runtime(&mut self) -> Result<&mlua::Lua, ScriptError> {
+    fn ensure_runtime(&mut self) -> Result<(), ScriptError> {
         if self.runtime.is_none() {
             let lua = mlua::Lua::new();
             if !self.config.enable_jit {
@@ -198,7 +198,7 @@ impl ScriptHost {
             }
             self.runtime = Some(lua);
         }
-        Ok(self.runtime.as_ref().expect("Lua runtime initialized"))
+        Ok(())
     }
 
     pub fn new(config: ScriptHostConfig) -> Self {
@@ -306,7 +306,8 @@ impl ScriptHost {
         &mut self,
         snapshot: RuntimeSnapshot,
     ) -> Result<(), ScriptError> {
-        let lua = self.ensure_runtime()?;
+        self.ensure_runtime()?;
+        let lua = self.runtime.as_ref().expect("Lua runtime initialized");
         let table = lua.create_table()
             .map_err(|error| ScriptError::Runtime(format!("create xr_engine table: {error}")))?;
         table.set("api_version", 1_u32)
@@ -414,7 +415,8 @@ impl ScriptHost {
         if name.trim().is_empty() {
             return Err(ScriptError::InvalidName("name must not be empty".into()));
         }
-        let lua = self.ensure_runtime()?;
+        self.ensure_runtime()?;
+        let lua = self.runtime.as_ref().expect("Lua runtime initialized");
         lua.globals()
             .set(name, value)
             .map_err(|error| ScriptError::Runtime(format!("register global '{name}': {error}")))?;
@@ -445,8 +447,10 @@ impl ScriptHost {
         let source = self
             .loaded
             .get(path)
+            .cloned()
             .ok_or_else(|| ScriptError::Missing(path.to_string()))?;
-        let lua = self.ensure_runtime()?;
+        self.ensure_runtime()?;
+        let lua = self.runtime.as_ref().expect("Lua runtime initialized");
         lua.load(source.as_str())
             .set_name(path)
             .exec()
