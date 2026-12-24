@@ -17,6 +17,10 @@ fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn enqueue_window_event(events: &Mutex<Vec<WindowEvent>>, event: WindowEvent) {
+    lock_recover(events).push(event);
+}
+
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement, IsIconic, PeekMessageW, PostQuitMessage,
@@ -51,7 +55,7 @@ fn rejects_zero_and_oversized_window_dimensions() {
 
 #[cfg(test)]
 #[test]
-fn poisoned_window_event_queue_lock_is_recovered() {
+fn synthetic_events_are_not_dropped_when_event_queue_is_poisoned() {
     let events = std::sync::Arc::new(Mutex::new(Vec::<WindowEvent>::new()));
     let worker_events = std::sync::Arc::clone(&events);
     let _ = std::thread::spawn(move || {
@@ -60,7 +64,14 @@ fn poisoned_window_event_queue_lock_is_recovered() {
     })
     .join();
 
-    assert!(lock_recover(&events).is_empty());
+    enqueue_window_event(
+        &events,
+        WindowEvent::CloseRequested,
+    );
+    assert_eq!(
+        lock_recover(&events).as_slice(),
+        &[WindowEvent::CloseRequested],
+    );
 }
 
 #[cfg(test)]
@@ -477,9 +488,7 @@ impl EngineWindow {
 
     /// Enqueue a synthetic window event into the pending queue (useful for automated runtime tests).
     pub fn push_synthetic_event(&self, event: WindowEvent) {
-        if let Ok(mut events) = self.state.events.lock() {
-            events.push(event);
-        }
+        enqueue_window_event(&self.state.events, event);
     }
 
     pub(crate) fn set_cursor_mode(&self, mode: CursorMode, input: &mut EngineInput) {
