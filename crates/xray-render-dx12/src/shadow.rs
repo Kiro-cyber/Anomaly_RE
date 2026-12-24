@@ -35,6 +35,11 @@ fn valid_atlas_plan(
         || plan.tile_size != tile_size
         || plan.packing != packing
         || atlas_dimensions(tile_size, packing) != Some((atlas_width, atlas_height))
+        || !plan.blend_band_fraction.is_finite()
+        || !(0.0..=0.5).contains(&plan.blend_band_fraction)
+        || plan.split_distances.iter().any(|distance| !distance.is_finite() || *distance <= 0.0)
+        || !(plan.split_distances[0] < plan.split_distances[1]
+            && plan.split_distances[1] < plan.split_distances[2])
     {
         return false;
     }
@@ -50,6 +55,23 @@ fn valid_atlas_plan(
             },
         };
         let [x, y, width, height] = slot.viewport_px;
+        let [scale_u, scale_v, offset_u, offset_v] = slot.atlas_uv_scale_offset;
+        let [min_u, min_v, max_u, max_v] = slot.texel_clamp_uv_bounds;
+        let uv_finite = slot.atlas_uv_scale_offset.iter().all(|value| value.is_finite())
+            && slot.texel_clamp_uv_bounds.iter().all(|value| value.is_finite());
+        let matrix_finite = slot.col_major_view_proj.iter().flatten().all(|value| value.is_finite())
+            && slot.view_proj.iter().flatten().all(|value| value.is_finite());
+        let frustum_finite = slot.cull_frustum.planes.iter().all(|plane| {
+            plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
+        });
+        let expected_scale_u = tile_size as f32 / atlas_width as f32;
+        let expected_scale_v = tile_size as f32 / atlas_height as f32;
+        let expected_offset_u = x as f32 / atlas_width as f32;
+        let expected_offset_v = y as f32 / atlas_height as f32;
+        let uv_matches_viewport = (scale_u - expected_scale_u).abs() <= 1e-6
+            && (scale_v - expected_scale_v).abs() <= 1e-6
+            && (offset_u - expected_offset_u).abs() <= 1e-6
+            && (offset_v - expected_offset_v).abs() <= 1e-6;
         slot.cascade_index == index as u32
             && [x, y] == expected_origin
             && width == tile_size
@@ -58,6 +80,21 @@ fn valid_atlas_plan(
             && height > 0
             && x.checked_add(width).is_some_and(|right| right <= atlas_width)
             && y.checked_add(height).is_some_and(|bottom| bottom <= atlas_height)
+            && slot.split_distance.is_finite()
+            && slot.split_distance > 0.0
+            && slot.depth_bias.is_finite()
+            && slot.texel_world_size.is_finite()
+            && slot.texel_world_size > 0.0
+            && uv_finite
+            && uv_matches_viewport
+            && min_u < max_u
+            && min_v < max_v
+            && min_u >= offset_u
+            && min_v >= offset_v
+            && max_u <= offset_u + scale_u
+            && max_v <= offset_v + scale_v
+            && matrix_finite
+            && frustum_finite
     })
 }
 
@@ -542,8 +579,8 @@ mod dimension_tests {
             depth_bias: 0.0,
             texel_world_size: 1.0,
             viewport_px: [0, 0, 64, 64],
-            atlas_uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
-            texel_clamp_uv_bounds: [0.0, 0.0, 1.0, 1.0],
+            atlas_uv_scale_offset: [1.0 / 3.0, 1.0, 0.0, 0.0],
+            texel_clamp_uv_bounds: [0.001, 0.001, 1.0 / 3.0 - 0.001, 0.999],
             view_proj: xray_formats::ogf::XRAY_IDENTITY_MATRIX,
             col_major_view_proj: xray_formats::ogf::XRAY_IDENTITY_MATRIX,
             cull_frustum: xray_formats::hom::ClipFrustum { planes: Vec::new() },
@@ -558,13 +595,19 @@ mod dimension_tests {
             slots: [
                 slot.clone(),
                 xray_formats::sun::CsmCascadeAtlasSlot {
-                    viewport_px: [64, 0, 64, 64],
                     cascade_index: 1,
+                    split_distance: 2.0,
+                    viewport_px: [64, 0, 64, 64],
+                    atlas_uv_scale_offset: [1.0 / 3.0, 1.0, 1.0 / 3.0, 0.0],
+                    texel_clamp_uv_bounds: [1.0 / 3.0 + 0.001, 0.001, 2.0 / 3.0 - 0.001, 0.999],
                     ..slot.clone()
                 },
                 xray_formats::sun::CsmCascadeAtlasSlot {
-                    viewport_px: [128, 0, 64, 64],
                     cascade_index: 2,
+                    split_distance: 3.0,
+                    viewport_px: [128, 0, 64, 64],
+                    atlas_uv_scale_offset: [1.0 / 3.0, 1.0, 2.0 / 3.0, 0.0],
+                    texel_clamp_uv_bounds: [2.0 / 3.0 + 0.001, 0.001, 1.0 - 0.001, 0.999],
                     ..slot
                 },
             ],
@@ -579,6 +622,22 @@ mod dimension_tests {
         let mut overlapping = plan.clone();
         overlapping.slots[2].viewport_px = [64, 0, 64, 64];
         assert!(!valid_atlas_plan(&overlapping, 192, 64, 64, CsmAtlasPacking::Row3x1));
+
+        let mut invalid_split = plan.clone();
+        invalid_split.split_distances[1] = f32::NAN;
+        assert!(!valid_atlas_plan(&invalid_split, 192, 64, 64, CsmAtlasPacking::Row3x1));
+
+        let mut invalid_matrix = plan.clone();
+        invalid_matrix.slots[0].col_major_view_proj[0][0] = f32::INFINITY;
+        assert!(!valid_atlas_plan(&invalid_matrix, 192, 64, 64, CsmAtlasPacking::Row3x1));
+
+        let mut invalid_uv = plan.clone();
+        invalid_uv.slots[1].atlas_uv_scale_offset[2] = 0.0;
+        assert!(!valid_atlas_plan(&invalid_uv, 192, 64, 64, CsmAtlasPacking::Row3x1));
+
+        let mut invalid_blend = plan.clone();
+        invalid_blend.blend_band_fraction = f32::NAN;
+        assert!(!valid_atlas_plan(&invalid_blend, 192, 64, 64, CsmAtlasPacking::Row3x1));
     }
 
     #[test]
