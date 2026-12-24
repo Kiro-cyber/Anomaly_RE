@@ -272,8 +272,16 @@ impl StaticVertexLayout {
             }
         }
 
+        let position = [px, py, pz];
+        if position.into_iter().chain(normal).chain(uv0).chain(uv1)
+            .any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue(
+                "OGF static vertex contains a non-finite attribute",
+            ));
+        }
         Ok(StaticVertex {
-            position: [px, py, pz],
+            position,
             normal,
             diffuse,
             specular,
