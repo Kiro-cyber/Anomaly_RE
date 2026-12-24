@@ -3,6 +3,7 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
 use xray_vfs::VirtualFileSystem;
 
@@ -122,6 +123,15 @@ pub struct DiscoveredScript {
     pub bytes: usize,
 }
 
+/// Safe, deferred commands Lua scripts can request from the owning EngineRuntime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeCommand {
+    ToggleInventory,
+    TogglePda,
+    CloseInventory,
+    ClosePda,
+}
+
 /// Snapshot of engine-owned state exposed to Lua as the namespaced `xr_engine` API.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeSnapshot {
@@ -152,6 +162,7 @@ pub struct ScriptHost {
     pub log: Vec<String>,
     #[cfg(feature = "lua")]
     runtime: Option<mlua::Lua>,
+    runtime_commands: Arc<Mutex<Vec<RuntimeCommand>>>,
 }
 
 impl std::fmt::Debug for ScriptHost {
@@ -178,6 +189,7 @@ impl ScriptHost {
             log: Vec::new(),
             #[cfg(feature = "lua")]
             runtime: None,
+            runtime_commands: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -317,12 +329,39 @@ impl ScriptHost {
         table.set("ui", ui).map_err(lua_snapshot_error)?;
         table.set("elapsed_seconds", snapshot.elapsed_seconds).map_err(lua_snapshot_error)?;
 
+        let commands = lua.create_table().map_err(lua_snapshot_error)?;
+        for (name, command) in [
+            ("toggle_inventory", RuntimeCommand::ToggleInventory),
+            ("toggle_pda", RuntimeCommand::TogglePda),
+            ("close_inventory", RuntimeCommand::CloseInventory),
+            ("close_pda", RuntimeCommand::ClosePda),
+        ] {
+            let queue = Arc::clone(&self.runtime_commands);
+            let callback = lua.create_function(move |_, ()| {
+                let mut pending = queue.lock().map_err(|_| mlua::Error::RuntimeError(
+                    "engine command queue is poisoned".to_string()
+                ))?;
+                pending.push(command);
+                Ok(())
+            }).map_err(lua_snapshot_error)?;
+            commands.set(name, callback).map_err(lua_snapshot_error)?;
+        }
+        table.set("commands", commands).map_err(lua_snapshot_error)?;
+
         lua.globals().set("xr_engine", table)
             .map_err(|error| ScriptError::Runtime(format!("register xr_engine: {error}")))?;
         if !self.bindings.contains("xr_engine") {
             self.bindings.names.push("xr_engine".to_string());
         }
         Ok(())
+    }
+
+    /// Drain deferred engine commands requested by Lua callbacks.
+    pub fn drain_runtime_commands(&mut self) -> Result<Vec<RuntimeCommand>, ScriptError> {
+        let mut pending = self.runtime_commands.lock().map_err(|_| {
+            ScriptError::Runtime("engine command queue is poisoned".to_string())
+        })?;
+        Ok(std::mem::take(&mut *pending))
     }
 
     /// Register an engine-owned value in the persistent Lua global environment.
@@ -542,6 +581,46 @@ mod tests {
         assert!(snapshot.get::<bool>(13).unwrap());
         assert_eq!(snapshot.get::<f32>(14).unwrap(), 42.0);
         assert!(host.bindings.contains("xr_engine"));
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn lua_runtime_commands_are_queued_and_drained_in_order() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.register_runtime_snapshot(RuntimeSnapshot {
+            level_name: None,
+            world_loaded: false,
+            alife_entity_count: 0,
+            online_entity_count: 0,
+            actor_position: [0.0; 3],
+            actor_health: 1.0,
+            actor_stamina: 1.0,
+            actor_radiation: 0.0,
+            actor_bleeding: 0.0,
+            camera_yaw: 0.0,
+            camera_pitch: 0.0,
+            active_weapon: String::new(),
+            ammo_in_clip: 0,
+            reserve_ammo: 0,
+            inventory_item_count: 0,
+            inventory_open: false,
+            pda_open: false,
+            elapsed_seconds: 0.0,
+        }).unwrap();
+        host.loaded.insert(
+            "scripts/commands.script".into(),
+            "xr_engine.commands.toggle_inventory(); xr_engine.commands.close_pda(); xr_engine.commands.toggle_pda()".into(),
+        );
+        host.do_file("scripts/commands.script").unwrap();
+        assert_eq!(
+            host.drain_runtime_commands().unwrap(),
+            vec![
+                RuntimeCommand::ToggleInventory,
+                RuntimeCommand::ClosePda,
+                RuntimeCommand::TogglePda,
+            ]
+        );
+        assert!(host.drain_runtime_commands().unwrap().is_empty());
     }
 
     #[cfg(feature = "lua")]
