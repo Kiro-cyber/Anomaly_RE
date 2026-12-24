@@ -217,12 +217,15 @@ impl LevelGraph {
         }
         let guid = [cur.read_u64()?, cur.read_u64()?];
 
-        let row_length = (((box_aabb.max[2] - box_aabb.min[2]) / cell_size) + EPS_L + 1.5)
-            .floor()
-            .max(1.0) as u32;
-        let column_length = (((box_aabb.max[0] - box_aabb.min[0]) / cell_size) + EPS_L + 1.5)
-            .floor()
-            .max(1.0) as u32;
+        let grid_dimension = |extent: f32| -> Result<u32, FormatError> {
+            let cells = ((extent as f64) / (cell_size as f64) + EPS_L as f64 + 1.5).floor().max(1.0);
+            if !cells.is_finite() || cells > u32::MAX as f64 {
+                return Err(FormatError::InvalidValue("level.ai grid dimension exceeds u32"));
+            }
+            Ok(cells as u32)
+        };
+        let row_length = grid_dimension(box_aabb.max[2] as f64 as f32 - box_aabb.min[2])?;
+        let column_length = grid_dimension(box_aabb.max[0] - box_aabb.min[0])?;
 
         let header = AiGraphHeader {
             version,
