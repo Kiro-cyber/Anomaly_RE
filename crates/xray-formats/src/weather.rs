@@ -569,7 +569,7 @@ impl SunPositionsConfig {
     /// Evaluate normalized X-Ray sun vector (`setHP(deg2rad(alt), deg2rad(long))`) at `game_time_sec`.
     /// Matches `CEnvironment::calculate_config_sun_dir` (`Environment.cpp:702-736`).
     pub fn sun_dir_at_time(&self, game_time_sec: f32) -> [f32; 3] {
-        let gt = normalize_time(game_time_sec);
+        let gt = normalize_time(if game_time_sec.is_finite() { game_time_sec } else { 0.0 });
         let current_time = gt / (DAY_LENGTH / 24.0);
         let weather_time = (current_time.floor() as usize).min(23);
         let s_weight = current_time - (weather_time as f32);
