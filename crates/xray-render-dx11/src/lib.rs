@@ -107,6 +107,9 @@ impl RendererBackend for Dx11Renderer {
     }
 
     fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
+        if !frame.clear_color.iter().all(|value| value.is_finite()) {
+            return Err(Dx11Error::Other("clear color contains non-finite values".into()));
+        }
         if frame.texture_uploads.iter().any(|texture| texture.validate().is_err()) {
             return Err(Dx11Error::NotAvailable("DX11 received an invalid texture upload payload"));
         }
@@ -142,6 +145,17 @@ impl RendererBackend for Dx11Renderer {
 mod tests {
     use super::*;
     use xray_render_api::FrameSubmit;
+
+    #[test]
+    fn rejects_non_finite_clear_color() {
+        let mut renderer = Dx11Renderer::headless(800, 600);
+        renderer.begin_frame().unwrap();
+        let frame = FrameSubmit {
+            clear_color: [0.0, f32::INFINITY, 0.0, 1.0],
+            ..Default::default()
+        };
+        assert!(renderer.submit(&frame).unwrap_err().to_string().contains("clear color"));
+    }
 
     #[test]
     fn frame_submission_rejects_unimplemented_scene_features() {
