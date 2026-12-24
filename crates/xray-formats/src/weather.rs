@@ -4761,3 +4761,23 @@ sun = sun_clear
         assert_eq!(cmap.slot_names(), ["", "fx\\cmap_night"]);
     }
 }
+
+
+#[cfg(test)]
+mod weather_numeric_validation_tests {
+    use super::*;
+    use xray_core::ltx_loader::LoadedLtxSource;
+
+    #[test]
+    fn rejects_non_finite_weather_descriptor_and_uses_safe_color_defaults() {
+        let invalid = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "weather.ltx".to_owned(),
+            depth: 0,
+            text: "[01:00:00]\nfog_density = NaN\n".to_owned(),
+        }]);
+        assert!(EnvDescriptor::from_ltx(&invalid, "01:00:00").is_err());
+
+        assert_eq!(parse_f32_3(Some("1, NaN, 3"), [0.0; 3]), [0.0; 3]);
+        assert_eq!(parse_f32_4(Some("1, 2, inf, 4"), [1.0; 4]), [1.0; 4]);
+    }
+}
