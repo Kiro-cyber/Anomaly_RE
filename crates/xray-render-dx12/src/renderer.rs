@@ -119,7 +119,7 @@ impl Dx12Renderer {
             device_ctx.device.CreateDescriptorHeap(
                 &windows::Win32::Graphics::Direct3D12::D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: windows::Win32::Graphics::Direct3D12::D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                    NumDescriptors: 100_000,
+                    NumDescriptors: crate::bindless::RENDERER_BINDLESS_CAPACITY,
                     Flags: windows::Win32::Graphics::Direct3D12::D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
                     NodeMask: 0,
                 },
