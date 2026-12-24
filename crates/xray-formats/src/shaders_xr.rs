@@ -5726,14 +5726,13 @@ mod shader_numeric_safety_tests {
     #[test]
     fn rejects_non_finite_static_shader_transform() {
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0u16.to_le_bytes()); // version
-        bytes.extend_from_slice(&0xFFFFu16.to_le_bytes()); // game type mask
-        bytes.extend_from_slice(b"particle\\0");
+        bytes.extend_from_slice(b"particle\0");
         for index in 0..16 {
             let value = if index == 5 { f32::INFINITY } else { 0.0 };
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         let mut writer = crate::chunk::ChunkWriter::new();
+        writer.write_chunk(0, &0u32.to_le_bytes());
         writer.write_chunk(1, &bytes);
         assert!(LevelStaticParticles::parse(&writer.into_bytes()).is_err());
     }
