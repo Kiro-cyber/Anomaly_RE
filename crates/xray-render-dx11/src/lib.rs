@@ -159,6 +159,16 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_packet_numbers_before_feature_dispatch() {
+        let mut renderer = Dx11Renderer::headless(320, 240);
+        let frame = FrameSubmit {
+            ui: vec![xray_render_api::UiDrawPacket { w: f32::NAN, ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(renderer.submit(&frame).unwrap_err().to_string().contains("UI rectangle"));
+    }
+
+    #[test]
     fn frame_submission_rejects_unimplemented_scene_features() {
         let mut renderer = Dx11Renderer::headless(640, 480);
         let frame = FrameSubmit {
