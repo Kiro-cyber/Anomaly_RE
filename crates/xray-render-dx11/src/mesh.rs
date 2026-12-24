@@ -246,8 +246,8 @@ mod tests {
     fn rejects_out_of_range_indices() {
         let dev = Dx11Device::headless();
         let packet = MeshPacket {
-            vertices_xyz: vec![[0.0, 0.0, 0.0]],
-            indices: vec![1],
+            vertices_xyz: vec![[0.0, 0.0, 0.0]; 3],
+            indices: vec![0, 1, 3],
             ..Default::default()
         };
         let error = UploadedMesh::upload(&dev, &packet).unwrap_err();
