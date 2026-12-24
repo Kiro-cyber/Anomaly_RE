@@ -828,8 +828,15 @@ impl LevelTransitionManager {
     }
 
     pub(crate) fn advance_invitation_clock(&mut self, dt: f32) {
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
         if let Some(remaining) = &mut self.reinvite_in {
-            *remaining -= dt;
+            *remaining = if remaining.is_finite() && *remaining > 0.0 {
+                (*remaining - dt).max(0.0)
+            } else {
+                0.0
+            };
         }
     }
 
@@ -1554,6 +1561,20 @@ impl LevelTransitionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invitation_cooldown_ignores_invalid_frame_deltas() {
+        let mut manager = LevelTransitionManager::new("l01_escape");
+        manager.reinvite_in = Some(5.0);
+        manager.advance_invitation_clock(f32::NAN);
+        manager.advance_invitation_clock(f32::INFINITY);
+        manager.advance_invitation_clock(-1.0);
+        assert_eq!(manager.reinvite_in, Some(5.0));
+        manager.advance_invitation_clock(2.0);
+        assert_eq!(manager.reinvite_in, Some(3.0));
+        manager.advance_invitation_clock(f32::MAX);
+        assert_eq!(manager.reinvite_in, Some(0.0));
+    }
 
     #[test]
     fn transition_elapsed_rejects_invalid_deltas_and_saturates_safely() {
