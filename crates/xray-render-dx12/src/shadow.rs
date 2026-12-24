@@ -534,7 +534,7 @@ mod dimension_tests {
             texel_clamp_uv_bounds: [0.0, 0.0, 1.0, 1.0],
             view_proj: xray_formats::ogf::XRAY_IDENTITY_MATRIX,
             col_major_view_proj: xray_formats::ogf::XRAY_IDENTITY_MATRIX,
-            cull_frustum: xray_formats::hom::ClipFrustum::default(),
+            cull_frustum: xray_formats::hom::ClipFrustum { planes: Vec::new() },
         };
         let plan = CsmAtlasPlan {
             atlas_width: 128,
