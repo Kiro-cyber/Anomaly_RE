@@ -1333,7 +1333,7 @@ mod tests {
     fn envelope_load2_writer_emits_checked_key_count() {
         let envelope = Envelope {
             behavior: [EnvelopeBehavior::Reset, EnvelopeBehavior::Constant],
-            keys: vec![EnvelopeKey { time: 1.0, value: 2.0, shape: 0, tension: 0.0, continuity: 0.0, bias: 0.0 }],
+            keys: vec![EnvelopeKey { time: 1.0, value: 2.0, ..EnvelopeKey::default() }],
         };
         let mut bytes = Vec::new();
         envelope.try_write_load2(&mut bytes).unwrap();
