@@ -304,7 +304,8 @@ impl SmapAllocator {
     }
 
     pub fn initialize(&mut self, pool_size: u32) {
-        // Atlas coordinates are signed 32-bit values; larger pools cannot be represented safely.\n        self.pool_size = pool_size.min(i32::MAX as u32);
+        // Atlas coordinates are signed 32-bit values; larger pools cannot be represented safely.
+        self.pool_size = pool_size.min(i32::MAX as u32);
         self.stack.clear();
         self.cpoint.clear();
     }
