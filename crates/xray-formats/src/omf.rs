@@ -1195,7 +1195,9 @@ fn parse_sm_params(data: &[u8]) -> Result<(u16, Vec<MotionPartition>, Vec<Motion
     let mut defs = Vec::with_capacity(mot_count);
     for _ in 0..mot_count {
         let name = cur.read_zstring()?.to_ascii_lowercase();
-        let flags = cur.read_u32()? as u16;
+        let raw_flags = cur.read_u32()?;
+        let flags = u16::try_from(raw_flags)
+            .map_err(|_| FormatError::InvalidValue("OMF motion flags exceed u16"))?;
         let bone_or_part = cur.read_u16()?;
         let motion = cur.read_u16()?;
         let speed = cur.read_f32()?;
