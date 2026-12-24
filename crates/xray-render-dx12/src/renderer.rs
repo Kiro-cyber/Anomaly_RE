@@ -1036,7 +1036,7 @@ impl Dx12Renderer {
         if self.sky_renderer.is_none() {
             self.sky_renderer = Some(crate::sky::SkyRenderer::new(&self.device_ctx.device)?);
         }
-        let sky = self.sky_renderer.as_ref().unwrap();
+        let sky = self.sky_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
@@ -1079,7 +1079,7 @@ impl Dx12Renderer {
         if self.clouds_renderer.is_none() {
             self.clouds_renderer = Some(crate::clouds::CloudRenderer::new(&self.device_ctx.device)?);
         }
-        let clouds = self.clouds_renderer.as_ref().unwrap();
+        let clouds = self.clouds_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
@@ -1120,7 +1120,7 @@ impl Dx12Renderer {
         if self.rain_manager.is_none() {
             self.rain_manager = Some(crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS));
         }
-        let rain_mgr = self.rain_manager.as_mut().unwrap();
+        let rain_mgr = self.rain_manager.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
         rain_mgr.step(cam_pos, wind_direction, wind_velocity, rain_density, dt);
     }
 
@@ -1129,7 +1129,7 @@ impl Dx12Renderer {
         if self.rain_manager.is_none() {
             self.rain_manager = Some(crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS));
         }
-        self.rain_manager.as_mut().unwrap()
+        self.rain_manager.get_or_insert_with(|| crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS))
     }
 
     /// Record a draw call rendering instanced rain streaks
@@ -1140,19 +1140,19 @@ impl Dx12Renderer {
         if self.rain_manager.is_none() {
             self.rain_manager = Some(crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS));
         }
-        let num_drops = self.rain_manager.as_ref().unwrap().active_count();
+        let num_drops = self.rain_manager.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?.active_count();
         if num_drops == 0 {
             return Ok(());
         }
         let (raindrops_va, rain_uploads) = {
-            let manager = self.rain_manager.as_mut().unwrap();
+            let manager = self.rain_manager.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
             let va = manager.upload(&self.device_ctx.device)?;
             (va, manager.take_upload_resources())
         };
         for resource in rain_uploads {
             self.geometry.track_resource(resource);
         }
-        let rain = self.rain_renderer.as_ref().unwrap();
+        let rain = self.rain_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
@@ -1188,7 +1188,7 @@ impl Dx12Renderer {
         if self.wallmarks_manager.is_none() {
             self.wallmarks_manager = Some(crate::wallmarks::WallmarksManager::new());
         }
-        self.wallmarks_manager.as_mut().unwrap()
+        self.wallmarks_manager.get_or_insert_with(crate::wallmarks::WallmarksManager::new)
     }
 
     /// Record a draw call rendering static wallmark decals
@@ -1207,14 +1207,14 @@ impl Dx12Renderer {
             self.wallmarks_manager = Some(crate::wallmarks::WallmarksManager::new());
         }
         let (vertices_va, wallmark_uploads) = {
-            let manager = self.wallmarks_manager.as_mut().unwrap();
+            let manager = self.wallmarks_manager.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
             let va = manager.upload(&self.device_ctx.device, vertices)?;
             (va, manager.take_upload_resources())
         };
         for resource in wallmark_uploads {
             self.geometry.track_resource(resource);
         }
-        let wallmark = self.wallmark_renderer.as_ref().unwrap();
+        let wallmark = self.wallmark_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
@@ -1250,7 +1250,7 @@ impl Dx12Renderer {
         if self.detail_manager.is_none() {
             self.detail_manager = Some(crate::details::DetailManager::new());
         }
-        self.detail_manager.as_mut().unwrap()
+        self.detail_manager.get_or_insert_with(crate::details::DetailManager::new)
     }
 
     /// Record a draw call rendering instanced detail foliage
@@ -1265,7 +1265,7 @@ impl Dx12Renderer {
         let Some(mesh) = self.create_detail_mesh(mesh_vertices)? else {
             return Ok(());
         };
-        let manager = self.detail_manager.take().unwrap();
+        let Some(manager) = self.detail_manager.take() else { return Err(windows::Win32::Foundation::E_FAIL.into()); };
         let batch = GpuDetailBatch { mesh: &mesh, instances: 0..manager.instance_count(), push: *push };
         let result = self.draw_detail_batches(&manager.instances, &[batch]);
         self.detail_manager = Some(manager);
@@ -1320,7 +1320,7 @@ impl Dx12Renderer {
             self.detail_renderer = Some(crate::details::DetailRenderer::new(&self.device_ctx.device)?);
         }
 
-        let detail = self.detail_renderer.as_ref().unwrap();
+        let detail = self.detail_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
@@ -1364,7 +1364,7 @@ impl Dx12Renderer {
         if self.postprocess_manager.is_none() {
             self.postprocess_manager = Some(crate::postprocess::PostprocessManager::new());
         }
-        self.postprocess_manager.as_mut().unwrap()
+        self.postprocess_manager.get_or_insert_with(crate::postprocess::PostprocessManager::new)
     }
 
     /// Record a draw call rendering the post-processing pass (tonemapping, bloom, vignette)
@@ -1379,8 +1379,8 @@ impl Dx12Renderer {
         if self.postprocess_manager.is_none() {
             self.postprocess_manager = Some(crate::postprocess::PostprocessManager::new());
         }
-        let settings = self.postprocess_manager.as_ref().unwrap();
-        let postprocess = self.postprocess_renderer.as_ref().unwrap();
+        let settings = self.postprocess_manager.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let postprocess = self.postprocess_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
@@ -2018,7 +2018,7 @@ impl Dx12Renderer {
         let camera_va = self.geometry.camera_gpu_va().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let particle_va = unsafe { upload_res.GetGPUVirtualAddress() };
 
-        let renderer = self.particle_renderer.as_ref().unwrap();
+        let renderer = self.particle_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
         renderer.draw(
             cmd,
             rtv,
