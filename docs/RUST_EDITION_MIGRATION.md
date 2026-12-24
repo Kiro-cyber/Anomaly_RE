@@ -16,7 +16,7 @@ The supplied archive is a Rust workspace with these crates:
 - `xray-core`: LTX/DLTX parsing and configuration resolution.
 - `xray-vfs`: `.db*` / `.xdb*` virtual filesystem and game-data layering.
 - `xray-formats`: parsers/codecs for a range of X-Ray asset and save formats.
-- `xray-render-dx12`: the only renderer crate in the workspace; it is a DirectX 12 implementation.
+- `xray-render-dx12`: the primary DirectX 12 renderer crate; `xray-render-dx11` is a separate additional backend crate.
 - `xray-audio`: audio decoding/mixing and Windows WASAPI output.
 - `xray-net`: networking.
 - `xray-engine`: runtime, gameplay systems, UI and the renderer bridge.
@@ -28,7 +28,7 @@ Important verified gaps:
 3. `crates/xray-engine/src/render_bridge.rs` imports DX12-specific resource types and accepts `&mut Dx12Renderer` throughout its rendering methods.
 4. `camera.rs`, `hud_weapon.rs`, `ui_inventory.rs`, `ui_pda.rs`, `ui_pause.rs`, `ui_pause/layout.rs`, `loading_screen.rs`, and `level_transition.rs` also expose DX12-specific types.
 5. The workspace contains no LuaJIT runtime crate and no `mlua`, `rlua`, or equivalent Lua interpreter dependency. `.scoc` parsing/marshalling is not execution of Lua scripts.
-6. The repository README documents a DX12/Shader Model 6.6 renderer. A DX11 backend does not currently exist in the supplied snapshot.
+6. The repository README documents the DX12/Shader Model 6.6 renderer. The `xray-render-dx11` crate now exists with device/context and swap-chain clear/present scaffolding; full scene rendering and runtime parity remain unimplemented or unverified.
 
 Therefore the previous DX12 renderer cannot be switched to DX11 by changing a setting. The renderer-facing API and resource model must be migrated.
 
