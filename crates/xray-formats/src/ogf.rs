@@ -2747,7 +2747,8 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
     if let Some(ik_bytes) = reader.open_chunk(OGF_S_IKDATA)? {
         let mut ikc = ByteCursor::new(&ik_bytes);
         for bone in &mut bones {
-            let version = ikc.read_u32()? as u16;
+            let version = u16::try_from(ikc.read_u32()?)
+                .map_err(|_| FormatError::InvalidValue("OGF IK version exceeds u16"))?;
             let game_mtl_name = ikc.read_zstring()?;
             let shape = read_bone_shape(&mut ikc)?;
             let joint_type = ikc.read_u32()?;
