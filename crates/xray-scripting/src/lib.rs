@@ -228,6 +228,39 @@ impl ScriptHost {
         self.loaded.contains_key(path)
     }
 
+    /// Publish a fresh, read-only snapshot of live engine state under `xr_engine`.
+    ///
+    /// This deliberately uses a namespaced extension instead of pretending that the
+    /// full legacy X-Ray `level`/`alife` object APIs are implemented already.
+    #[cfg(feature = "lua")]
+    pub fn register_runtime_snapshot(
+        &mut self,
+        level_name: Option<String>,
+        world_loaded: bool,
+        alife_entity_count: usize,
+        online_entity_count: usize,
+    ) -> Result<(), ScriptError> {
+        let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
+        let table = lua.create_table()
+            .map_err(|error| ScriptError::Runtime(format!("create xr_engine table: {error}")))?;
+        table.set("api_version", 1_u32)
+            .map_err(|error| ScriptError::Runtime(format!("set xr_engine.api_version: {error}")))?;
+        table.set("world_loaded", world_loaded)
+            .map_err(|error| ScriptError::Runtime(format!("set xr_engine.world_loaded: {error}")))?;
+        table.set("level_name", level_name)
+            .map_err(|error| ScriptError::Runtime(format!("set xr_engine.level_name: {error}")))?;
+        table.set("alife_entity_count", alife_entity_count)
+            .map_err(|error| ScriptError::Runtime(format!("set xr_engine.alife_entity_count: {error}")))?;
+        table.set("online_entity_count", online_entity_count)
+            .map_err(|error| ScriptError::Runtime(format!("set xr_engine.online_entity_count: {error}")))?;
+        lua.globals().set("xr_engine", table)
+            .map_err(|error| ScriptError::Runtime(format!("register xr_engine: {error}")))?;
+        if !self.bindings.contains("xr_engine") {
+            self.bindings.names.push("xr_engine".to_string());
+        }
+        Ok(())
+    }
+
     /// Register an engine-owned value in the persistent Lua global environment.
     ///
     /// This is the narrow integration point used by engine subsystems to expose X-Ray
@@ -397,6 +430,28 @@ mod tests {
         let result: i64 = host.runtime.as_ref().unwrap().globals().get("result").unwrap();
         assert_eq!(result, 43);
         assert!(host.bindings.contains("xr_test_value"));
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn runtime_snapshot_exposes_live_engine_state_without_faking_legacy_objects() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.register_runtime_snapshot(Some("l01_escape".into()), true, 128, 24).unwrap();
+        host.loaded.insert(
+            "scripts/runtime_probe.script".into(),
+            "snapshot = { xr_engine.api_version, xr_engine.world_loaded, xr_engine.level_name, xr_engine.alife_entity_count, xr_engine.online_entity_count, level == nil, alife == nil }".into(),
+        );
+        host.do_file("scripts/runtime_probe.script").unwrap();
+        let lua = host.runtime.as_ref().unwrap();
+        let snapshot: mlua::Table = lua.globals().get("snapshot").unwrap();
+        assert_eq!(snapshot.get::<u32>(1).unwrap(), 1);
+        assert!(snapshot.get::<bool>(2).unwrap());
+        assert_eq!(snapshot.get::<String>(3).unwrap(), "l01_escape");
+        assert_eq!(snapshot.get::<usize>(4).unwrap(), 128);
+        assert_eq!(snapshot.get::<usize>(5).unwrap(), 24);
+        assert!(snapshot.get::<bool>(6).unwrap());
+        assert!(snapshot.get::<bool>(7).unwrap());
+        assert!(host.bindings.contains("xr_engine"));
     }
 
     #[cfg(feature = "lua")]
