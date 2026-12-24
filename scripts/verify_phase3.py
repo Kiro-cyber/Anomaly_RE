@@ -1,3 +1,4 @@
+import argparse
 import os
 import sys
 import time
@@ -170,14 +171,22 @@ def main():
     
     # CASE 3: Controlled Missing DLL Test (Temporarily rename xray_render_dx12.dll)
     args_case3 = ["-use_rust_dx12", "-r5", "-nointro", "-nosound", "-pure_alloc", "-nosplashwindow", "-silent_error_mode"]
-    res3 = None
-    try:
-        if os.path.exists(dll_path):
-            os.rename(dll_path, dll_bak)
-        res3 = run_case("Case 3 (Controlled Missing DLL Test)", bin_dbg, exe_name, args_case3, duration=3)
-    finally:
-        if os.path.exists(dll_bak):
-            os.rename(dll_bak, dll_path)
+    res3 = {
+        "exit_code": "ORIGINAL_DLL_MISSING",
+        "stable": False,
+        "rust_dx12_loaded": False,
+        "d3d12_loaded": False,
+        "dxgi_loaded": False,
+    }
+    if os.path.isfile(dll_path):
+        try:
+            os.replace(dll_path, dll_bak)
+            res3 = run_case("Case 3 (Controlled Missing DLL Test)", bin_dbg, exe_name, args_case3, duration=3)
+        finally:
+            if os.path.exists(dll_bak):
+                os.replace(dll_bak, dll_path)
+    else:
+        print(f"ERROR: cannot run controlled missing-DLL test; original DLL not found: {dll_path}")
             
     print("\n==========================================")
     print("PHASE 3 ACCEPTANCE MATRIX RESULTS")
