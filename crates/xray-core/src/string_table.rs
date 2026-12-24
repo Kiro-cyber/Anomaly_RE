@@ -118,7 +118,9 @@ impl StringInterner {
         }
         let index = (sym.0 & 0x0000_0000_FFFF_FFFF) as usize;
         let sym_vec = self.symbols.read().unwrap_or_else(|error| error.into_inner());
-        sym_vec.get(index).cloned()
+        let value = sym_vec.get(index)?;
+        let expected_hash = Self::hash_str(value) & 0xFFFF_FFFF_0000_0000;
+        (sym.0 & 0xFFFF_FFFF_0000_0000 == expected_hash).then(|| value.clone())
     }
 
     /// Get total number of unique strings interned.
@@ -146,6 +148,16 @@ mod tests {
         assert_eq!(interner.intern("must_not_wrap"), Symbol::NULL);
         assert_eq!(interner.counter.load(Ordering::Relaxed), u32::MAX);
         assert_eq!(interner.count(), (u32::MAX - 1) as usize);
+    }
+
+    #[test]
+    fn resolve_rejects_symbol_with_forged_hash_bits() {
+        let interner = StringInterner::new();
+        let symbol = interner.intern("actor_visual");
+        let forged = Symbol(symbol.0 ^ (1u64 << 32));
+
+        assert_eq!(interner.resolve(symbol).as_deref(), Some("actor_visual"));
+        assert_eq!(interner.resolve(forged), None);
     }
 
     #[test]
