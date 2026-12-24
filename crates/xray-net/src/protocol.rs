@@ -275,6 +275,11 @@ impl EntityDelta {
         let weapon_state = u16::from_le_bytes([data[offset], data[offset + 1]]);
         offset += 2;
         let health = read_f32(&mut offset);
+        if pos.into_iter().chain([yaw, pitch]).chain(vel).any(|value| !value.is_finite())
+            || !health.is_finite()
+        {
+            return Err("entity delta contains a non-finite numeric value");
+        }
 
         Ok(Self {
             tick,
@@ -544,5 +549,42 @@ impl LevelChangeNotice {
             game_vertex_id,
             level_vertex_id,
         })
+    }
+}
+
+
+#[cfg(test)]
+mod entity_delta_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_transform_and_health_values() {
+        let mut delta = EntityDelta {
+            tick: 1,
+            entity_id: 7,
+            pos: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            vel: [0.0; 3],
+            anim_state: 0,
+            weapon_state: 0,
+            health: 1.0,
+        };
+        let mut bytes = Vec::new();
+        delta.pos[0] = f32::NAN;
+        delta.write_to(&mut bytes);
+        assert!(EntityDelta::read_from(&bytes).is_err());
+
+        delta.pos = [0.0; 3];
+        delta.yaw = f32::INFINITY;
+        bytes.clear();
+        delta.write_to(&mut bytes);
+        assert!(EntityDelta::read_from(&bytes).is_err());
+
+        delta.yaw = 0.0;
+        delta.health = f32::NEG_INFINITY;
+        bytes.clear();
+        delta.write_to(&mut bytes);
+        assert!(EntityDelta::read_from(&bytes).is_err());
     }
 }
