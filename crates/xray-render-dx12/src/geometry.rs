@@ -14,6 +14,20 @@ fn failure() -> Error {
     Error::from_hresult(HRESULT(0x80004005u32 as i32))
 }
 
+fn valid_render_extent(width: u32, height: u32) -> bool {
+    width > 0
+        && height > 0
+        && width <= i32::MAX as u32
+        && height <= i32::MAX as u32
+}
+
+fn valid_render_viewport(viewport: [u32; 4]) -> bool {
+    let [x, y, width, height] = viewport;
+    valid_render_extent(width, height)
+        && x.checked_add(width).is_some_and(|right| right <= i32::MAX as u32)
+        && y.checked_add(height).is_some_and(|bottom| bottom <= i32::MAX as u32)
+}
+
 fn valid_upload_sizes(vertex_size: usize, index_size: usize, stride: u32) -> bool {
     stride != 0 && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
 }
@@ -782,6 +796,9 @@ impl GeometryState {
         bindless_heap: Option<&ID3D12DescriptorHeap>,
         push_constants: Option<&PushDrawConstants>,
     ) -> WinResult<()> {
+        if !valid_render_extent(width, height) {
+            return Err(failure());
+        }
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
@@ -878,6 +895,9 @@ impl GeometryState {
         push_constants: Option<&PushDrawConstants>,
         blend: HudBlend,
     ) -> WinResult<()> {
+        if !valid_render_extent(width, height) {
+            return Err(failure());
+        }
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
@@ -1013,6 +1033,9 @@ impl GeometryState {
         if draws.is_empty() {
             return Ok(());
         }
+        if !valid_render_viewport(viewport) {
+            return Err(failure());
+        }
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
@@ -1090,6 +1113,9 @@ impl GeometryState {
         bindless_heap: Option<&ID3D12DescriptorHeap>,
         push_constants: Option<&PushDrawConstants>,
     ) -> WinResult<()> {
+        if !valid_render_extent(width, height) {
+            return Err(failure());
+        }
         if self.pipeline.is_none() {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
@@ -1188,6 +1214,9 @@ impl GeometryState {
         max_depth: f32,
         forward_lighting: Option<u64>,
     ) -> WinResult<()> {
+        if !valid_render_extent(width, height) {
+            return Err(failure());
+        }
         let mesh = self.meshes.get(handle).ok_or_else(failure)?;
         let camera = self.camera.as_ref().ok_or_else(failure)?;
 
@@ -1290,6 +1319,18 @@ impl GeometryState {
 #[cfg(test)]
 mod camera_lifetime_tests {
     use super::*;
+
+    #[test]
+    fn render_extents_and_viewports_reject_zero_and_overflow() {
+        assert!(!valid_render_extent(0, 1));
+        assert!(!valid_render_extent(1, 0));
+        assert!(!valid_render_extent(u32::MAX, 1));
+        assert!(valid_render_extent(1920, 1080));
+
+        assert!(valid_render_viewport([0, 0, 1920, 1080]));
+        assert!(!valid_render_viewport([u32::MAX, 0, 2, 1]));
+        assert!(!valid_render_viewport([0, 0, 0, 1]));
+    }
 
     #[test]
     fn cascade_uniforms_remain_immutable_until_each_submission_finishes() {
