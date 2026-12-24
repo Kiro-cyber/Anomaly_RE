@@ -250,8 +250,9 @@ impl VirtualFileSystem {
     fn resolve_normalized(&self, norm: &str) -> Option<VfsSource> {
         let rel_fs = norm.replace('\\', std::path::MAIN_SEPARATOR_STR);
         for root in self.loose_dirs.iter().rev() {
-            let candidate = root.join(&rel_fs);
-            if is_clean_subpath(&rel_fs) && candidate.is_file() {
+            if is_clean_subpath(&rel_fs)
+                && let Some(candidate) = resolve_loose_file(root, &rel_fs)
+            {
                 return Some(VfsSource::LooseFile(candidate));
             }
         }
@@ -280,9 +281,8 @@ impl VirtualFileSystem {
 
         if is_clean_subpath(&rel_fs) {
             for root in self.loose_dirs.iter().rev() {
-                let candidate = root.join(&rel_fs);
-                if let Ok(meta) = std::fs::metadata(&candidate)
-                    && meta.is_file()
+                if let Some(candidate) = resolve_loose_file(root, &rel_fs)
+                    && let Ok(meta) = std::fs::metadata(candidate)
                 {
                     return Ok(meta.len());
                 }
@@ -305,9 +305,8 @@ impl VirtualFileSystem {
 
         if is_clean_subpath(&rel_fs) {
             for root in self.loose_dirs.iter().rev() {
-                let candidate = root.join(&rel_fs);
-                if candidate.is_file() {
-                    return Ok(std::fs::read(&candidate)?);
+                if let Some(candidate) = resolve_loose_file(root, &rel_fs) {
+                    return Ok(std::fs::read(candidate)?);
                 }
             }
         }
@@ -388,6 +387,18 @@ impl VirtualFileSystem {
             });
 
         chunk_results.into_iter().flatten().collect()
+    }
+}
+
+fn resolve_loose_file(root: &Path, rel: &str) -> Option<PathBuf> {
+    let canonical_root = root.canonicalize().ok()?;
+    let candidate = root.join(rel).canonicalize().ok()?;
+    // Lexical traversal is rejected before this helper; canonical containment also
+    // blocks symlinks inside a mod/gamedata tree from escaping the mounted root.
+    if candidate.starts_with(&canonical_root) && candidate.is_file() {
+        Some(candidate)
+    } else {
+        None
     }
 }
 
@@ -696,6 +707,35 @@ mod tests {
 
         drop(vfs);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loose_mount_symlinks_cannot_escape_the_mounted_root() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_dir("symlink_escape");
+        let outside = temp_dir("symlink_target");
+        std::fs::write(outside.join("secret.ltx"), b"outside").unwrap();
+        symlink(&outside, root.join("linked")).unwrap();
+
+        let mut vfs = VirtualFileSystem::new();
+        vfs.mount_loose_dir(&root);
+        assert!(matches!(
+            vfs.resolve("linked/secret.ltx"),
+            Err(VfsError::FileNotFound)
+        ));
+        assert!(matches!(
+            vfs.read_bytes("linked/secret.ltx"),
+            Err(VfsError::FileNotFound)
+        ));
+        assert!(matches!(
+            vfs.file_size("linked/secret.ltx"),
+            Err(VfsError::FileNotFound)
+        ));
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]
