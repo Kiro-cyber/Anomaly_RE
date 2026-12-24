@@ -27,6 +27,10 @@ use windows::Win32::Graphics::Dxgi::{
 
 pub const FRAME_BUFFER_COUNT: usize = 3;
 
+fn required_bindless_caps_supported(sm66: bool, binding_tier: u32, heap_tier: u32) -> bool {
+    sm66 && binding_tier >= 3 && heap_tier >= 2
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct DeviceCaps {
     pub max_feature_level: D3D_FEATURE_LEVEL,
@@ -139,13 +143,24 @@ impl Dx12DeviceContext {
             && sm_feature.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0;
 
         let mut options_feature = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
-        let _ = unsafe {
+        unsafe {
             device.CheckFeatureSupport(
                 D3D12_FEATURE_D3D12_OPTIONS,
                 &mut options_feature as *mut _ as *mut _,
                 std::mem::size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS>() as u32,
-            )
-        };
+            )?;
+        }
+
+        // The renderer's SM 6.6 shaders use ResourceDescriptorHeap directly.
+        // Do not silently construct a renderer on adapters that can create a
+        // D3D12 device but cannot execute the project's bindless pipelines.
+        if !required_bindless_caps_supported(
+            sm_supported,
+            options_feature.ResourceBindingTier.0,
+            options_feature.ResourceHeapTier.0,
+        ) {
+            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+        }
 
         let caps = DeviceCaps {
             max_feature_level: achieved_level,
@@ -230,6 +245,14 @@ impl Dx12DeviceContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bindless_renderer_requires_sm66_binding_tier3_and_heap_tier2() {
+        assert!(required_bindless_caps_supported(true, 3, 2));
+        assert!(!required_bindless_caps_supported(false, 3, 2));
+        assert!(!required_bindless_caps_supported(true, 2, 2));
+        assert!(!required_bindless_caps_supported(true, 3, 1));
+    }
 
     #[test]
     fn test_dx12_device_context_creation() {
