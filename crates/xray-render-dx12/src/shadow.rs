@@ -61,6 +61,9 @@ fn valid_atlas_plan(
             && slot.texel_clamp_uv_bounds.iter().all(|value| value.is_finite());
         let matrix_finite = slot.col_major_view_proj.iter().flatten().all(|value| value.is_finite())
             && slot.view_proj.iter().flatten().all(|value| value.is_finite());
+        let matrix_transpose_matches = (0..4).all(|row| (0..4).all(|column| {
+            (slot.col_major_view_proj[row][column] - slot.view_proj[column][row]).abs() <= 1e-5
+        }));
         let frustum_finite = slot.cull_frustum.planes.iter().all(|plane| {
             plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
         });
@@ -96,6 +99,7 @@ fn valid_atlas_plan(
             && max_u <= offset_u + scale_u
             && max_v <= offset_v + scale_v
             && matrix_finite
+            && matrix_transpose_matches
             && frustum_finite
     })
 }
@@ -632,6 +636,10 @@ mod dimension_tests {
         let mut invalid_matrix = plan.clone();
         invalid_matrix.slots[0].col_major_view_proj[0][0] = f32::INFINITY;
         assert!(!valid_atlas_plan(&invalid_matrix, 192, 64, 64, CsmAtlasPacking::Row3x1));
+
+        let mut mismatched_matrix = plan.clone();
+        mismatched_matrix.slots[0].col_major_view_proj[0][1] = 4.0;
+        assert!(!valid_atlas_plan(&mismatched_matrix, 192, 64, 64, CsmAtlasPacking::Row3x1));
 
         let mut mismatched_split = plan.clone();
         mismatched_split.slots[1].split_distance = 1.0;
