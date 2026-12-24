@@ -394,6 +394,15 @@ fn classify_section_meta(section: &str) -> SectionItemMeta {
     }
 }
 
+#[inline]
+fn sanitize_condition(condition: f32) -> f32 {
+    if condition.is_finite() {
+        condition.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
 fn inventory_picker_enabled(script: &str) -> bool {
     script.lines().find_map(|line| {
         let line = line.split("--").next()?;
@@ -515,7 +524,7 @@ impl InventoryItem {
             grid_size: meta.grid_size,
             grid_pos: None,
             equipped_slot,
-            condition: (scoc.condition as f32).clamp(0.0, 1.0),
+            condition: sanitize_condition(scoc.condition as f32),
             has_upgrades: false,
             remaining_uses: resolved_uses,
             quantity: scoc.quantity.unwrap_or(1).max(1) as u32,
@@ -534,7 +543,7 @@ impl InventoryItem {
             .unwrap_or_else(|| ScocInventoryItem::new(self.section.clone(), f64::from(self.condition)));
         out.id = self.source_id.or(Some(self.uid as i64));
         out.section = self.section.clone();
-        out.condition = f64::from(self.condition.clamp(0.0, 1.0));
+        out.condition = f64::from(sanitize_condition(self.condition));
         out.remaining_uses = self.remaining_uses;
         out.quantity = Some(i64::from(self.quantity));
         out.ammo_elapsed = self.ammo_elapsed;
@@ -1760,11 +1769,11 @@ impl InventoryManager {
                 }
                 match &source.payload {
                     ScopAlifePayload::InventoryItem(saved) => {
-                        item.condition = saved.condition.clamp(0.0, 1.0);
+                        item.condition = sanitize_condition(saved.condition);
                         item.has_upgrades = !saved.upgrades.is_empty();
                     }
                     ScopAlifePayload::Weapon(saved) => {
-                        item.condition = saved.item.condition.clamp(0.0, 1.0);
+                        item.condition = sanitize_condition(saved.item.condition);
                         item.has_upgrades = !saved.item.upgrades.is_empty();
                         item.ammo_elapsed = Some(i64::from(saved.ammo_elapsed));
                         item.ammo_type = Some(i64::from(saved.ammo_type));
@@ -1989,7 +1998,7 @@ impl InventoryManager {
                 }
                 match &ent.payload {
                     ScopAlifePayload::Weapon(weapon) => {
-                        item.condition = weapon.item.condition.clamp(0.0, 1.0);
+                        item.condition = sanitize_condition(weapon.item.condition);
                         item.has_upgrades = !weapon.item.upgrades.is_empty();
                         item.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
                         item.ammo_type = Some(i64::from(weapon.ammo_type));
@@ -3798,6 +3807,48 @@ mod tests {
         assert_eq!(inv.item(uid).unwrap().ammo_elapsed, Some(7));
         let peer = inv.export_to_scoc().extract_peer_state();
         assert_eq!(peer.inventory[0].ammo_elapsed, Some(7));
+    }
+
+    #[test]
+    fn non_finite_saved_conditions_are_sanitized_before_use_and_export() {
+        let mut raw = ScocInventoryItem::new("medkit_army", f64::NAN);
+        raw.remaining_uses = Some(2);
+        let item = InventoryItem::from_scoc_item(1, &raw, &BTreeMap::new());
+        assert_eq!(item.condition, 1.0);
+        assert_eq!(item.to_scoc_item().condition, 1.0);
+
+        let mut saved = inventory_scop_entity(57, f32::NAN, 2);
+        if let ScopAlifePayload::InventoryItem(state) = &mut saved.payload {
+            state.condition = f32::NAN;
+        }
+        saved.spawn.parent_id = 0;
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+        let mut inventory = InventoryManager::new();
+        inventory.hydrate_from_alife(&alife, None);
+        let item = inventory.items.iter().find(|item| item.source_id == Some(57)).unwrap();
+        assert_eq!(item.condition, 1.0);
     }
 
     #[test]
