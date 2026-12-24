@@ -152,6 +152,20 @@ impl SoundEnvironment {
             env.density = cur.read_f32()?;
         }
 
+        let numeric = [
+            env.room, env.room_hf, env.room_rolloff_factor, env.decay_time,
+            env.decay_hf_ratio, env.reflections, env.reflections_delay, env.reverb,
+            env.reverb_delay, env.environment_size, env.environment_diffusion,
+            env.air_absorption_hf, env.room_lf, env.reflections_pan, env.reverb_pan,
+            env.echo_time, env.echo_depth, env.decay_lf_ratio, env.modulation_time,
+            env.modulation_depth, env.hf_reference, env.lf_reference, env.density,
+        ];
+        if numeric.iter().any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "sound environment contains non-finite parameters",
+            ));
+        }
+
         Ok(env)
     }
 
@@ -1006,6 +1020,26 @@ mod tests {
 #[cfg(test)]
 mod sound_geometry_safety_tests {
     use super::*;
+
+    #[test]
+    fn rejects_non_finite_sound_environment_parameters() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&SDEF_ENV_VERSION.to_le_bytes());
+        bytes.extend_from_slice(b"bad_environment\\0");
+        bytes.extend_from_slice(&f32::NAN.to_le_bytes()); // room
+        bytes.extend_from_slice(&0.0f32.to_le_bytes()); // room HF
+        for value in [0.0f32; 10] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // environment id
+
+        assert!(matches!(
+            SoundEnvironment::parse(&bytes),
+            Err(FormatError::InvalidValue(
+                "sound environment contains non-finite parameters"
+            ))
+        ));
+    }
 
     #[test]
     fn rejects_non_finite_sound_occlusion_geometry() {
