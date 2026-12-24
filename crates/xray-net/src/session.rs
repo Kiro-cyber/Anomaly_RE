@@ -10,11 +10,15 @@ use crate::protocol::{
     LevelChangeNotice, PacketHeader, PacketType,
 };
 use crate::reliability::ReliabilityTracker;
+use crate::transport::{TransportConfig, UdpTransport};
 
 fn ack_flags(base: u8, tracker: &ReliabilityTracker) -> u8 {
-    if tracker.has_received_packets() { base | flags::ACK_VALID } else { base }
+    if tracker.has_received_packets() {
+        base | flags::ACK_VALID
+    } else {
+        base
+    }
 }
-use crate::transport::{TransportConfig, UdpTransport};
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
 pub const TIMEOUT_THRESHOLD: Duration = Duration::from_secs(5);
