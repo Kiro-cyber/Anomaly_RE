@@ -3724,6 +3724,48 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn fallback_scop_inventory_load_preserves_condition_and_upgrades() {
+        let alife_state = xray_formats::spawns::AlifeObjectState {
+            game_vertex_id: 0,
+            distance: 0.0,
+            direct_control: true,
+            level_vertex_id: 0,
+            flags: 0,
+            custom_data: String::new(),
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            spawn_story_id: xray_formats::spawns::INVALID_STORY_ID,
+            subclass_payload: Vec::new(),
+        };
+        let mut item_entity = ScopAlifeEntity::new(
+            52,
+            "medkit_army",
+            "medkit_world",
+            [0.0; 3],
+            [0.0; 3],
+            ScopAlifePayload::InventoryItem(xray_formats::spawns::AlifeInventoryItemState {
+                base: xray_formats::spawns::AlifeDynamicVisualState {
+                    alife: alife_state,
+                    visual: xray_formats::spawns::ServerVisualState::default(),
+                    trailing: Vec::new(),
+                },
+                condition: 0.42,
+                upgrades: vec!["upgrade_saved".to_string()],
+                trailing: Vec::new(),
+            }),
+        );
+        item_entity.spawn.parent_id = 0;
+        let mut save = ScopSaveFile::default();
+        save.entities.push(item_entity);
+
+        let mut inv = InventoryManager::new();
+        inv.load_from_scop(&save);
+
+        assert_eq!(inv.items.len(), 1);
+        assert!((inv.items[0].condition - 0.42).abs() < 0.001);
+        assert!(inv.items[0].has_upgrades);
+    }
+
     fn consuming_last_use_removes_owned_alife_item() {
         let mut inv = InventoryManager::new();
         let uid = inv.add_item("medkit_army");
