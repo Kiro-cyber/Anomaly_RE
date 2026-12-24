@@ -76,9 +76,16 @@ fn normalize_virtual_segments(raw: &str) -> Result<Vec<String>, VfsError> {
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".." {
+        // Windows normalizes trailing spaces and dots in path components.
+        // Reject those spellings of parent traversal before they reach disk I/O.
+        if part.trim_end_matches(|ch| ch == ' ' || ch == '.') == ".." {
             return Err(VfsError::InvalidPath(format!(
                 "path traversal '..' is not allowed: '{raw}'"
+            )));
+        }
+        if part.contains('\0') || part.contains(':') {
+            return Err(VfsError::InvalidPath(format!(
+                "invalid path component in '{raw}'"
             )));
         }
         segments.push(part.to_ascii_lowercase());
@@ -586,6 +593,16 @@ mod tests {
     }
 
     #[test]
+    fn test_path_normalization_rejects_windows_traversal_and_drive_components() {
+        for path in [".. \\outside.ltx", ".. .\\outside.ltx", "C:\\outside.ltx", "configs\\bad:name.ltx"] {
+            assert!(normalize_virtual_path(path).is_err(), "accepted {path}");
+        }
+        assert_eq!(
+            normalize_virtual_path("configs\\system.ltx").unwrap(),
+            "configs\\system.ltx"
+        );
+    }
+
     fn test_path_normalization_aliases_and_traversal_guard() {
         assert_eq!(
             normalize_virtual_path("$game_textures$/ui//cursor_cross.dds").unwrap(),
