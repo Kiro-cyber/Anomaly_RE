@@ -148,13 +148,14 @@ fn wasapi_worker_thread(
     // Initialize MTA COM apartment strictly on the worker thread so Win32 STA threads remain untouched.
     let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let com_initialized = hr.is_ok();
+    if !com_initialized {
+        let _ = init_tx.send(Err(format!("CoInitializeEx(MTA) failed: {hr:?}")));
+        return;
+    }
 
     let setup = unsafe { setup_wasapi_client(sample_rate) };
     let (client, render_client, buffer_frames) = match setup {
-        Ok(res) => {
-            let _ = init_tx.send(Ok(sample_rate));
-            res
-        }
+        Ok(res) => res
         Err(err) => {
             let _ = init_tx.send(Err(err));
             if com_initialized {
@@ -181,12 +182,13 @@ fn wasapi_worker_thread(
         }
     }
 
-    if unsafe { client.Start() }.is_err() {
-        if com_initialized {
-            unsafe { CoUninitialize() };
-        }
+    if let Err(error) = unsafe { client.Start() } {
+        let _ = init_tx.send(Err(format!("IAudioClient::Start failed: {error}")));
+        unsafe { CoUninitialize() };
         return;
     }
+    // Report startup only after the endpoint has actually entered the running state.
+    let _ = init_tx.send(Ok(sample_rate));
 
     while !stop_flag.load(Ordering::Acquire) {
         let padding = match unsafe { client.GetCurrentPadding() } {
