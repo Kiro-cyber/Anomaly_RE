@@ -455,28 +455,34 @@ impl AlifeManager {
         let nickname = nickname.into();
         let peer_state = scoc.extract_peer_state();
 
-        // Reuse existing avatar entity if this co-op slot reconnects.
-        if let Some((&existing_id, _)) = self
+        // Reuse an existing avatar only while its entity still belongs to this peer slot.
+        if let Some(existing_id) = self
             .remote_peers
             .iter()
-            .find(|(_, p)| p.slot == slot)
+            .find_map(|(&id, peer)| (peer.slot == slot).then_some(id))
         {
-            if let Some(avatar) = self.remote_peers.get_mut(&existing_id) {
-                avatar.nickname = nickname.clone();
-                avatar.lan_id = lan_id;
-                avatar.peer_state = peer_state.clone();
-                avatar.last_sync_tick = self.tick;
+            let entity_matches_slot = self.entities.get(&existing_id).is_some_and(|entity| {
+                matches!(entity.role, EntityRole::RemotePeerActor { slot: existing_slot, .. } if existing_slot == slot)
+            });
+            if entity_matches_slot {
+                if let Some(avatar) = self.remote_peers.get_mut(&existing_id) {
+                    avatar.nickname = nickname.clone();
+                    avatar.lan_id = lan_id;
+                    avatar.peer_state = peer_state.clone();
+                    avatar.last_sync_tick = self.tick;
+                }
+                if let Some(entity) = self.entities.get_mut(&existing_id) {
+                    entity.name = nickname.clone();
+                    entity.role = EntityRole::RemotePeerActor {
+                        slot,
+                        nickname,
+                    };
+                    entity.visual_name = peer_state.head_tbl.visual.clone();
+                    entity.online = true;
+                }
+                return existing_id;
             }
-            if let Some(ent) = self.entities.get_mut(&existing_id) {
-                ent.name = nickname.clone();
-                ent.role = EntityRole::RemotePeerActor {
-                    slot,
-                    nickname,
-                };
-                ent.visual_name = peer_state.head_tbl.visual.clone();
-                ent.online = true;
-            }
-            return existing_id;
+            self.remote_peers.remove(&existing_id);
         }
 
         let Some(entity_id) = self.allocate_entity_id() else {
@@ -795,6 +801,35 @@ mod tests {
             dirty_net_sync: false,
             source_scop: None,
         }
+    }
+
+    #[test]
+    fn reconnect_replaces_stale_remote_peer_index() {
+        let mut manager = AlifeManager::default();
+        let stale_id = 77;
+        manager.remote_peers.insert(stale_id, RemotePeerAvatar {
+            slot: 1,
+            entity_id: stale_id,
+            nickname: "stale".to_string(),
+            lan_id: 1,
+            peer_state: ScocPeerState::default(),
+            position: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            velocity: [0.0; 3],
+            health: 1.0,
+            anim_state: 0,
+            weapon_state: 0,
+            last_sync_tick: 0,
+        });
+        let scoc = ScocFile::from_peer_state(&ScocPeerState::default());
+
+        let new_id = manager.attach_peer_scoc(1, "reconnected", 2, &scoc);
+
+        assert_ne!(new_id, stale_id);
+        assert!(manager.entity(new_id).is_some());
+        assert!(!manager.remote_peers.contains_key(&stale_id));
+        assert_eq!(manager.remote_peers.get(&new_id).unwrap().entity_id, new_id);
     }
 
     #[test]
