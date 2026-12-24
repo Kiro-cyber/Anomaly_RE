@@ -112,7 +112,7 @@ impl Dx12Renderer {
             D3D12_COMMAND_LIST_TYPE_DIRECT,
         )?;
         let pipeline_mgr = PipelineManager::new(&device_ctx.device)?;
-        let bindless_allocator = BindlessIndexAllocator::new(100_000);
+        let bindless_allocator = BindlessIndexAllocator::new(crate::bindless::RENDERER_BINDLESS_CAPACITY);
         let transient_heap = TransientHeapManager::new(&device_ctx.device, 128 * 1024 * 1024)?; // 128 MB
 
         let bindless_heap: windows::Win32::Graphics::Direct3D12::ID3D12DescriptorHeap = unsafe {
