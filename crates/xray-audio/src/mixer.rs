@@ -249,6 +249,7 @@ impl SpatialAudioMixer {
                 .get(&voice.category)
                 .copied()
                 .unwrap_or(1.0);
+            let cat_vol = finite_volume(cat_vol);
             let gains = compute_spatial_gains(listener, &voice.emitter, som);
             voice.target_left_gain = gains.left_gain * cat_vol * master;
             voice.target_right_gain = gains.right_gain * cat_vol * master;
