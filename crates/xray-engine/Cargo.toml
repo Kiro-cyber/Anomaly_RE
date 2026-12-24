@@ -13,7 +13,6 @@ xray-vfs = { path = "../xray-vfs" }
 xray-formats = { path = "../xray-formats" }
 xray-render-api = { path = "../xray-render-api" }
 xray-render-dx12 = { path = "../xray-render-dx12" }
-xray-render-dx11 = { path = "../xray-render-dx11" }
 xray-net = { path = "../xray-net" }
 xray-audio = { path = "../xray-audio" }
 xray-scripting = { path = "../xray-scripting" }
