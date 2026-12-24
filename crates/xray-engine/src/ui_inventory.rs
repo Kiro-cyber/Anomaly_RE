@@ -2039,6 +2039,9 @@ impl InventoryManager {
         let mut item = InventoryItem::from_section(uid, section);
         self.apply_item_metadata(&mut item);
         item.grid_pos = self.place_in_bag(&item);
+        if item.category == ItemCategory::Ammo {
+            self.hud_sync_dirty = true;
+        }
         self.items.push(item);
         uid
     }
@@ -3970,6 +3973,50 @@ mod tests {
         let exported = inv.export_to_scoc();
         let peer = exported.extract_peer_state();
         assert_eq!(peer.item_remaining_uses.get(&4001), Some(&2));
+    }
+
+    #[test]
+    fn reload_reserve_comes_from_ammo_boxes_and_consumes_partial_boxes() {
+        use xray_core::ltx_loader::LoadedLtxSource;
+
+        let mut inventory = InventoryManager::new();
+        inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "weapons.ltx".to_owned(),
+            depth: 0,
+            text: "[wpn_ak74]\\nammo_class = ammo_545x39_fmj\\n[ammo_545x39_fmj]\\nclass = AMMO\\nbox_size = 30\\ninv_weight = 0.6\\n".to_owned(),
+        }])));
+        let weapon_uid = inventory.add_item("wpn_ak74");
+        let ammo_uid = inventory.add_item("ammo_545x39_fmj");
+        inventory.item_mut(ammo_uid).unwrap().quantity = 2;
+
+        let mut hud = HudWeaponController::default();
+        assert!(inventory.equip_item(
+            weapon_uid,
+            EquipmentSlot::PrimaryWeapon,
+            Some(&mut hud),
+            None,
+        ));
+        assert_eq!(hud.slots[2].reserve_ammo, 60);
+
+        // A 25-round reload leaves five rounds in one box and one untouched box.
+        hud.slots[2].ammo_in_clip = 30;
+        hud.slots[2].reserve_ammo = 35;
+        hud.state = WeaponState::Idle;
+        inventory.sync_weapon_ammo_from_hud(&hud, None);
+
+        assert_eq!(inventory.reserve_ammo_for_weapon(inventory.item(weapon_uid).unwrap()), 35);
+        let ammo_items: Vec<_> = inventory.items.iter()
+            .filter(|item| item.section == "ammo_545x39_fmj")
+            .collect();
+        assert_eq!(ammo_items.len(), 2);
+        assert!(ammo_items.iter().any(|item| item.ammo_elapsed == Some(5) && item.quantity == 1));
+        assert!(ammo_items.iter().any(|item| item.ammo_elapsed == Some(30) && item.quantity == 1));
+
+        // A further 35-round reload empties both boxes completely.
+        hud.slots[2].reserve_ammo = 0;
+        inventory.sync_weapon_ammo_from_hud(&hud, None);
+        assert_eq!(inventory.reserve_ammo_for_weapon(inventory.item(weapon_uid).unwrap()), 0);
+        assert!(!inventory.items.iter().any(|item| item.section == "ammo_545x39_fmj"));
     }
 
     #[test]
