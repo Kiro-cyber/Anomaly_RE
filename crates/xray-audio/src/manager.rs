@@ -509,7 +509,7 @@ impl AudioManager {
         self.air_time_sec = 0.0;
 
         if just_landed {
-            self.landings_triggered += 1;
+            self.landings_triggered = self.landings_triggered.saturating_add(1);
             self.footstep_distance_m = 0.0;
             let impact_gain = (0.55 + air_dur * 0.7).clamp(0.5, 1.2);
             return Some(self.trigger_footstep_on_surface(
@@ -550,7 +550,7 @@ impl AudioManager {
             } else {
                 1.03
             };
-            self.step_parity += 1;
+            self.step_parity = self.step_parity.wrapping_add(1);
             return Some(self.trigger_footstep_on_surface(
                 surface,
                 &pair_sounds,
@@ -595,7 +595,7 @@ impl AudioManager {
         emitter.pitch = pitch;
         emitter.occlusion_enabled = false;
 
-        self.footsteps_triggered += 1;
+        self.footsteps_triggered = self.footsteps_triggered.saturating_add(1);
         self.last_footstep_surface = Some(surface);
         self.play_clip_internal(clip, AudioCategory::Footstep, emitter, false)
     }
@@ -686,7 +686,7 @@ impl AudioManager {
             emitter.max_dist = max_dist.max(450.0);
             emitter.gain = 1.05;
             emitter.occlusion_enabled = false;
-            self.thunder_triggered += 1;
+            self.thunder_triggered = self.thunder_triggered.saturating_add(1);
             self.play_clip_internal(clip, AudioCategory::Weather, emitter, false);
         }
     }
@@ -847,7 +847,7 @@ impl AudioManager {
         emitter.max_dist = emitter.max_dist.max(120.0);
         emitter.gain = 1.1;
 
-        self.weapon_sounds_triggered += 1;
+        self.weapon_sounds_triggered = self.weapon_sounds_triggered.saturating_add(1);
         self.play_clip_internal(clip, AudioCategory::Weapon, emitter, false)
     }
 
@@ -880,7 +880,7 @@ impl AudioManager {
         emitter.max_dist = emitter.max_dist.max(45.0);
         emitter.gain = 0.85;
 
-        self.bullet_impacts_triggered += 1;
+        self.bullet_impacts_triggered = self.bullet_impacts_triggered.saturating_add(1);
         self.play_clip_internal(clip, AudioCategory::Sfx, emitter, false)
     }
 
@@ -921,7 +921,7 @@ impl AudioManager {
         paths.rotate_left(start);
         let clip = paths.iter().find_map(|path| self.load_clip_from_vfs(path))?;
         let emitter = AudioEmitter3D::from_xray_params(hit_pos, &clip.xray_params);
-        self.bullet_impacts_triggered += 1;
+        self.bullet_impacts_triggered = self.bullet_impacts_triggered.saturating_add(1);
         Some(self.play_clip_internal(clip, AudioCategory::Sfx, emitter, false))
     }
 
@@ -939,7 +939,7 @@ impl AudioManager {
             attenuation: AttenuationModel::None,
             ..Default::default()
         };
-        self.ui_sounds_triggered += 1;
+        self.ui_sounds_triggered = self.ui_sounds_triggered.saturating_add(1);
         self.play_clip_internal(clip, AudioCategory::Interface, emitter, false)
     }
 
@@ -957,7 +957,7 @@ impl AudioManager {
             attenuation: AttenuationModel::None,
             ..Default::default()
         };
-        self.ui_sounds_triggered += 1;
+        self.ui_sounds_triggered = self.ui_sounds_triggered.saturating_add(1);
         self.play_clip_internal(clip, AudioCategory::Interface, emitter, false)
     }
 
@@ -975,7 +975,7 @@ impl AudioManager {
             attenuation: AttenuationModel::None,
             ..Default::default()
         };
-        self.ui_sounds_triggered += 1;
+        self.ui_sounds_triggered = self.ui_sounds_triggered.saturating_add(1);
         self.play_clip_internal(clip, AudioCategory::Interface, emitter, false)
     }
 
@@ -993,7 +993,7 @@ impl AudioManager {
             attenuation: AttenuationModel::None,
             ..Default::default()
         };
-        self.item_sounds_triggered += 1;
+        self.item_sounds_triggered = self.item_sounds_triggered.saturating_add(1);
         self.play_clip_internal(clip, AudioCategory::Sfx, emitter, false)
     }
 
@@ -1023,7 +1023,7 @@ impl AudioManager {
             attenuation: AttenuationModel::None,
             ..Default::default()
         };
-        self.item_sounds_triggered += 1;
+        self.item_sounds_triggered = self.item_sounds_triggered.saturating_add(1);
         self.play_clip_internal(clip, AudioCategory::Sfx, emitter, false)
     }
 }
