@@ -2482,6 +2482,10 @@ impl InventoryManager {
                         inventory_reserve - hud_reserve,
                         alife.as_deref_mut(),
                     );
+                    if self.reserve_ammo_for_weapon(&weapon_item) < inventory_reserve {
+                        // Other equipped weapons may share this ammo class; refresh every HUD reserve next frame.
+                        self.hud_sync_dirty = true;
+                    }
                 }
             }
             let uid = weapon_item.uid;
