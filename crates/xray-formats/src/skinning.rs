@@ -2089,7 +2089,16 @@ mod tests {
             model_transforms: vec![XRAY_IDENTITY_MATRIX],
             render_transforms: vec![world],
         };
-        assert!(palette.render_transforms[0].iter().flatten().any(|value| !value.is_finite()));
+        let vertex = crate::ogf::VertBoned1W {
+            position: [1.0, 0.0, 0.0],
+            normal: [0.0, 1.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+            binormal: [0.0, 0.0, 1.0],
+            u: 0.0,
+            v: 0.0,
+            matrix: 0,
+        };
+        assert!(skin_vertices(&OgfVertices::Skinned1W(vec![vertex]), &palette).is_err());
     }
 
     #[test]
