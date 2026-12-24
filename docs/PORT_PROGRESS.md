@@ -11,17 +11,16 @@
 |---------|--------|
 | `anm_shots` / `anm_reload` / `anm_hide` | done |
 | Aim rotation on root path | done |
-| `ScriptLayer` / `ScriptLayerStack` foundation | done |
+| `ScriptLayer` / `ScriptLayerStack` | done (control plane) |
 | Hand IK / full script animator | open |
-| HUD lighting beyond muzzle flash | open |
 
 ### Net CLI (`main_net_cli.patch`)
 | Flag | Status |
 |------|--------|
 | `--host-ipv6` | done |
 | `--stun-query [server]` | done |
+| `--relay-server [bind]` | done |
 | STUN in session connect | open |
-| XRRL relay CLI | open |
 
 ## Apply
 ```bash
