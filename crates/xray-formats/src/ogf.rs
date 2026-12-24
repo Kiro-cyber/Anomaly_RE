@@ -2362,6 +2362,16 @@ fn parse_header(data: &[u8]) -> Result<OgfHeader, FormatError> {
         center: cur.read_f32_3()?,
         radius: cur.read_f32()?,
     };
+    if bbox.min.into_iter().chain(bbox.max).chain(bsphere.center)
+        .any(|value| !value.is_finite())
+        || (0..3).any(|axis| bbox.min[axis] > bbox.max[axis])
+        || !bsphere.radius.is_finite()
+        || bsphere.radius < 0.0
+    {
+        return Err(FormatError::InvalidValue(
+            "OGF header contains invalid bounds or bounding sphere",
+        ));
+    }
     Ok(OgfHeader {
         format_version,
         visual_type,
@@ -4399,5 +4409,42 @@ mod tests {
         assert!((custom_p[2][2] - expected_m22).abs() < 1e-5);
         assert_eq!(custom_p[2][3], 1.0);
         assert!((custom_p[3][2] + crate::weather::R_VIEWPORT_NEAR * expected_m22).abs() < 1e-5);
+    }
+}
+
+
+#[cfg(test)]
+mod ogf_header_numeric_validation_tests {
+    use super::*;
+
+    fn header_bytes(min: [f32; 3], max: [f32; 3], center: [f32; 3], radius: f32) -> Vec<u8> {
+        let mut bytes = vec![OGF_FORMAT_VERSION, OgfVisualType::Normal as u8];
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        for value in min.into_iter().chain(max).chain(center).chain([radius]) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn rejects_non_finite_and_inverted_ogf_bounds() {
+        assert!(parse_header(&header_bytes(
+            [f32::NAN, 0.0, 0.0],
+            [1.0; 3],
+            [0.0; 3],
+            1.0,
+        )).is_err());
+        assert!(parse_header(&header_bytes(
+            [0.0; 3],
+            [1.0; 3],
+            [0.0; 3],
+            f32::INFINITY,
+        )).is_err());
+        assert!(parse_header(&header_bytes(
+            [2.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [0.0; 3],
+            1.0,
+        )).is_err());
     }
 }
