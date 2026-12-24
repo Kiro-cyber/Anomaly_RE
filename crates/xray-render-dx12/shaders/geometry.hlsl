@@ -18,6 +18,7 @@ cbuffer cb_draw : register(b1)
     uint custom_param1; // shadow_transform_index
     uint custom_param2;
     uint custom_param3;
+    float4 base_color;
 };
 
 cbuffer GBufferSurfaceConstants : register(b2)
@@ -303,7 +304,7 @@ float4 ps_main(PSInput input) : SV_Target0
 
     if (albedo_index != 0xFFFFFFFF)
     {
-        float4 albedo = g_textures[NonUniformResourceIndex(albedo_index)].Sample(g_sampler, input.uv);
+        float4 albedo = g_textures[NonUniformResourceIndex(albedo_index)].Sample(g_sampler, input.uv) * base_color;
         if (custom_param3 <= 255 && albedo.a <= (float) custom_param3 / 255.0)
             discard;
         if (normal_index != 0xFFFFFFFF || custom_param0 != 0xFFFFFFFF || num_lights > 0)
@@ -330,7 +331,7 @@ float4 ps_hud_model_lq(PSInput input) : SV_Target0
     if (padding[0].y < 1.0 || albedo_index == 0xFFFFFFFF)
         return ps_main(input);
 
-    float4 albedo = g_textures[NonUniformResourceIndex(albedo_index)].Sample(g_sampler, input.uv);
+    float4 albedo = g_textures[NonUniformResourceIndex(albedo_index)].Sample(g_sampler, input.uv) * base_color;
     if (custom_param3 <= 255 && albedo.a <= (float)custom_param3 / 255.0)
         discard;
     return float4(albedo.rgb * input.model_light, albedo.a);
@@ -445,7 +446,7 @@ GBufferOutput ps_level_gbuffer(PSInput input)
 
 float4 ps_level_forward(PSInput input) : SV_Target0
 {
-    float4 base = g_textures[NonUniformResourceIndex(albedo_index)].Sample(g_sampler, input.uv);
+    float4 base = g_textures[NonUniformResourceIndex(albedo_index)].Sample(g_sampler, input.uv) * base_color;
     if (base.a <= (float)surface_alpha_ref / 255.0)
         discard;
 
