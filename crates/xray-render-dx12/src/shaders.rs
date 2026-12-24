@@ -190,7 +190,14 @@ impl ShaderCompiler {
 
         cmd.arg("-Fo").arg(&out_file).arg(&in_file);
 
-        let output = cmd.output().map_err(|e| ShaderError::IoError(format!("Failed to execute dxc.exe: {}", e)))?;
+        let output = match cmd.output() {
+            Ok(output) => output,
+            Err(error) => {
+                let _ = std::fs::remove_file(&in_file);
+                let _ = std::fs::remove_file(&out_file);
+                return Err(ShaderError::IoError(format!("Failed to execute dxc.exe: {}", error)));
+            }
+        };
 
         let _ = std::fs::remove_file(&in_file);
 
@@ -205,6 +212,11 @@ impl ShaderCompiler {
         let bytecode = std::fs::read(&out_file)
             .map_err(|e| ShaderError::IoError(format!("Failed to read compiled CSO: {}", e)))?;
         let _ = std::fs::remove_file(&out_file);
+        if !valid_shader_bytecode(&bytecode) {
+            return Err(ShaderError::CompilationFailed(
+                "DXC produced an empty or invalid DXBC/DXIL container".to_string(),
+            ));
+        }
 
         Ok(bytecode)
     }
