@@ -1498,3 +1498,30 @@ mod tests {
         assert!((left_uv[0] - right_uv[0] - 0.005).abs() < 1e-5);
     }
 }
+
+
+#[cfg(test)]
+mod envelope_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_binary_and_ascii_envelope_keys() {
+        let mut load1 = Vec::new();
+        load1.extend_from_slice(&f32::NAN.to_le_bytes());
+        load1.extend_from_slice(&0.0f32.to_le_bytes());
+        load1.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..7 {
+            load1.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        assert!(EnvelopeKey::read_load1(&mut ByteCursor::new(&load1)).is_err());
+
+        let mut load2 = Vec::new();
+        load2.extend_from_slice(&f32::INFINITY.to_le_bytes());
+        load2.extend_from_slice(&0.0f32.to_le_bytes());
+        load2.push(0);
+        assert!(EnvelopeKey::read_load2(&mut ByteCursor::new(&load2)).is_err());
+
+        let ascii = "{ Envelope\n1\nKey NaN 0 0 0 0 0 0 0 0\nBehaviors 0 0\n}\n";
+        assert!(Envelope::parse_ascii(ascii).is_err());
+    }
+}
