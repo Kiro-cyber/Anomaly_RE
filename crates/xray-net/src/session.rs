@@ -98,6 +98,11 @@ impl HostSession {
         while let Some((header, payload, addr)) = self.transport.poll_packet()? {
             match header.packet_type {
                 PacketType::ConnectRequest => {
+                    // A host session supports one peer. Do not let a new endpoint
+                    // replace an already connected peer by sending another request.
+                    if self.peer.as_ref().is_some_and(|peer| peer.endpoint != addr) {
+                        continue;
+                    }
                     if let Ok(req) = ConnectRequest::read_from(payload) {
                         if req.protocol_version != crate::protocol::PROTOCOL_VERSION {
                             continue;
@@ -136,7 +141,11 @@ impl HostSession {
                     if let Ok(challenge) = ConnectChallenge::read_from(payload) {
                         if challenge.cookie == self.expected_cookie {
                             if let Some(peer) = &mut self.peer {
-                                peer.endpoint = addr;
+                                // The challenge response must come from the endpoint
+                                // that issued the accepted connection request.
+                                if peer.endpoint != addr {
+                                    continue;
+                                }
                                 peer.last_seen = Instant::now();
 
                                 let (ack, ack_bits) = peer.reliability.generate_ack();
@@ -597,6 +606,54 @@ mod session_timing_tests {
         host.update().unwrap();
         client.update().unwrap();
         assert_eq!(client.reliability.pending_reliable_count(), 0);
+    }
+
+    #[test]
+    fn host_rejects_peer_replacement_and_off_endpoint_challenge() {
+        use std::net::UdpSocket;
+
+        let mut host = HostSession::new(0, false).expect("bind host");
+        let target = host.local_addr().expect("host address");
+        let first = UdpSocket::bind("127.0.0.1:0").expect("bind first peer");
+        let second = UdpSocket::bind("127.0.0.1:0").expect("bind second peer");
+
+        let mut request = Vec::new();
+        PacketHeader::new(PacketType::ConnectRequest, 0, 1, 0, 0).write_to(&mut request);
+        ConnectRequest {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            lan_id: 11,
+            nickname: "first".to_string(),
+        }
+        .write_to(&mut request);
+        first.send_to(&request, target).expect("first request");
+        host.update().expect("accept first peer");
+        let first_endpoint = first.local_addr().unwrap();
+        assert_eq!(host.peer.as_ref().unwrap().endpoint, first_endpoint);
+
+        let mut replacement = Vec::new();
+        PacketHeader::new(PacketType::ConnectRequest, 0, 2, 0, 0).write_to(&mut replacement);
+        ConnectRequest {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            lan_id: 22,
+            nickname: "second".to_string(),
+        }
+        .write_to(&mut replacement);
+        second.send_to(&replacement, target).expect("replacement request");
+
+        let mut forged_challenge = Vec::new();
+        PacketHeader::new(PacketType::ConnectChallenge, 0, 3, 0, 0)
+            .write_to(&mut forged_challenge);
+        ConnectChallenge {
+            cookie: host.expected_cookie,
+        }
+        .write_to(&mut forged_challenge);
+        second.send_to(&forged_challenge, target).expect("off-endpoint challenge");
+
+        host.update().expect("reject peer takeover");
+        let peer = host.peer.as_ref().expect("original peer remains");
+        assert_eq!(peer.endpoint, first_endpoint);
+        assert_eq!(peer.lan_id, 11);
+        assert_eq!(peer.nickname, "first");
     }
 
     #[test]
