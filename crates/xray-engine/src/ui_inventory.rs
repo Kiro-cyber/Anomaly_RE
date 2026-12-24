@@ -2036,9 +2036,17 @@ impl InventoryManager {
     }
 
     fn allocate_uid(&mut self) -> u64 {
-        let id = self.next_uid;
-        self.next_uid = self.next_uid.saturating_add(1);
-        id
+        let mut candidate = self.next_uid.clamp(1, i64::MAX as u64);
+        loop {
+            let source_collision = self.items.iter()
+                .any(|item| item.source_id == Some(candidate as i64));
+            let uid_collision = self.items.iter().any(|item| item.uid == candidate);
+            if !source_collision && !uid_collision {
+                self.next_uid = if candidate == i64::MAX as u64 { 1 } else { candidate + 1 };
+                return candidate;
+            }
+            candidate = if candidate == i64::MAX as u64 { 1 } else { candidate + 1 };
+        }
     }
 
     /// Add an item by section name into the first free 2D grid cell.
@@ -3999,6 +4007,21 @@ mod tests {
         let exported = inv.export_to_scoc();
         let peer = exported.extract_peer_state();
         assert_eq!(peer.item_remaining_uses.get(&4001), Some(&2));
+    }
+
+    #[test]
+    fn local_inventory_uid_skips_existing_scoc_source_ids() {
+        let mut inventory = InventoryManager::new();
+        let mut source_item = InventoryItem::from_section("medkit_army");
+        source_item.uid = 1;
+        source_item.source_id = Some(2);
+        inventory.items.push(source_item);
+        inventory.next_uid = 2;
+
+        let allocated = inventory.allocate_uid();
+        assert_ne!(allocated, 2);
+        assert!(inventory.items.iter().all(|item| item.uid != allocated));
+        assert!(inventory.items.iter().all(|item| item.source_id != Some(allocated as i64)));
     }
 
     #[test]
