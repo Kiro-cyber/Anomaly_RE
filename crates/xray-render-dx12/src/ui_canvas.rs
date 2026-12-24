@@ -293,6 +293,14 @@ fn valid_ui_geometry(rect: [f32; 4], color: [f32; 4]) -> bool {
     rect.iter().chain(color.iter()).all(|value| value.is_finite())
         && rect[2] >= 0.0
         && rect[3] >= 0.0
+        && (rect[0] + rect[2]).is_finite()
+        && (rect[1] + rect[3]).is_finite()
+}
+
+fn valid_ui_uv(uv: [f32; 4]) -> bool {
+    uv.iter().all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+        && uv[2] >= uv[0]
+        && uv[3] >= uv[1]
 }
 
 /// Immediate-mode 2D UI Canvas queue
@@ -364,7 +372,7 @@ impl UiCanvas {
         color: [f32; 4],
         flags: u32,
     ) {
-        if !valid_ui_geometry(rect, color) || !uv.iter().all(|value| value.is_finite()) {
+        if !valid_ui_geometry(rect, color) || !valid_ui_uv(uv) {
             return;
         }
         self.quads.push(GpuUiQuad {
@@ -474,6 +482,25 @@ impl UiCanvas {
 #[cfg(test)]
 mod tests {
     use super::UiCanvas;
+
+    #[test]
+    fn immediate_ui_rejects_overflowing_edges_and_out_of_range_uvs() {
+        let mut canvas = UiCanvas::new();
+        canvas.fill_rect([f32::MAX, 0.0, f32::MAX, 1.0], [1.0; 4]);
+        canvas.draw_textured_rect(
+            [0.0, 0.0, 10.0, 10.0],
+            [-0.1, 0.0, 1.0, 1.0],
+            super::DescriptorIndex(0),
+            [1.0; 4],
+        );
+        canvas.draw_textured_rect(
+            [0.0, 0.0, 10.0, 10.0],
+            [0.8, 0.0, 0.2, 1.0],
+            super::DescriptorIndex(0),
+            [1.0; 4],
+        );
+        assert!(canvas.is_empty());
+    }
 
     #[test]
     fn meter_bar_rejects_non_finite_input_without_queuing_gpu_quads() {
