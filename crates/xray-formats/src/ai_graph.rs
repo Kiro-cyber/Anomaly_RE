@@ -2732,8 +2732,27 @@ mod tests {
         };
 
         assert_eq!(graph.quantize_xz([0.0, 0.0, 0.0]), Some(0));
+        // Exercise the upper valid X/Z cell and an index larger than i32::MAX.
+        assert_eq!(
+            graph.quantize_xz([1.0, 0.0, 1.0]),
+            Some(i32::MAX as u32 + 2)
+        );
         assert_eq!(graph.quantize_xz([f32::NAN, 0.0, 0.0]), None);
         assert_eq!(graph.quantize_xz([0.0, 0.0, f32::INFINITY]), None);
+        // A mathematically valid coordinate whose flattened index exceeds u32 is rejected.
+        let overflowing = LevelGraph {
+            header: AiGraphHeader {
+                column_length: 3,
+                box_aabb: OgfBBox {
+                    min: [0.0, 0.0, 0.0],
+                    max: [2.0, 1.0, 0.0],
+                },
+                ..graph.header.clone()
+            },
+            vertices: Vec::new(),
+        };
+        assert_eq!(overflowing.quantize_xz([2.0, 0.0, 0.0]), None);
+        assert_eq!(graph.quantize_xz([2.0, 0.0, 0.0]), None);
     }
 
     #[test]
