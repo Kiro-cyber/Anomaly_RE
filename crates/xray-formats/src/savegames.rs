@@ -460,8 +460,14 @@ impl SaveObjectRecord {
     }
 
     pub fn encode_list(objects: &[Self]) -> Result<Vec<u8>, FormatError> {
-        let mut out = Vec::with_capacity(4 + objects.len() * 64);
-        out.extend_from_slice(&(objects.len() as u32).to_le_bytes());
+        let object_count = u32::try_from(objects.len())
+            .map_err(|_| FormatError::InvalidValue("save object count exceeds u32"))?;
+        let capacity = objects.len().checked_mul(64).and_then(|n| n.checked_add(4))
+            .ok_or(FormatError::InvalidValue("save object list size overflow"))?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(capacity)
+            .map_err(|_| FormatError::InvalidValue("save object list allocation failed"))?;
+        out.extend_from_slice(&object_count.to_le_bytes());
         for obj in objects {
             let spawn_bytes = obj.spawn.to_bytes();
             let spawn_len = u16::try_from(spawn_bytes.len())
