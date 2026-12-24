@@ -1752,14 +1752,32 @@ impl InventoryManager {
             item.source_id = Some(ent.id as i64);
             self.apply_item_metadata(&mut item);
             if let Some(source) = &ent.source_scop {
+                if let Some(uses) = source.eatable_item_remaining_uses() {
+                    item.remaining_uses = Some(i64::from(uses));
+                }
                 match &source.payload {
-                    ScopAlifePayload::InventoryItem(saved) => item.condition = saved.condition.clamp(0.0, 1.0),
+                    ScopAlifePayload::InventoryItem(saved) => {
+                        item.condition = saved.condition.clamp(0.0, 1.0);
+                        item.has_upgrades = !saved.upgrades.is_empty();
+                    }
                     ScopAlifePayload::Weapon(saved) => {
                         item.condition = saved.item.condition.clamp(0.0, 1.0);
+                        item.has_upgrades = !saved.item.upgrades.is_empty();
                         item.ammo_elapsed = Some(i64::from(saved.ammo_elapsed));
                         item.ammo_type = Some(i64::from(saved.ammo_type));
                     }
                     _ => {}
+                }
+                if item.category == ItemCategory::Ammo
+                    && let Ok(ammo) = AlifeItemAmmoState::parse(source.spawn.version, &source.spawn.state_payload)
+                {
+                    item.ammo_elapsed = Some(i64::from(ammo.ammo_left));
+                    if let Some(settings) = &self.item_settings {
+                        let box_size = settings.read_f32(&item.section, "box_size", 0.0);
+                        if box_size.is_finite() && box_size > 0.0 {
+                            item.weight_kg *= f32::from(ammo.ammo_left) / box_size;
+                        }
+                    }
                 }
             }
 
@@ -3859,6 +3877,43 @@ mod tests {
         assert_eq!(entity.parent_id, 0);
         assert!(!entity.online);
         assert!(entity.source_scop.is_some());
+    }
+
+    #[test]
+    fn alife_hydration_preserves_consumable_uses_and_upgrades() {
+        let mut saved = inventory_scop_entity(55, 0.67, 4);
+        saved.spawn.parent_id = 0;
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        });
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        let mut inventory = InventoryManager::new();
+        inventory.hydrate_from_alife(&alife, None);
+
+        let item = inventory.items.iter().find(|item| item.source_id == Some(55)).unwrap();
+        assert!((item.condition - 0.67).abs() < 0.001);
+        assert!(item.has_upgrades);
+        assert_eq!(item.remaining_uses, Some(4));
     }
 
     #[test]
