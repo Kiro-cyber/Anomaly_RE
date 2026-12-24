@@ -258,12 +258,21 @@ impl StalkerController {
         }
 
         // Normalize wish direction safely
-        let wish_len = world_wish_xz[0].hypot(world_wish_xz[1]);
-        let wish_xz = if wish_len > 1e-6 {
-            let inv = 1.0 / wish_len.max(1.0);
-            [world_wish_xz[0] * inv, world_wish_xz[1] * inv]
+        let wish_scale = world_wish_xz[0].abs().max(world_wish_xz[1].abs());
+        let wish_xz = if wish_scale > 1.0 {
+            let scaled = [
+                world_wish_xz[0] / wish_scale,
+                world_wish_xz[1] / wish_scale,
+            ];
+            let scaled_len = scaled[0].hypot(scaled[1]).max(1.0e-6);
+            [scaled[0] / scaled_len, scaled[1] / scaled_len]
         } else {
-            [0.0, 0.0]
+            let wish_len = world_wish_xz[0].hypot(world_wish_xz[1]);
+            if wish_len > 1.0 {
+                [world_wish_xz[0] / wish_len, world_wish_xz[1] / wish_len]
+            } else {
+                world_wish_xz
+            }
         };
 
         // Direct responsive Stalker horizontal velocity accumulation with light air preservation
@@ -872,6 +881,7 @@ mod tests {
 
         controller.step([f32::MAX, f32::MAX], 5.0, false, false, 1.0 / 60.0, None);
         assert!(controller.velocity.iter().all(|value| value.is_finite()));
+        assert!(controller.velocity[0] > 3.0 && controller.velocity[2] > 3.0);
         assert!(controller.feet_position.iter().all(|value| value.is_finite()));
 
         let stable_position = controller.feet_position;
