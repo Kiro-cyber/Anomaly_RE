@@ -278,10 +278,22 @@ impl SaveGameTime {
 
     pub fn parse(data: &[u8]) -> Result<Self, FormatError> {
         let mut cur = ByteCursor::new(data);
+        let game_time_ms = cur.read_u64()?;
+        let time_factor = cur.read_f32()?;
+        let normal_time_factor = cur.read_f32()?;
+        if !time_factor.is_finite()
+            || time_factor < 0.0
+            || !normal_time_factor.is_finite()
+            || normal_time_factor < 0.0
+        {
+            return Err(FormatError::InvalidValue(
+                "save game time factors must be finite and non-negative",
+            ));
+        }
         Ok(Self {
-            game_time_ms: cur.read_u64()?,
-            time_factor: cur.read_f32()?,
-            normal_time_factor: cur.read_f32()?,
+            game_time_ms,
+            time_factor,
+            normal_time_factor,
         })
     }
 
@@ -1266,5 +1278,28 @@ mod tests {
             parsed.registries.game_tasks.active_task_id,
             "esc_task_1"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod game_time_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_or_negative_time_factors() {
+        let mut time = SaveGameTime::default();
+        time.time_factor = f32::NAN;
+        assert!(SaveGameTime::parse(&time.to_bytes()).is_err());
+
+        time.time_factor = 10.0;
+        time.normal_time_factor = f32::INFINITY;
+        assert!(SaveGameTime::parse(&time.to_bytes()).is_err());
+
+        time.normal_time_factor = -1.0;
+        assert!(SaveGameTime::parse(&time.to_bytes()).is_err());
+
+        time.normal_time_factor = 10.0;
+        assert!(SaveGameTime::parse(&time.to_bytes()).is_ok());
     }
 }
