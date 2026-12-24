@@ -157,11 +157,12 @@ impl ModManager {
                     .unwrap_or_else(|| "unknown".into());
                 let gamedata_root = resolve_gamedata_root(&path);
                 let category = classify_mod(&gamedata_root);
+                let enabled = enabled_by_path.get(&path).copied().unwrap_or(true);
                 ModEntry {
                     id,
                     path,
                     gamedata_root,
-                    enabled: enabled_by_path.get(&path).copied().unwrap_or(true),
+                    enabled,
                     category,
                 }
             })
