@@ -168,6 +168,17 @@ pub fn compute_spatial_gains(
         };
     }
     let base_amp = (emitter.base_volume * emitter.gain).max(0.0);
+    if !base_amp.is_finite() {
+        return SpatialMixGains {
+            left_gain: 0.0,
+            right_gain: 0.0,
+            distance: f32::INFINITY,
+            distance_attenuation: 0.0,
+            occlusion_transmission: 1.0,
+            pan: 0.0,
+            effective_pitch: 1.0,
+        };
+    }
 
     if !emitter.spatialized {
         let eq = std::f32::consts::FRAC_1_SQRT_2 * base_amp;
@@ -187,6 +198,17 @@ pub fn compute_spatial_gains(
     let dz = emitter.position[2] - listener.position[2];
     let dist_sq = dx * dx + dy * dy + dz * dz;
     let dist = dist_sq.sqrt();
+    if !dist.is_finite() {
+        return SpatialMixGains {
+            left_gain: 0.0,
+            right_gain: 0.0,
+            distance: f32::INFINITY,
+            distance_attenuation: 0.0,
+            occlusion_transmission: 1.0,
+            pan: 0.0,
+            effective_pitch: 1.0,
+        };
+    }
 
     let min_d = emitter.min_dist.max(0.05);
     let max_d = emitter.max_dist.max(min_d + 0.05);
@@ -315,6 +337,33 @@ mod tests {
         let gains = compute_spatial_gains(&AudioListener::default(), &emitter, None);
         assert_eq!(gains.distance_attenuation, 0.0);
         assert_eq!(gains.left_gain, 0.0);
+    }
+
+    #[test]
+    fn finite_extreme_inputs_cannot_produce_nan_spatial_gains() {
+        let listener = AudioListener {
+            position: [f32::MAX, 0.0, 0.0],
+            ..Default::default()
+        };
+        let emitter = AudioEmitter3D {
+            position: [-f32::MAX, 0.0, 0.0],
+            ..Default::default()
+        };
+        let gains = compute_spatial_gains(&listener, &emitter, None);
+        assert_eq!(gains.left_gain, 0.0);
+        assert_eq!(gains.right_gain, 0.0);
+        assert!(gains.pan.is_finite());
+        assert_eq!(gains.effective_pitch, 1.0);
+
+        let emitter = AudioEmitter3D {
+            base_volume: f32::MAX,
+            gain: 2.0,
+            spatialized: false,
+            ..Default::default()
+        };
+        let gains = compute_spatial_gains(&AudioListener::default(), &emitter, None);
+        assert_eq!(gains.left_gain, 0.0);
+        assert_eq!(gains.right_gain, 0.0);
     }
 
     #[test]
