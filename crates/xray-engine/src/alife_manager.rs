@@ -315,8 +315,8 @@ impl AlifeManager {
         if entity_id == INVALID_OBJECT_ID {
             return;
         }
-        let is_host_actor = matches!(entity.role, EntityRole::LocalHostActor) || entity_id == 0;
-        if !matches!(entity.role, EntityRole::RemotePeerActor { .. }) {
+        let is_host_actor = matches!(&entity.role, EntityRole::LocalHostActor) || entity_id == 0;
+        if !matches!(&entity.role, EntityRole::RemotePeerActor { .. }) {
             self.remote_peers.remove(&entity_id);
         }
 
