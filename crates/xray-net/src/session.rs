@@ -131,17 +131,26 @@ impl HostSession {
                         challenge.write_to(&mut msg);
                         self.transport.send_to(&msg, addr)?;
 
-                        // Prepare or update peer record
-                        let mut rel = ReliabilityTracker::new();
-                        rel.on_packet_received(header.sequence);
-                        self.peer = Some(PeerInfo {
-                            slot: 1,
-                            lan_id: req.lan_id,
-                            nickname: req.nickname,
-                            endpoint: addr,
-                            last_seen: Instant::now(),
-                            reliability: rel,
-                        });
+                        // Retransmitted connection requests are expected when a
+                        // challenge/response is lost. Preserve the existing reliability
+                        // window for the same endpoint instead of resetting live session state.
+                        if let Some(peer) = self.peer.as_mut() {
+                            if peer.endpoint == addr {
+                                let _ = peer.reliability.record_received_packet(header.sequence);
+                                peer.last_seen = Instant::now();
+                            }
+                        } else {
+                            let mut rel = ReliabilityTracker::new();
+                            rel.on_packet_received(header.sequence);
+                            self.peer = Some(PeerInfo {
+                                slot: 1,
+                                lan_id: req.lan_id,
+                                nickname: req.nickname,
+                                endpoint: addr,
+                                last_seen: Instant::now(),
+                                reliability: rel,
+                            });
+                        }
                     }
                 }
                 PacketType::ConnectChallenge => {
