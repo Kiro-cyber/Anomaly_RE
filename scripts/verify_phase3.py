@@ -143,7 +143,9 @@ def run_case(name, exe_dir, exe_name, args, duration=4):
     return result
 
 def main():
-    root_dir = os.path.abspath(r"C:\falcon\Projects\Windows\xray-anomaly")
+    parser = argparse.ArgumentParser(description="Run the Phase 3 DX12 acceptance matrix.")
+    parser.add_argument("--root", default=os.environ.get("XRAY_ANOMALY_ROOT", r"C:\falcon\Projects\Windows\xray-anomaly"), help="Anomaly installation root")
+    root_dir = os.path.abspath(parser.parse_args().root)
     bin_dbg = os.path.join(root_dir, r"_build\_game\bin_dbg")
     exe_name = "AnomalyDX11.exe"
     dll_name = "xray_render_dx12.dll"
