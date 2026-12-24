@@ -237,8 +237,13 @@ impl FirstPersonCamera {
         let move_z = right_horiz[2] * intent[0] + forward_horiz[2] * intent[1];
 
         let dist = speed * dt;
-        self.position[0] += move_x * dist;
-        self.position[2] += move_z * dist;
+        let next_x = self.position[0] + move_x * dist;
+        let next_z = self.position[2] + move_z * dist;
+        if !dist.is_finite() || !next_x.is_finite() || !next_z.is_finite() {
+            return;
+        }
+        self.position[0] = next_x;
+        self.position[2] = next_z;
     }
 
     /// Compute view matrix
@@ -280,6 +285,14 @@ impl FirstPersonCamera {
 #[cfg(test)]
 mod finite_input_tests {
     use super::*;
+
+    #[test]
+    fn camera_rejects_finite_inputs_that_overflow_position() {
+        let mut camera = FirstPersonCamera::default();
+        let initial = camera.position;
+        camera.move_relative([0.0, 1.0], f32::MAX, 2.0);
+        assert_eq!(camera.position, initial);
+    }
 
     #[test]
     fn camera_ignores_non_finite_rotation_and_movement_inputs() {
