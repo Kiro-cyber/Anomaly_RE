@@ -110,9 +110,9 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
             "DX12 RendererBackend does not yet submit static/dynamic/skinned meshes or particles".into(),
         ));
     }
-    if !frame.ui.is_empty() {
+    if !frame.ui.is_empty() || !frame.ui_text.is_empty() || !frame.texture_uploads.is_empty() {
         return Err(Dx12BackendError(
-            "DX12 RendererBackend does not yet submit UI packets".into(),
+            "DX12 RendererBackend does not yet submit texture uploads, UI packets, or UI text".into(),
         ));
     }
     Ok(())
@@ -229,6 +229,22 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_frame(&particles).unwrap_err().to_string().contains("particles"));
+    }
+
+    #[test]
+    fn rejects_texture_uploads_and_text_ui_until_backend_support_exists() {
+        let texture = FrameSubmit {
+            texture_uploads: vec![xray_render_api::TextureUpload {
+                width: 1, height: 1, pixels: vec![0; 4], ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&texture).unwrap_err().to_string().contains("texture uploads"));
+        let text = FrameSubmit {
+            ui_text: vec![xray_render_api::UiTextPacket { text: "test".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&text).unwrap_err().to_string().contains("UI text"));
     }
 
     #[test]
