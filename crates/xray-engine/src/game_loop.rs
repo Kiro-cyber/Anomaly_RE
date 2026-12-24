@@ -246,7 +246,7 @@ impl EngineRuntime {
         value: T,
     ) -> Result<(), xray_scripting::ScriptError>
     where
-        T: mlua::IntoLua,
+        T: xray_scripting::mlua::IntoLua,
     {
         let host = self.script_host.as_mut().ok_or_else(|| {
             xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
