@@ -940,8 +940,9 @@ impl UiTextureRegion {
     /// Corresponding VFS `.dds` path (`textures\<atlas_file>.dds`).
     pub fn dds_vpath(&self) -> String {
         let clean = self.atlas_file.replace('/', "\\");
-        let with_ext = if clean.len() >= 4
-            && clean[clean.len() - 4..].eq_ignore_ascii_case(".dds")
+        let with_ext = if clean
+            .get(clean.len().saturating_sub(4)..)
+            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".dds"))
         {
             clean
         } else {
@@ -1089,11 +1090,10 @@ impl UiViewport {
     /// Ordered candidate UI XML filenames matching `ui_core::get_xml_name` (`_21.xml` -> `_16.xml` -> `.xml`).
     pub fn xml_variant_candidates(&self, xml_name: &str) -> Vec<String> {
         let clean = xml_name.trim().replace('/', "\\");
-        let base = if clean.len() >= 4 && clean[clean.len() - 4..].eq_ignore_ascii_case(".xml") {
-            &clean[..clean.len() - 4]
-        } else {
-            clean.as_str()
-        };
+        let base = clean
+            .strip_suffix(".xml")
+            .or_else(|| clean.strip_suffix(".XML"))
+            .unwrap_or(clean.as_str());
         let mut out = Vec::with_capacity(3);
         match self.screen_mode() {
             2 => {
@@ -1507,6 +1507,21 @@ mod tests {
         assert_eq!(region.pixel_rect(), [10.0, 20.0, 40.0, 60.0]);
         assert_eq!(region.border_l, 1);
         assert_eq!(region.dds_vpath(), "textures\\ui\\ui_common.dds");
+    }
+
+    #[test]
+    fn unicode_paths_without_extensions_do_not_panic() {
+        let region = UiTextureRegion {
+            atlas_file: "纹理资源".to_string(),
+            ..UiTextureRegion::default()
+        };
+        assert_eq!(region.dds_vpath(), "textures\\纹理资源.dds");
+
+        let viewport = UiViewport::new(1920.0, 1080.0);
+        assert_eq!(
+            viewport.xml_variant_candidates("界面资源"),
+            vec!["界面资源_16.xml", "界面资源.xml"]
+        );
     }
 
     #[test]
