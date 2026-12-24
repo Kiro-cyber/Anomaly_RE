@@ -182,9 +182,20 @@ impl ScriptHost {
     }
 
     pub fn load_vfs(&mut self, vfs: &VirtualFileSystem, path: &str) -> Result<(), ScriptError> {
-        let data = vfs
-            .read(path)
-            .map_err(|e| ScriptError::Io(format!("{path}: {e}")))?;
+        // Discovery may return paths relative to the mounted gamedata root ("scripts/..."),
+        // while callers use the canonical game path ("gamedata/scripts/..."). Resolve both
+        // spellings so archive and loose-directory mounts share one stable script key.
+        let data = match vfs.read(path) {
+            Ok(data) => data,
+            Err(primary) => {
+                let relative = path.strip_prefix("gamedata/").unwrap_or(path);
+                if relative == path {
+                    return Err(ScriptError::Io(format!("{path}: {primary}")));
+                }
+                vfs.read(relative)
+                    .map_err(|fallback| ScriptError::Io(format!("{path}: {primary}; fallback {relative}: {fallback}")))?
+            }
+        };
         let text = decode_script_source(&data);
         self.log.push(format!("load {path} ({} bytes)", text.len()));
         self.loaded.insert(path.to_string(), text);
