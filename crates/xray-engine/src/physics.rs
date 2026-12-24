@@ -33,6 +33,36 @@ pub struct CapsuleConfig {
     pub ground_snap_dist: f32,
 }
 
+impl CapsuleConfig {
+    fn is_valid(self) -> bool {
+        [
+            self.height,
+            self.crouch_height,
+            self.radius,
+            self.eye_height,
+            self.crouch_eye_height,
+            self.step_height,
+            self.gravity,
+            self.jump_impulse,
+            self.max_slope_deg,
+            self.ground_snap_dist,
+        ].iter().all(|value| value.is_finite())
+            && self.height > 0.0
+            && self.crouch_height > 0.0
+            && self.crouch_height <= self.height
+            && self.radius > 0.0
+            && self.eye_height >= 0.0
+            && self.eye_height <= self.height
+            && self.crouch_eye_height >= 0.0
+            && self.crouch_eye_height <= self.crouch_height
+            && self.step_height >= 0.0
+            && self.gravity >= 0.0
+            && self.jump_impulse >= 0.0
+            && (0.0..=90.0).contains(&self.max_slope_deg)
+            && self.ground_snap_dist >= 0.0
+    }
+}
+
 impl Default for CapsuleConfig {
     fn default() -> Self {
         Self {
@@ -183,7 +213,15 @@ impl StalkerController {
         dt: f32,
         bvh: Option<&CformBvh<'_>>,
     ) {
-        if !dt.is_finite() || dt <= 0.0 {
+        if !dt.is_finite()
+            || dt <= 0.0
+            || !move_speed.is_finite()
+            || move_speed < 0.0
+            || world_wish_xz.iter().any(|value| !value.is_finite())
+            || self.feet_position.iter().any(|value| !value.is_finite())
+            || self.velocity.iter().any(|value| !value.is_finite())
+            || !self.config.is_valid()
+        {
             return;
         }
 
@@ -207,10 +245,9 @@ impl StalkerController {
         }
 
         // Normalize wish direction safely
-        let wish_len_sq =
-            world_wish_xz[0] * world_wish_xz[0] + world_wish_xz[1] * world_wish_xz[1];
-        let wish_xz = if wish_len_sq > 1e-6 {
-            let inv = 1.0 / wish_len_sq.sqrt().max(1.0);
+        let wish_len = world_wish_xz[0].hypot(world_wish_xz[1]);
+        let wish_xz = if wish_len > 1e-6 {
+            let inv = 1.0 / wish_len.max(1.0);
             [world_wish_xz[0] * inv, world_wish_xz[1] * inv]
         } else {
             [0.0, 0.0]
@@ -809,6 +846,25 @@ mod tests {
 
     fn make_cform(verts: Vec<[f32; 3]>, tris: Vec<CformTriangle>) -> CformModel {
         CformModel::from_parts(verts, tris).expect("build test CformModel")
+    }
+
+    #[test]
+    fn step_rejects_non_finite_inputs_and_normalizes_large_wish_vectors() {
+        let mut controller = StalkerController::default();
+        let initial_position = controller.feet_position;
+        controller.step([f32::INFINITY, 0.0], 5.0, false, false, 1.0 / 60.0, None);
+        assert_eq!(controller.feet_position, initial_position);
+        controller.step([1.0, 0.0], f32::NAN, false, false, 1.0 / 60.0, None);
+        assert_eq!(controller.feet_position, initial_position);
+
+        controller.step([f32::MAX, f32::MAX], 5.0, false, false, 1.0 / 60.0, None);
+        assert!(controller.velocity.iter().all(|value| value.is_finite()));
+        assert!(controller.feet_position.iter().all(|value| value.is_finite()));
+
+        controller.config.gravity = f32::NAN;
+        let stable_position = controller.feet_position;
+        controller.step([0.0, 1.0], 5.0, true, false, 1.0 / 60.0, None);
+        assert_eq!(controller.feet_position, stable_position);
     }
 
     #[test]
