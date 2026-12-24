@@ -204,6 +204,7 @@ fn make_quad_vertices(z: f32) -> [XRayVertex; 4] {
 const QUAD_INDICES: [u16; 6] = [0, 1, 2, 0, 2, 3];
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_depth_prepass_early_z_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -307,6 +308,7 @@ fn test_depth_prepass_early_z_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_directional_shadow_map_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -420,6 +422,7 @@ fn test_directional_shadow_map_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_particle_billboard_instancing_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
