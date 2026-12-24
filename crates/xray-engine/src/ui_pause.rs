@@ -30,6 +30,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pause_slider_can_recover_a_non_finite_saved_fov() {
+        let mut settings = MenuSettings::default();
+        settings.fov = f32::NAN;
+        assert!(Control::Fov.adjust(&mut settings, None, 1.0));
+        assert_eq!(settings.fov, 6.0);
+    }
+
+    #[test]
     fn title_menu_can_start_a_save_and_stays_open_on_escape() {
         let mut menu = PauseMenu::default();
         menu.open_title();
