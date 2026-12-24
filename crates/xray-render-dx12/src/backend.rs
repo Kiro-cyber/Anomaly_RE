@@ -202,7 +202,7 @@ impl RendererBackend for Dx12Backend {
                 rotation: packet.rotation_radians,
                 size: packet.size,
                 color: packet.color,
-                blend_mode: u32::from(packet.blend == ParticleBlendMode::Additive),
+                blend_mode: if packet.blend == ParticleBlendMode::Additive { 1 } else { 0 },
                 ..Default::default()
             });
         }
