@@ -142,7 +142,7 @@ impl PipelineManager {
                 return Err(e);
             }
 
-            let serialized = blob.unwrap();
+            let serialized = blob.ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32)))?;
             let byte_slice = std::slice::from_raw_parts(
                 serialized.GetBufferPointer() as *const u8,
                 serialized.GetBufferSize(),
@@ -187,7 +187,7 @@ impl PipelineManager {
         }
 
         let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-            pRootSignature: unsafe { std::mem::transmute_copy(&self.bindless_root_signature) },
+            pRootSignature: std::mem::ManuallyDrop::new(Some(self.bindless_root_signature.clone())),
             CS: D3D12_SHADER_BYTECODE {
                 pShaderBytecode: compute_shader_bytecode.as_ptr() as *const _,
                 BytecodeLength: compute_shader_bytecode.len(),
