@@ -512,6 +512,11 @@ mod skinning_contract_tests {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_material_base_color_is_neutral_white() {
+        assert_eq!(MaterialDesc::default().base_color, [1.0; 4]);
+    }
+
     use super::*;
 
     #[test]
