@@ -600,6 +600,14 @@ pub fn register_srv(
     }
 }
 
+fn remove_texture_name_aliases<V>(
+    by_name: &mut HashMap<String, V>,
+    descriptor_index: u32,
+    index_of: impl Fn(&V) -> u32,
+) {
+    by_name.retain(|_, texture| index_of(texture) != descriptor_index);
+}
+
 /// Manages loaded textures and staging buffer retirement across GPU fence completions
 #[derive(Default)]
 pub struct TextureRegistry {
@@ -615,7 +623,21 @@ impl TextureRegistry {
     }
 
     pub fn insert(&mut self, name: String, texture: GpuTexture) {
-        self.by_index.insert(texture.descriptor_index.0, texture.clone());
+        let descriptor_index = texture.descriptor_index.0;
+        if let Some(previous) = self.by_name.remove(&name) {
+            let previous_index = previous.descriptor_index.0;
+            if previous_index != descriptor_index
+                && !self.by_name.values().any(|entry| entry.descriptor_index.0 == previous_index)
+            {
+                self.by_index.remove(&previous_index);
+            }
+        }
+        // A descriptor index has exactly one canonical name. Remove stale aliases
+        // before replacing its resource so name and index lookups cannot diverge.
+        remove_texture_name_aliases(&mut self.by_name, descriptor_index, |entry| {
+            entry.descriptor_index.0
+        });
+        self.by_index.insert(descriptor_index, texture.clone());
         self.by_name.insert(name, texture);
     }
 
@@ -640,6 +662,22 @@ impl TextureRegistry {
 
     pub fn retire(&mut self, completed_fence: u64) {
         self.submitted_staging.retain(|(fence, _)| *fence > completed_fence);
+    }
+}
+
+#[cfg(test)]
+mod registry_index_tests {
+    use super::*;
+
+    #[test]
+    fn replacing_descriptor_index_removes_stale_name_aliases() {
+        let mut names = HashMap::from([
+            ("old_name".to_string(), 7u32),
+            ("other".to_string(), 8u32),
+            ("alias".to_string(), 7u32),
+        ]);
+        remove_texture_name_aliases(&mut names, 7, |index| *index);
+        assert_eq!(names, HashMap::from([("other".to_string(), 8u32)]));
     }
 }
 
