@@ -289,7 +289,7 @@ fn is_safe_rel_path(path: &str) -> bool {
     !normalized.is_empty()
         && !normalized.contains('\0')
         // Windows strips trailing spaces/dots from path components, so reject
-        // spellings such as ".. " and "... ." as traversal too.
+        // spellings such as ".. " and ".. ." as traversal too.
         && !normalized
             .split('\\')
             .any(|part| part.trim_end_matches(|ch| ch == ' ' || ch == '.') == "..")
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn include_path_guard_rejects_windows_dot_space_traversal() {
         assert!(!is_safe_rel_path(".. \\outside.ltx"));
-        assert!(!is_safe_rel_path("... .\\outside.ltx"));
+        assert!(!is_safe_rel_path(".. .\\outside.ltx"));
         assert!(!is_safe_rel_path("C:\\outside.ltx"));
         assert!(is_safe_rel_path("configs\\system.ltx"));
     }
