@@ -466,6 +466,8 @@ impl AlifeManager {
             });
             if entity_matches_slot {
                 if let Some(avatar) = self.remote_peers.get_mut(&existing_id) {
+                    avatar.entity_id = existing_id;
+                    avatar.slot = slot;
                     avatar.nickname = nickname.clone();
                     avatar.lan_id = lan_id;
                     avatar.peer_state = peer_state.clone();
