@@ -130,7 +130,7 @@ pub unsafe extern "C" fn xr_config_open_memory(
     out_status: *mut i32,
 ) -> XrConfigHandle {
     let result = catch_unwind(|| {
-        if data.is_null() {
+        if data.is_null() || len > isize::MAX as usize {
             if !out_status.is_null() {
                 *out_status = XrStatus::InvalidParam as i32;
             }
@@ -210,13 +210,16 @@ pub unsafe extern "C" fn xr_config_read_string_buf(
 
         if let Some(val) = entry.doc.read_str(sec_str, key_str) {
             let bytes = val.as_bytes();
+            let Ok(written) = i32::try_from(bytes.len()) else {
+                return XrStatus::BufferTooSmall as i32;
+            };
             if bytes.len() >= max_len {
                 return XrStatus::BufferTooSmall as i32;
             }
 
             ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf as *mut u8, bytes.len());
             *out_buf.add(bytes.len()) = 0; // null terminator
-            bytes.len() as i32
+            written
         } else {
             XrStatus::NotFound as i32
         }
@@ -500,6 +503,21 @@ mod tests {
 
             assert_eq!(xr_config_free(h2), XrStatus::Success as i32);
         }
+    }
+
+    #[test]
+    fn rejects_impossible_input_slice_length_before_dereferencing() {
+        let ltx = CString::new("[safe]\nkey = value\n").unwrap();
+        let mut status = 0;
+        let handle = unsafe {
+            xr_config_open_memory(
+                ltx.as_ptr(),
+                (isize::MAX as usize).saturating_add(1),
+                &mut status,
+            )
+        };
+        assert_eq!(handle, XR_INVALID_HANDLE);
+        assert_eq!(status, XrStatus::InvalidParam as i32);
     }
 
     #[test]
