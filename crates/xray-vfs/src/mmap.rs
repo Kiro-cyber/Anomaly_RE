@@ -281,6 +281,18 @@ mod tests {
         std::env::temp_dir().join(format!("xray_vfs_mmap_{}_{}_{}", std::process::id(), nanos, name))
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn mapped_file_prevents_concurrent_write_access() {
+        let path = unique_temp_file("exclusive_read.bin");
+        std::fs::write(&path, b"immutable mapped bytes").unwrap();
+        let mapped = MappedFile::open(&path).expect("map archive read-only");
+        let writer = std::fs::OpenOptions::new().write(true).open(&path);
+        assert!(writer.is_err(), "mapped backing file must reject external writers");
+        drop(mapped);
+        std::fs::remove_file(&path).unwrap();
+    }
+
     #[test]
     fn test_mmap_read_only_and_empty_file() {
         let empty_path = unique_temp_file("empty.bin");
