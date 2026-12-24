@@ -258,7 +258,9 @@ mod tests {
         truncated.extend_from_slice(&tx_id);
         truncated.extend_from_slice(&0x8022u16.to_be_bytes());
         truncated.extend_from_slice(&5u16.to_be_bytes());
-        truncated.extend_from_slice(&[0x7f; 5]);
+        // Four payload bytes are present, but the attribute declares five;
+        // the required padding therefore extends beyond the declared message.
+        truncated.extend_from_slice(&[0x7f; 4]);
         assert_eq!(
             parse_binding_response(&truncated, &tx_id),
             Err("STUN attribute or padding is truncated")
