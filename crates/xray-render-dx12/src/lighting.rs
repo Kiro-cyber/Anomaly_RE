@@ -223,18 +223,20 @@ impl DynamicLight {
         {
             return false;
         }
-        let mut d_squared = 0.0f32;
+        let mut d_squared = 0.0f64;
         for i in 0..3 {
-            let p = self.position[i];
-            if p < aabb_min[i] {
-                let diff = aabb_min[i] - p;
+            let p = self.position[i] as f64;
+            let min = aabb_min[i] as f64;
+            let max = aabb_max[i] as f64;
+            if p < min {
+                let diff = min - p;
                 d_squared += diff * diff;
-            } else if p > aabb_max[i] {
-                let diff = p - aabb_max[i];
+            } else if p > max {
+                let diff = p - max;
                 d_squared += diff * diff;
             }
         }
-        d_squared <= (self.range * self.range)
+        d_squared <= (self.range as f64).powi(2)
     }
 }
 
