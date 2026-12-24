@@ -61,6 +61,15 @@ fn decode_script_source(bytes: &[u8]) -> String {
     }).collect()
 }
 
+/// Script source extensions accepted by the Anomaly VFS loader.
+///
+/// `.scriptx` is used by a small number of shipped/mod-provided script assets and
+/// must be staged alongside ordinary `.script` chunks.
+fn is_script_source(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.ends_with(".script") || path.ends_with(".scriptx")
+}
+
 /// Canonical Anomaly script load order (subset used at boot).
 pub fn anomaly_bootstrap_order() -> &'static [&'static str] {
     &[
@@ -147,7 +156,7 @@ impl ScriptHost {
             let files = vfs.list_files(&prefix)
                 .map_err(|error| ScriptError::Io(format!("list scripts under {prefix}: {error}")))?;
             for path in files {
-                if !path.to_ascii_lowercase().ends_with(".script") {
+                if !is_script_source(&path) {
                     continue;
                 }
                 let bytes = vfs.file_size(&path)
@@ -411,6 +420,24 @@ mod tests {
         let b = BindingRegistry::with_anomaly_defaults();
         assert!(b.contains("xr_effects"));
         assert!(b.contains("level"));
+    }
+
+    #[test]
+    fn script_source_filter_accepts_script_and_scriptx_case_insensitively() {
+        for path in [
+            "scripts/bind_stalker.script",
+            "scripts/custom.scriptx",
+            "SCRIPTS/PLUGIN.SCRIPTX",
+        ] {
+            assert!(is_script_source(path), "{path} should be discovered");
+        }
+        for path in [
+            "scripts/readme.txt",
+            "scripts/shader.script.bak",
+            "scripts/plugin.scriptx.tmp",
+        ] {
+            assert!(!is_script_source(path), "{path} must not be discovered");
+        }
     }
 
     #[test]
