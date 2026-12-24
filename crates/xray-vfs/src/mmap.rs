@@ -20,7 +20,6 @@ mod win {
     const INVALID_HANDLE_VALUE: Handle = -1;
     const GENERIC_READ: u32 = 0x8000_0000;
     const FILE_SHARE_READ: u32 = 0x0000_0001;
-    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
     const OPEN_EXISTING: u32 = 3;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x0000_0080;
     const PAGE_READONLY: u32 = 0x02;
