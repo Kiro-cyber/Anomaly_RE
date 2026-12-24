@@ -14,6 +14,20 @@ use crate::ogf::{
 };
 use crate::weather::DEFAULT_VIEWPORT_NEAR;
 use xray_core::ltx_loader::OwnedLtxDocument;
+const MAX_LEVEL_RECORDS: usize = 1_000_000;
+
+fn read_level_count(
+    cur: &mut ByteCursor<'_>,
+    min_record_bytes: usize,
+    label: &'static str,
+) -> Result<usize, FormatError> {
+    let count = cur.read_u32()? as usize;
+    if count > MAX_LEVEL_RECORDS || count > cur.remaining() / min_record_bytes.max(1) {
+        return Err(FormatError::InvalidValue(label));
+    }
+    Ok(count)
+}
+
 
 /// D3D9 `D3DLIGHTTYPE` constants used in `fsL_LIGHT_DYNAMIC` (`LevelLight::light_type`).
 pub mod d3d_light_type {
@@ -275,7 +289,7 @@ impl LevelGeometry {
 
         let vb_bytes = reader.require_chunk(FSL_VB)?;
         let mut vc = ByteCursor::new(&vb_bytes);
-        let vb_count = vc.read_u32()? as usize;
+        let vb_count = read_level_count(&mut vc, 12, "vertex buffer count exceeds available data or sanity bound")?;
         let mut vertex_buffers = Vec::with_capacity(vb_count);
         for _ in 0..vb_count {
             let declarator = VertexDeclarator::parse(&mut vc)?;
@@ -294,7 +308,7 @@ impl LevelGeometry {
         let mut index_buffers = Vec::new();
         if let Some(ib_bytes) = reader.open_chunk(FSL_IB)? {
             let mut ic = ByteCursor::new(&ib_bytes);
-            let ib_count = ic.read_u32()? as usize;
+            let ib_count = read_level_count(&mut ic, 4, "index buffer count exceeds available data or sanity bound")?;
             index_buffers.reserve(ib_count);
             for _ in 0..ib_count {
                 let idx_count = ic.read_u32()? as usize;
@@ -313,7 +327,7 @@ impl LevelGeometry {
         let mut swis = Vec::new();
         if let Some(swi_bytes) = reader.open_chunk(FSL_SWIS)? {
             let mut sc = ByteCursor::new(&swi_bytes);
-            let item_count = sc.read_u32()? as usize;
+            let item_count = read_level_count(&mut sc, 20, "slide-window group count exceeds available data or sanity bound")?;
             swis.reserve(item_count);
             for _ in 0..item_count {
                 let reserved = [
@@ -322,7 +336,7 @@ impl LevelGeometry {
                     sc.read_u32()?,
                     sc.read_u32()?,
                 ];
-                let count = sc.read_u32()? as usize;
+                let count = read_level_count(&mut sc, 8, "slide-window count exceeds available data or sanity bound")?;
                 let need = count
                     .checked_mul(8)
                     .ok_or(FormatError::UnexpectedEof)?;
@@ -1268,7 +1282,7 @@ impl LevelData {
         let shaders = match reader.open_chunk(FSL_SHADERS)? {
             Some(bytes) => {
                 let mut sc = ByteCursor::new(&bytes);
-                let count = sc.read_u32()? as usize;
+                let count = read_level_count(&mut sc, 1, "level shader count exceeds available data or sanity bound")?;
                 let mut out = Vec::with_capacity(count);
                 for _ in 0..count {
                     out.push(LevelShaderRef::parse(sc.read_zstring()?));
@@ -2153,6 +2167,22 @@ fn f16_to_f32(bits: u16) -> f32 {
     };
 
     f32::from_bits(out)
+}
+
+#[cfg(test)]
+mod bounded_count_tests {
+    use super::*;
+
+    #[test]
+    fn level_record_counts_are_checked_before_allocation() {
+        let bytes = 100_000u32.to_le_bytes();
+        let mut cursor = ByteCursor::new(&bytes);
+        assert!(read_level_count(&mut cursor, 12, "test").is_err());
+
+        let bytes = [1u32.to_le_bytes(), 0u32.to_le_bytes()].concat();
+        let mut cursor = ByteCursor::new(&bytes);
+        assert_eq!(read_level_count(&mut cursor, 4, "test").unwrap(), 1);
+    }
 }
 
 #[cfg(test)]
