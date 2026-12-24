@@ -34,13 +34,25 @@ fn valid_atlas_plan(
         || plan.atlas_height != atlas_height
         || plan.tile_size != tile_size
         || plan.packing != packing
+        || atlas_dimensions(tile_size, packing) != Some((atlas_width, atlas_height))
     {
         return false;
     }
 
-    plan.slots.iter().all(|slot| {
+    plan.slots.iter().enumerate().all(|(index, slot)| {
+        let expected_origin = match packing {
+            CsmAtlasPacking::Row3x1 => [tile_size * index as u32, 0],
+            CsmAtlasPacking::Column1x3 => [0, tile_size * index as u32],
+            CsmAtlasPacking::Quad2x2 => match index {
+                0 => [0, 0],
+                1 => [tile_size, 0],
+                _ => [0, tile_size],
+            },
+        };
         let [x, y, width, height] = slot.viewport_px;
-        width == tile_size
+        slot.cascade_index == index as u32
+            && [x, y] == expected_origin
+            && width == tile_size
             && height == tile_size
             && width > 0
             && height > 0
@@ -537,21 +549,36 @@ mod dimension_tests {
             cull_frustum: xray_formats::hom::ClipFrustum { planes: Vec::new() },
         };
         let plan = CsmAtlasPlan {
-            atlas_width: 128,
+            atlas_width: 192,
             atlas_height: 64,
             tile_size: 64,
             packing: CsmAtlasPacking::Row3x1,
             split_distances: [1.0, 2.0, 3.0],
             blend_band_fraction: 0.1,
-            slots: [slot.clone(), slot.clone(), slot],
+            slots: [
+                slot.clone(),
+                xray_formats::sun::CsmCascadeAtlasSlot {
+                    viewport_px: [64, 0, 64, 64],
+                    cascade_index: 1,
+                    ..slot.clone()
+                },
+                xray_formats::sun::CsmCascadeAtlasSlot {
+                    viewport_px: [128, 0, 64, 64],
+                    cascade_index: 2,
+                    ..slot
+                },
+            ],
         };
-        assert!(valid_atlas_plan(&plan, 128, 64, 64, CsmAtlasPacking::Row3x1));
+        assert!(valid_atlas_plan(&plan, 192, 64, 64, CsmAtlasPacking::Row3x1));
         assert!(!valid_atlas_plan(&plan, 64, 64, 64, CsmAtlasPacking::Row3x1));
-        assert!(!valid_atlas_plan(&plan, 128, 64, 32, CsmAtlasPacking::Row3x1));
+        assert!(!valid_atlas_plan(&plan, 192, 64, 32, CsmAtlasPacking::Row3x1));
 
         let mut invalid = plan.clone();
         invalid.slots[2].viewport_px = [u32::MAX, 0, 64, 64];
-        assert!(!valid_atlas_plan(&invalid, 128, 64, 64, CsmAtlasPacking::Row3x1));
+        assert!(!valid_atlas_plan(&invalid, 192, 64, 64, CsmAtlasPacking::Row3x1));
+        let mut overlapping = plan.clone();
+        overlapping.slots[2].viewport_px = [64, 0, 64, 64];
+        assert!(!valid_atlas_plan(&overlapping, 192, 64, 64, CsmAtlasPacking::Row3x1));
     }
 
     #[test]
