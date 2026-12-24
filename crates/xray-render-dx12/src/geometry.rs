@@ -15,7 +15,17 @@ fn failure() -> Error {
 }
 
 fn valid_upload_sizes(vertex_size: usize, index_size: usize, stride: u32) -> bool {
-    stride != 0 && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
+    stride != 0 && vertex_size != 0 && index_size != 0
+        && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
+}
+
+fn valid_mesh_upload(vertex_size: usize, index_size: usize, count: u32, format: u32, stride: u32) -> bool {
+    valid_upload_sizes(vertex_size, index_size, stride)
+        && vertex_size % stride as usize == 0
+        && count != 0
+        && format == crate::geometry_abi::INDEX_FORMAT_U16
+        && index_size % std::mem::size_of::<u16>() == 0
+        && count as usize <= index_size / std::mem::size_of::<u16>()
 }
 
 pub(crate) struct UploadBuffer(pub(crate) ID3D12Resource);
@@ -514,7 +524,7 @@ impl GeometryState {
         format: u32,
         stride: u32,
     ) -> WinResult<MeshHandle> {
-        if !valid_upload_sizes(vertices.len(), indices.len(), stride) {
+        if !valid_mesh_upload(vertices.len(), indices.len(), count, format, stride) {
             return Err(failure());
         }
         let vertices_buffer = UploadBuffer::new(device, vertices)?;
@@ -1315,12 +1325,20 @@ mod camera_lifetime_tests {
 
 #[cfg(test)]
 mod validation_tests {
-    use super::valid_upload_sizes;
+    use super::{valid_mesh_upload, valid_upload_sizes};
 
     #[test]
     fn rejects_zero_stride_and_oversized_uploads() {
         assert!(!valid_upload_sizes(128, 64, 0));
         assert!(valid_upload_sizes(128, 64, 32));
+        assert!(!valid_upload_sizes(0, 64, 32));
+        assert!(!valid_upload_sizes(128, 0, 32));
+        assert!(!valid_mesh_upload(0, 2, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(10, 4, 2, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(16, 3, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(16, 4, 3, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(16, 4, 2, 99, 4));
+        assert!(valid_mesh_upload(16, 4, 2, crate::geometry_abi::INDEX_FORMAT_U16, 4));
         #[cfg(target_pointer_width = "64")]
         {
             assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));
