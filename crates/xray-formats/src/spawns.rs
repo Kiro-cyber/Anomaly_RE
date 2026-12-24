@@ -802,6 +802,11 @@ impl SpawnPacket {
         let rp = cur.read_u8()?;
         let position = cur.read_f32_3()?;
         let angle = cur.read_f32_3()?;
+        if position.into_iter().chain(angle).any(|value| !value.is_finite()) {
+            return Err(FormatError::InvalidValue(
+                "M_SPAWN transform contains a non-finite value",
+            ));
+        }
         let respawn_time = cur.read_u16()?;
         let id = cur.read_u16()?;
         let parent_id = cur.read_u16()?;
@@ -4773,5 +4778,40 @@ mod alife_environment_validation_tests {
         let mut lamp = AlifeObjectHangingLampState::default();
         lamp.brightness = f32::INFINITY;
         assert!(AlifeObjectHangingLampState::parse(128, &lamp.to_bytes()).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod spawn_transform_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_spawn_positions_and_angles() {
+        let mut packet = SpawnPacket {
+            section: "test_entity".to_string(),
+            name_replace: "test".to_string(),
+            game_id_legacy: 0,
+            rp: 0,
+            position: [f32::NAN, 0.0, 0.0],
+            angle: [0.0; 3],
+            respawn_time: 0,
+            id: 1,
+            parent_id: INVALID_OBJECT_ID,
+            phantom_id: INVALID_OBJECT_ID,
+            flags: m_spawn_flags::OBJECT_LOCAL,
+            version: SPAWN_VERSION,
+            game_type: u16::MAX,
+            script_version: 10,
+            client_data: Vec::new(),
+            spawn_id: INVALID_OBJECT_ID,
+            state_payload: Vec::new(),
+            trailing_update_payload: Vec::new(),
+        };
+        assert!(SpawnPacket::parse(&packet.to_bytes()).is_err());
+
+        packet.position = [0.0; 3];
+        packet.angle[2] = f32::INFINITY;
+        assert!(SpawnPacket::parse(&packet.to_bytes()).is_err());
     }
 }
