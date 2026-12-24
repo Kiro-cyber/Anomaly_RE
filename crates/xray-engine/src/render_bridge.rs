@@ -1350,7 +1350,7 @@ impl RenderBridge {
         vfs: Option<&VirtualFileSystem>,
     ) -> Option<HudDrawBatch> {
         let parts = weapon.collect_hud_draw_parts(camera, vfs);
-        if parts.is_empty() {
+        if parts.is_empty() || parts.len() > (u32::MAX as usize / 2) {
             return None;
         }
         if self.hud_materials.is_none() && let Some(vfs) = vfs {
