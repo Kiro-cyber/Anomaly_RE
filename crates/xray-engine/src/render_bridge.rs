@@ -1578,7 +1578,7 @@ impl RenderBridge {
         }
 
         let mut stats = FrameRenderStats::default();
-        let cam_constants = camera.to_render_constants();
+        let cam_constants = xray_render_dx12::backend::camera_constants_from_frame(&camera.to_frame());
         renderer.update_camera(&cam_constants)?;
 
         let view_mat = camera.view_matrix();
