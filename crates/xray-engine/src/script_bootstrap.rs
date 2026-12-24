@@ -3,7 +3,9 @@
 use xray_scripting::{ScriptHost, ScriptHostConfig};
 use xray_vfs::VirtualFileSystem;
 
-pub fn bootstrap_scripts(vfs: &VirtualFileSystem) -> ScriptHost {
+pub fn try_bootstrap_scripts(
+    vfs: &VirtualFileSystem,
+) -> Result<ScriptHost, xray_scripting::ScriptError> {
     let mut host = ScriptHost::new(ScriptHostConfig {
         script_roots: vec![
             std::path::PathBuf::from("gamedata/scripts"),
@@ -11,11 +13,26 @@ pub fn bootstrap_scripts(vfs: &VirtualFileSystem) -> ScriptHost {
         ],
         enable_jit: true,
     });
-    match host.bootstrap_anomaly(vfs) {
-        Ok(n) => eprintln!("[scripts] preloaded {n} bootstrap script(s)"),
-        Err(e) => eprintln!("[scripts] bootstrap: {e}"),
+    let count = host.bootstrap_anomaly(vfs)?;
+    eprintln!("[scripts] preloaded {count} script(s)");
+    Ok(host)
+}
+
+/// Compatibility wrapper for startup paths that cannot yet return an error.
+pub fn bootstrap_scripts(vfs: &VirtualFileSystem) -> ScriptHost {
+    match try_bootstrap_scripts(vfs) {
+        Ok(host) => host,
+        Err(error) => {
+            eprintln!("[scripts] bootstrap failed: {error}");
+            ScriptHost::new(ScriptHostConfig {
+                script_roots: vec![
+                    std::path::PathBuf::from("gamedata/scripts"),
+                    std::path::PathBuf::from("scripts"),
+                ],
+                enable_jit: true,
+            })
+        }
     }
-    host
 }
 
 
