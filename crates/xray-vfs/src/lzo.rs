@@ -513,6 +513,23 @@ mod tests {
     }
 
     #[test]
+    fn three_byte_matches_are_found_when_fourth_byte_differs() {
+        let original: Vec<u8> = (0..256u16)
+            .flat_map(|i| [b'A', b'B', b'C', (i % 251) as u8])
+            .collect();
+        let compressed = compress_lzo1x(&original);
+        assert!(
+            compressed.len() < original.len(),
+            "three-byte repeated prefixes should be compressed"
+        );
+
+        let mut decompressed = vec![0u8; original.len()];
+        let n = decompress_lzo1x(&compressed, &mut decompressed).expect("round-trip three-byte matches");
+        assert_eq!(n, original.len());
+        assert_eq!(decompressed, original);
+    }
+
+    #[test]
     fn test_round_trip_larger_payload() {
         let original: Vec<u8> = (0..500u32).flat_map(|i| i.to_le_bytes()).collect();
         let compressed = compress_lzo1x(&original);
