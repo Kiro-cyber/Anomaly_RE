@@ -1416,10 +1416,17 @@ impl InventoryManager {
             (!text.is_empty()).then(|| text.to_owned())
         }).unwrap_or_else(|| "RU".to_owned());
         if let Some(settings) = &self.item_settings {
-            self.max_carry_weight_kg = settings.read_f32("inventory", "max_weight", self.max_carry_weight_kg);
-            for item in &mut self.items {
-                item.weight_kg = settings.read_f32(&item.section, "inv_weight", item.weight_kg);
+            let max_weight = settings.read_f32("inventory", "max_weight", self.max_carry_weight_kg);
+            if max_weight.is_finite() && max_weight > 0.0 {
+                self.max_carry_weight_kg = max_weight;
             }
+            for item in &mut self.items {
+                let configured_weight = settings.read_f32(&item.section, "inv_weight", item.weight_kg);
+                if configured_weight.is_finite() && configured_weight >= 0.0 {
+                    item.weight_kg = configured_weight;
+                }
+            }
+            self.hud_sync_dirty = true;
         }
         self.actor_profiles.clear();
         if let Ok(doc) = load_xml_from_vfs(vfs, "configs/gameplay/character_desc_general_actor.xml") {
