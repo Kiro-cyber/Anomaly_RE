@@ -238,17 +238,18 @@ float4 ps_deferred_combine(VSOutput input) : SV_Target0
         else
         {
             float4 shadow_clip = mul(SunViewProj, float4(world_pos, 1.0));
-            if (!all(isfinite(shadow_clip)) || shadow_clip.w <= 1e-6)
-                return float4(final_hdr, 1.0);
-            float3 shadow_ndc = shadow_clip.xyz / shadow_clip.w;
-            float2 shadow_uv = float2(shadow_ndc.x * 0.5 + 0.5, 1.0 - (shadow_ndc.y * 0.5 + 0.5));
-            float shadow_depth = shadow_ndc.z - 0.002;
-
-            if (shadow_uv.x >= 0.0 && shadow_uv.x <= 1.0
-                && shadow_uv.y >= 0.0 && shadow_uv.y <= 1.0
-                && shadow_depth >= 0.0 && shadow_depth <= 1.0)
+            if (all(isfinite(shadow_clip)) && shadow_clip.w > 1e-6)
             {
-                shadow_factor = shadow_tex.SampleCmpLevelZero(g_shadow_sampler, shadow_uv, shadow_depth);
+                float3 shadow_ndc = shadow_clip.xyz / shadow_clip.w;
+                float2 shadow_uv = float2(shadow_ndc.x * 0.5 + 0.5, 1.0 - (shadow_ndc.y * 0.5 + 0.5));
+                float shadow_depth = shadow_ndc.z - 0.002;
+
+                if (shadow_uv.x >= 0.0 && shadow_uv.x <= 1.0
+                    && shadow_uv.y >= 0.0 && shadow_uv.y <= 1.0
+                    && shadow_depth >= 0.0 && shadow_depth <= 1.0)
+                {
+                    shadow_factor = shadow_tex.SampleCmpLevelZero(g_shadow_sampler, shadow_uv, shadow_depth);
+                }
             }
         }
     }
