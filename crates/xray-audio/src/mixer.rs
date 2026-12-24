@@ -187,10 +187,9 @@ impl SpatialAudioMixer {
         emitter: AudioEmitter3D,
         looping: bool,
     ) -> VoiceId {
-        let Some(next_id) = self.next_voice_id.checked_add(1) else { return VoiceId(0); };
         if self.next_voice_id == 0 { return VoiceId(0); }
         let id = VoiceId(self.next_voice_id);
-        self.next_voice_id = next_id;
+        self.next_voice_id = self.next_voice_id.checked_add(1).unwrap_or(0);
 
         let spatial = compute_spatial_gains(&self.listener, &emitter, self.occlusion_mesh.as_deref());
         let cat_vol = finite_volume(self.category_volume(category)) * finite_volume(self.master_volume);
