@@ -178,6 +178,28 @@ impl ScriptHost {
         self.loaded.contains_key(path)
     }
 
+    /// Register an engine-owned value in the persistent Lua global environment.
+    ///
+    /// This is the narrow integration point used by engine subsystems to expose X-Ray
+    /// services without leaking Lua handles into renderer or simulation contracts.
+    #[cfg(feature = "lua")]
+    pub fn register_global<T>(&mut self, name: &str, value: T) -> Result<(), ScriptError>
+    where
+        T: mlua::IntoLua,
+    {
+        if name.trim().is_empty() {
+            return Err(ScriptError::Missing("Lua global name must not be empty".into()));
+        }
+        let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
+        lua.globals()
+            .set(name, value)
+            .map_err(|error| ScriptError::Runtime(format!("register global '{name}': {error}")))?;
+        if !self.bindings.contains(name) {
+            self.bindings.names.push(name.to_string());
+        }
+        Ok(())
+    }
+
     pub fn do_file(&mut self, path: &str) -> Result<(), ScriptError> {
         if !self.loaded.contains_key(path) {
             return Err(ScriptError::Missing(path.to_string()));
@@ -258,6 +280,28 @@ mod tests {
         host.do_file("scripts/second.script").unwrap();
         let value: i64 = host.runtime.as_ref().unwrap().globals().get("counter").unwrap();
         assert_eq!(value, 42);
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn engine_globals_registered_before_execution_are_visible_to_scripts() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.register_global("xr_test_value", 42_i64).unwrap();
+        host.loaded.insert(
+            "scripts/uses_engine_api.script".into(),
+            "result = xr_test_value + 1".into(),
+        );
+        host.do_file("scripts/uses_engine_api.script").unwrap();
+        let result: i64 = host.runtime.as_ref().unwrap().globals().get("result").unwrap();
+        assert_eq!(result, 43);
+        assert!(host.bindings.contains("xr_test_value"));
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn registering_empty_global_name_is_rejected() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        assert!(host.register_global("  ", 1_i64).is_err());
     }
 
     #[cfg(feature = "lua")]
