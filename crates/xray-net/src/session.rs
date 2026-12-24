@@ -362,13 +362,6 @@ impl ClientSession {
         {
             self.send_connect_request()?;
         }
-        self.update_timeout(Instant::now());
-        if self.state == ClientState::Connected
-            && heartbeat_due(self.last_sent_heartbeat, Instant::now())
-        {
-            self.send_heartbeat()?;
-        }
-
         while let Some((header, payload, addr)) = self.transport.poll_packet()? {
             if addr != self.host_addr {
                 continue;
@@ -422,6 +415,11 @@ impl ClientSession {
         }
 
         self.update_timeout(Instant::now());
+        if self.state == ClientState::Connected
+            && heartbeat_due(self.last_sent_heartbeat, Instant::now())
+        {
+            self.send_heartbeat()?;
+        }
         Ok(deltas)
     }
 
