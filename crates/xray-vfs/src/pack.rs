@@ -143,7 +143,7 @@ impl PackIndex {
             return Err(VfsError::CorruptedData);
         }
         let id = NEXT_PACK_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| VfsError::CorruptedData)?;
