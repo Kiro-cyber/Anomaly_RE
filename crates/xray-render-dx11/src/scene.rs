@@ -35,9 +35,13 @@ impl Dx11Renderer {
         // uploaded independently, but it does not yet bind shaders/input layouts or
         // issue Draw/DrawIndexed. Fail explicitly instead of presenting a blank frame
         // while reporting that scene meshes were rendered.
-        if !scene.static_meshes.is_empty() || !scene.dynamic_meshes.is_empty() {
+        if !scene.static_meshes.is_empty()
+            || !scene.dynamic_meshes.is_empty()
+            || !scene.skinned_meshes.is_empty()
+            || !scene.particles.is_empty()
+        {
             return Err(Dx11Error::NotAvailable(
-                "DX11 scene mesh draw pipeline is not implemented",
+                "DX11 scene mesh, skinning, and particle draw pipelines are not implemented",
             ));
         }
 
@@ -73,7 +77,7 @@ mod tests {
         });
 
         let error = renderer.draw_scene(&mut scene).unwrap_err();
-        assert!(error.to_string().contains("draw pipeline is not implemented"));
+        assert!(error.to_string().contains("draw pipelines are not implemented"));
         assert_eq!(scene.last_mesh_count, 0);
     }
 
