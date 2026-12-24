@@ -91,6 +91,57 @@ pub struct MeshPacket {
 pub struct SkinnedMeshPacket {
     pub mesh: MeshPacket,
     pub bone_matrices: Vec<Mat4>,
+    /// Four local bone indices per vertex, paired with bone_weights.
+    pub bone_indices: Vec<[u16; 4]>,
+    /// Non-negative blend weights per vertex; normalized during skinning.
+    pub bone_weights: Vec<[f32; 4]>,
+}
+
+impl SkinnedMeshPacket {
+    /// CPU skinning fallback shared by renderer backends without a GPU bone palette.
+    pub fn skin_cpu(&self) -> Result<MeshPacket, FrameValidationError> {
+        let count = self.mesh.vertices_xyz.len();
+        if self.bone_indices.len() != count || self.bone_weights.len() != count {
+            return Err(FrameValidationError("skinned mesh bone indices/weights must match vertex count"));
+        }
+        if self.bone_matrices.is_empty() || self.bone_matrices.iter().flatten().flatten().any(|v| !v.is_finite()) {
+            return Err(FrameValidationError("skinned mesh bone palette is empty or non-finite"));
+        }
+        let mut output = self.mesh.clone();
+        for vertex in 0..count {
+            let weights = self.bone_weights[vertex];
+            if weights.iter().any(|weight| !weight.is_finite() || *weight < 0.0) {
+                return Err(FrameValidationError("skinned mesh has invalid bone weights"));
+            }
+            let total: f32 = weights.iter().sum();
+            if !total.is_finite() || total <= f32::EPSILON {
+                return Err(FrameValidationError("skinned mesh vertex has zero total bone weight"));
+            }
+            let mut position = [0.0; 3];
+            let mut normal = [0.0; 3];
+            for influence in 0..4 {
+                let weight = weights[influence] / total;
+                if weight == 0.0 { continue; }
+                let bone = usize::from(self.bone_indices[vertex][influence]);
+                let matrix = self.bone_matrices.get(bone).ok_or(FrameValidationError("skinned mesh bone index is outside its palette"))?;
+                let source_normal = self.mesh.normals.get(vertex).copied().unwrap_or([0.0, 1.0, 0.0]);
+                for row in 0..3 {
+                    let p = matrix[row][0] * self.mesh.vertices_xyz[vertex][0] + matrix[row][1] * self.mesh.vertices_xyz[vertex][1] + matrix[row][2] * self.mesh.vertices_xyz[vertex][2] + matrix[row][3];
+                    let n = matrix[row][0] * source_normal[0] + matrix[row][1] * source_normal[1] + matrix[row][2] * source_normal[2];
+                    position[row] += p * weight;
+                    normal[row] += n * weight;
+                }
+            }
+            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            if length.is_finite() && length > f32::EPSILON { for value in &mut normal { *value /= length; } } else { normal = [0.0, 1.0, 0.0]; }
+            if position.iter().chain(normal.iter()).any(|v| !v.is_finite()) {
+                return Err(FrameValidationError("skinned mesh produced non-finite vertex data"));
+            }
+            output.vertices_xyz[vertex] = position;
+            if output.normals.len() == count { output.normals[vertex] = normal; }
+        }
+        Ok(output)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -302,6 +353,22 @@ impl FrameSubmit {
             if skinned.bone_matrices.iter().flatten().flatten().any(|v| !v.is_finite()) {
                 return Err(FrameValidationError("skinned mesh contains non-finite bone transforms"));
             }
+            if skinned.bone_indices.len() != skinned.mesh.vertices_xyz.len()
+                || skinned.bone_weights.len() != skinned.mesh.vertices_xyz.len()
+            {
+                return Err(FrameValidationError("skinned mesh bone indices/weights must match vertex count"));
+            }
+            if skinned.bone_weights.iter().any(|weights| {
+                weights.iter().any(|weight| !weight.is_finite() || *weight < 0.0)
+                    || weights.iter().sum::<f32>() <= f32::EPSILON
+            }) {
+                return Err(FrameValidationError("skinned mesh contains invalid bone weights"));
+            }
+            for (indices, weights) in skinned.bone_indices.iter().zip(&skinned.bone_weights) {
+                if indices.iter().zip(weights).any(|(index, weight)| *weight > 0.0 && usize::from(*index) >= skinned.bone_matrices.len()) {
+                    return Err(FrameValidationError("skinned mesh bone index is outside its palette"));
+                }
+            }
         }
         for particle in &self.particles {
             if !finite(&particle.position) || !finite(&particle.size)
@@ -369,6 +436,29 @@ where
     }
 }
 
+#[cfg(test)]
+mod skinning_contract_tests {
+    use super::*;
+    #[test]
+    fn cpu_skinning_applies_weighted_bone_transform_and_normalizes_weights() {
+        let mut matrix = CameraFrame::identity().view;
+        matrix[0][3] = 2.0;
+        let packet = SkinnedMeshPacket {
+            mesh: MeshPacket { vertices_xyz: vec![[1.0, 0.0, 0.0]], normals: vec![[0.0, 1.0, 0.0]], ..Default::default() },
+            bone_matrices: vec![matrix], bone_indices: vec![[0; 4]], bone_weights: vec![[2.0, 0.0, 0.0, 0.0]],
+        };
+        let result = packet.skin_cpu().unwrap();
+        assert_eq!(result.vertices_xyz[0], [3.0, 0.0, 0.0]);
+        assert_eq!(result.normals[0], [0.0, 1.0, 0.0]);
+    }
+    #[test]
+    fn cpu_skinning_rejects_bad_bone_indices_and_zero_weights() {
+        let packet = SkinnedMeshPacket { mesh: MeshPacket { vertices_xyz: vec![[0.0; 3]], ..Default::default() }, bone_matrices: vec![CameraFrame::identity().view], bone_indices: vec![[1, 0, 0, 0]], bone_weights: vec![[1.0, 0.0, 0.0, 0.0]] };
+        assert!(packet.skin_cpu().unwrap_err().0.contains("outside"));
+        let zero = SkinnedMeshPacket { bone_indices: vec![[0; 4]], bone_weights: vec![[0.0; 4]], ..packet };
+        assert!(zero.skin_cpu().unwrap_err().0.contains("zero total"));
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
