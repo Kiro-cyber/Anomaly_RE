@@ -151,8 +151,13 @@ pub struct RuntimeSnapshot {
     pub ammo_in_clip: u32,
     pub reserve_ammo: u32,
     pub inventory_item_count: usize,
+    pub inventory_weight_kg: f32,
+    pub selected_inventory_uid: Option<u64>,
     pub inventory_open: bool,
     pub pda_open: bool,
+    pub pda_active_tab: String,
+    pub pda_quest_count: usize,
+    pub pda_blip_count: usize,
     pub elapsed_seconds: f32,
 }
 
@@ -327,6 +332,11 @@ impl ScriptHost {
         ui.set("inventory_open", snapshot.inventory_open).map_err(lua_snapshot_error)?;
         ui.set("pda_open", snapshot.pda_open).map_err(lua_snapshot_error)?;
         ui.set("inventory_item_count", snapshot.inventory_item_count).map_err(lua_snapshot_error)?;
+        ui.set("inventory_weight_kg", snapshot.inventory_weight_kg).map_err(lua_snapshot_error)?;
+        ui.set("selected_inventory_uid", snapshot.selected_inventory_uid).map_err(lua_snapshot_error)?;
+        ui.set("pda_active_tab", snapshot.pda_active_tab).map_err(lua_snapshot_error)?;
+        ui.set("pda_quest_count", snapshot.pda_quest_count).map_err(lua_snapshot_error)?;
+        ui.set("pda_blip_count", snapshot.pda_blip_count).map_err(lua_snapshot_error)?;
         table.set("ui", ui).map_err(lua_snapshot_error)?;
         table.set("elapsed_seconds", snapshot.elapsed_seconds).map_err(lua_snapshot_error)?;
 
@@ -569,13 +579,18 @@ mod tests {
             ammo_in_clip: 17,
             reserve_ammo: 90,
             inventory_item_count: 12,
+            inventory_weight_kg: 34.5,
+            selected_inventory_uid: Some(7),
             inventory_open: false,
             pda_open: true,
+            pda_active_tab: "quests".into(),
+            pda_quest_count: 3,
+            pda_blip_count: 9,
             elapsed_seconds: 42.0,
         }).unwrap();
         host.loaded.insert(
             "scripts/runtime_probe.script".into(),
-            "snapshot = { xr_engine.api_version, xr_engine.world_loaded, xr_engine.level_name, xr_engine.alife_entity_count, xr_engine.online_entity_count, level == nil, alife == nil, xr_engine.actor.x, xr_engine.actor.health, xr_engine.camera.yaw, xr_engine.weapon.section, xr_engine.weapon.ammo_in_clip, xr_engine.ui.pda_open, xr_engine.elapsed_seconds }".into(),
+            "snapshot = { xr_engine.api_version, xr_engine.world_loaded, xr_engine.level_name, xr_engine.alife_entity_count, xr_engine.online_entity_count, level == nil, alife == nil, xr_engine.actor.x, xr_engine.actor.health, xr_engine.camera.yaw, xr_engine.weapon.section, xr_engine.weapon.ammo_in_clip, xr_engine.ui.pda_open, xr_engine.ui.inventory_weight_kg, xr_engine.ui.selected_inventory_uid, xr_engine.ui.pda_active_tab, xr_engine.ui.pda_quest_count, xr_engine.ui.pda_blip_count, xr_engine.elapsed_seconds }".into(),
         );
         host.do_file("scripts/runtime_probe.script").unwrap();
         let lua = host.runtime.as_ref().unwrap();
@@ -593,7 +608,12 @@ mod tests {
         assert_eq!(snapshot.get::<String>(11).unwrap(), "wpn_ak74");
         assert_eq!(snapshot.get::<u32>(12).unwrap(), 17);
         assert!(snapshot.get::<bool>(13).unwrap());
-        assert_eq!(snapshot.get::<f32>(14).unwrap(), 42.0);
+        assert_eq!(snapshot.get::<f32>(14).unwrap(), 34.5);
+        assert_eq!(snapshot.get::<u64>(15).unwrap(), 7);
+        assert_eq!(snapshot.get::<String>(16).unwrap(), "quests");
+        assert_eq!(snapshot.get::<usize>(17).unwrap(), 3);
+        assert_eq!(snapshot.get::<usize>(18).unwrap(), 9);
+        assert_eq!(snapshot.get::<f32>(19).unwrap(), 42.0);
         assert!(host.bindings.contains("xr_engine"));
     }
 
