@@ -365,6 +365,14 @@ impl FrameSubmit {
         }
         for skinned in &self.skinned_meshes {
             let mesh = &skinned.mesh;
+            if mesh.vertices_xyz.iter().flatten().any(|v| !v.is_finite())
+                || mesh.normals.iter().flatten().any(|v| !v.is_finite())
+                || mesh.uvs.iter().flatten().any(|v| !v.is_finite())
+                || mesh.world.iter().flatten().any(|v| !v.is_finite())
+                || mesh.material.as_ref().is_some_and(|material| !finite(&material.base_color))
+            {
+                return Err(FrameValidationError("skinned mesh contains non-finite vertex, transform, or material data"));
+            }
             let vertex_count = mesh.vertices_xyz.len();
             if vertex_count < 3 {
                 return Err(FrameValidationError("skinned mesh must contain at least three vertices"));
