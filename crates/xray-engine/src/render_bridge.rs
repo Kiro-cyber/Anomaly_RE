@@ -265,7 +265,9 @@ fn classify_dynamic_visibility(
 ) -> Option<DynamicVisibility> {
     const MAX_ENT_VIS_DIST_SQ: f32 = 280.0 * 280.0;
     const ENTITY_RADIUS: f32 = 2.5;
-    if distance_sq(cam_pos, position) > MAX_ENT_VIS_DIST_SQ {
+    if position.iter().chain(cam_pos.iter()).any(|value| !value.is_finite())
+        || distance_sq(cam_pos, position) > MAX_ENT_VIS_DIST_SQ
+    {
         return None;
     }
     let camera = frustum.test_sphere(position, ENTITY_RADIUS);
@@ -315,6 +317,15 @@ fn offscreen_dynamic_caster_uses_the_sun_volume_for_each_cascade() {
     assert_eq!(offscreen.shadows, [false, true, false]);
     assert_eq!(onscreen.shadows, offscreen.shadows);
     assert!(classify_dynamic_visibility(position, camera.position, &exclude, None).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn dynamic_visibility_rejects_non_finite_world_and_camera_positions() {
+    let camera = FirstPersonCamera::new(1280, 720);
+    let frustum = ClipFrustum { planes: Vec::new() };
+    assert!(classify_dynamic_visibility([f32::NAN, 0.0, 0.0], camera.position, &frustum, None).is_none());
+    assert!(classify_dynamic_visibility([0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], &frustum, None).is_none());
 }
 
 #[derive(Clone, Copy, Default)]
@@ -960,7 +971,11 @@ impl RenderBridge {
         });
         // Only unowned entities from this level can be drawn as independent world objects.
         for ent in alife.entities.values() {
-            if !ent.online || ent.parent_id != INVALID_OBJECT_ID || ent.role == EntityRole::LocalHostActor {
+            if !ent.online
+                || ent.parent_id != INVALID_OBJECT_ID
+                || ent.role == EntityRole::LocalHostActor
+                || ent.angle.iter().any(|value| !value.is_finite())
+            {
                 continue;
             }
             if let (Some(graph), Some(level_id), Some(_)) = (&alife.game_graph, current_level_id, &ent.source_scop)
@@ -996,6 +1011,9 @@ impl RenderBridge {
 
         // Connected co-op peers (`RemotePeerAvatar`)
         for peer in alife.remote_peers.values() {
+            if !peer.pitch.is_finite() || !peer.yaw.is_finite() {
+                continue;
+            }
             let Some(visibility) = classify_dynamic_visibility(peer.position, cam_pos, frustum, sun_plan) else {
                 continue;
             };
