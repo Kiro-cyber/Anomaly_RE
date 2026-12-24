@@ -84,6 +84,18 @@ mod tests {
     }
 
     #[test]
+    fn scene_frame_exposes_and_rejects_skinning_and_particle_packets() {
+        let mut renderer = Dx11Renderer::headless(800, 600);
+        let mut scene = SceneFrame::sky_clear(CameraFrame::default());
+        scene.skinned_meshes.push(SkinnedMeshPacket::default());
+        assert!(renderer.draw_scene(&mut scene).unwrap_err().to_string().contains("draw pipelines"));
+
+        let mut scene = SceneFrame::sky_clear(CameraFrame::default());
+        scene.particles.push(ParticlePacket::default());
+        assert!(renderer.draw_scene(&mut scene).unwrap_err().to_string().contains("draw pipelines"));
+    }
+
+    #[test]
     fn headless_scene_draw() {
         let mut r = Dx11Renderer::headless(800, 600);
         let mut scene = SceneFrame::sky_clear(CameraFrame::default());
