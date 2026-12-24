@@ -514,6 +514,11 @@ fn parse_blender_chunk(bytes: &[u8]) -> Result<BlenderShader, FormatError> {
             7 => {
                 let selected = cur.read_u32()?;
                 let count = cur.read_u32()? as usize;
+                if count > cur.remaining() / 68 {
+                    return Err(FormatError::InvalidValue(
+                        "blender token choice count exceeds available data",
+                    ));
+                }
                 let mut items = Vec::with_capacity(count);
                 for _ in 0..count {
                     let id = cur.read_u32()?;
@@ -525,6 +530,11 @@ fn parse_blender_chunk(bytes: &[u8]) -> Result<BlenderShader, FormatError> {
             8 => {
                 let selected = cur.read_u64()?;
                 let count = cur.read_u32()? as usize;
+                if count > cur.remaining() / 8 {
+                    return Err(FormatError::InvalidValue(
+                        "blender CLSID choice count exceeds available data",
+                    ));
+                }
                 let mut choices = Vec::with_capacity(count);
                 for _ in 0..count {
                     choices.push(cur.read_u64()?);
@@ -962,6 +972,11 @@ impl LevelFogVolumes {
         }
 
         let count = cur.read_u32()? as usize;
+        if count > cur.remaining() / 68 {
+            return Err(FormatError::InvalidValue(
+                "fog volume count exceeds available data",
+            ));
+        }
         let mut volumes = Vec::with_capacity(count);
         for _ in 0..count {
             let profile = if version >= 3 {
@@ -971,6 +986,11 @@ impl LevelFogVolumes {
             };
             let transform = read_xray_matrix(&mut cur)?;
             let obs_count = cur.read_u32()? as usize;
+            if obs_count > cur.remaining() / 64 {
+                return Err(FormatError::InvalidValue(
+                    "fog volume obstacle count exceeds available data",
+                ));
+            }
             let mut obstacles = Vec::with_capacity(obs_count);
             for _ in 0..obs_count {
                 obstacles.push(read_xray_matrix(&mut cur)?);
@@ -6520,5 +6540,43 @@ use_flags = 5
             base(R4InternalBlenderKind::Skybox, 1, false).passes[0].ps,
             "ssfx_sky_mv"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod parser_count_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_blender_choice_counts_before_allocating() {
+        let mut token = vec![0u8; CBLENDER_DESC_SIZE];
+        token.extend_from_slice(&7u32.to_le_bytes());
+        token.extend_from_slice(b"token\\0");
+        token.extend_from_slice(&0u32.to_le_bytes());
+        token.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_blender_chunk(&token).is_err());
+
+        let mut clsid = vec![0u8; CBLENDER_DESC_SIZE];
+        clsid.extend_from_slice(&8u32.to_le_bytes());
+        clsid.extend_from_slice(b"clsid\\0");
+        clsid.extend_from_slice(&0u64.to_le_bytes());
+        clsid.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(parse_blender_chunk(&clsid).is_err());
+    }
+
+    #[test]
+    fn rejects_huge_fog_volume_and_obstacle_counts() {
+        let mut volumes = Vec::new();
+        volumes.extend_from_slice(&2u16.to_le_bytes());
+        volumes.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(LevelFogVolumes::parse(&volumes).is_err());
+
+        let mut obstacles = Vec::new();
+        obstacles.extend_from_slice(&2u16.to_le_bytes());
+        obstacles.extend_from_slice(&1u32.to_le_bytes());
+        obstacles.extend_from_slice(&[0u8; 64]);
+        obstacles.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(LevelFogVolumes::parse(&obstacles).is_err());
     }
 }
