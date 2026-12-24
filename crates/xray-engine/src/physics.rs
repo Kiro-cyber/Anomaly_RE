@@ -423,6 +423,12 @@ impl StalkerController {
             }
         }
 
+        if new_pos.iter().any(|value| !value.is_finite()) {
+            self.velocity = previous_velocity;
+            self.grounded = previous_grounded;
+            self.crouching = previous_crouching;
+            return;
+        }
         self.feet_position = new_pos;
 
         // 2. Vertical integration, ceiling check, and ground clamping
@@ -442,8 +448,13 @@ impl StalkerController {
             ) {
                 self.feet_position[1] = ceiling_feet_y;
                 self.velocity[1] = 0.0;
-            } else {
+            } else if next_y.is_finite() {
                 self.feet_position[1] = next_y;
+            } else {
+                self.velocity = previous_velocity;
+                self.grounded = previous_grounded;
+                self.crouching = previous_crouching;
+                return;
             }
             self.grounded = false;
             self.ground_material = None;
