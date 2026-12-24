@@ -39,6 +39,7 @@ fn translated_rotated_camera_maps_near_far_and_screen_halves() {
 }
 
 #[test]
+#[ignore = "requires a DirectX 12 adapter; run explicitly on GPU validation hardware"]
 fn texture_binding_alias_cache_and_failure_stages_on_dx12() {
     let mut renderer = Dx12Renderer::new(2).expect("DX12 device required");
     let root = std::env::temp_dir().join(format!("xray_visual_diag_{}", std::process::id()));
