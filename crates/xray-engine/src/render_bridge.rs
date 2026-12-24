@@ -2311,6 +2311,7 @@ fn model_search_paths(key: &str, level_dir: Option<&str>) -> impl Iterator<Item 
 /// texture links. Caching by shader name alone aliases unrelated level materials.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ResolvedTextureCacheKey {
+    diffuse_name: String,
     diffuse_dds: String,
     bump_dds: Option<String>,
     bump_hash_dds: Option<String>,
@@ -2330,6 +2331,7 @@ fn world_material_cache_key(
     (
         shader_raw.unwrap_or_default().to_owned(),
         links.iter().map(|link| ResolvedTextureCacheKey {
+            diffuse_name: link.diffuse_name.clone(),
             diffuse_dds: link.diffuse_dds.clone(),
             bump_dds: link.bump.as_ref().map(|bump| bump.bump_dds.clone()),
             bump_hash_dds: link.bump.as_ref().map(|bump| bump.bump_hash_dds.clone()),
