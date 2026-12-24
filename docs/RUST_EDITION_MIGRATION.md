@@ -28,7 +28,7 @@ Important verified gaps:
 2. `crates/xray-engine/src/game_loop.rs` stores `Option<Dx12Renderer>` and constructs `Dx12Renderer` directly.
 3. `crates/xray-engine/src/render_bridge.rs` imports DX12-specific resource types and accepts `&mut Dx12Renderer` throughout its rendering methods.
 4. `camera.rs`, `hud_weapon.rs`, `ui_inventory.rs`, `ui_pda.rs`, `ui_pause.rs`, `ui_pause/layout.rs`, `loading_screen.rs`, and `level_transition.rs` also expose DX12-specific types.
-5. The workspace contains no LuaJIT runtime crate and no `mlua`, `rlua`, or equivalent Lua interpreter dependency. `.scoc` parsing/marshalling is not execution of Lua scripts.
+5. `xray-scripting` embeds LuaJIT 5.1 through `mlua` with vendored LuaJIT. `ScriptHost` executes loaded chunks in a persistent VM; full X-Ray/Anomaly globals, userdata, callbacks and game-runtime wiring remain incomplete. `.scoc` parsing/marshalling remains separate from Lua execution.
 6. The repository README documents the DX12/Shader Model 6.6 renderer. DX11 scaffolding was incomplete and has been removed from the supported workspace.
 
 The engine currently constructs DX12 directly. The remaining renderer work is to complete the DX12 frame, resource and UI paths; DX11 is intentionally not part of the target architecture.
@@ -57,14 +57,14 @@ Engine/gameplay code should depend on these contracts where backend independence
 
 ### LuaJIT
 
-Add a dedicated scripting crate that embeds LuaJIT 5.1 and owns:
+The existing `xray-scripting` crate embeds LuaJIT 5.1 and must complete:
 
-- VM lifecycle and script search paths through the game VFS;
-- X-Ray/Anomaly global tables and userdata bindings;
+- VM lifecycle and script search paths through the game VFS (implemented: persistent VM, VFS discovery and preload of the script tree);
+- X-Ray/Anomaly global tables and userdata bindings (registration seam exists; domain bindings remain incomplete);
 - callback registration and dispatch;
-- error reporting with script path and stack trace;
+- error reporting with script path and useful Lua diagnostics;
 - deterministic teardown/reload boundaries;
-- compatibility tests using unmodified scripts from a legally supplied Anomaly installation.
+- compatibility tests using unmodified scripts from a legally supplied Anomaly installation.\n\n`EngineRuntime` exposes native-global registration, individual script execution and ordered execution of the available core bootstrap chunks. Bootstrap execution remains explicit until required engine globals are registered.
 
 The `.scoc` serializer/parser remains a separate persistence concern; it must not be mistaken for a script VM.
 
