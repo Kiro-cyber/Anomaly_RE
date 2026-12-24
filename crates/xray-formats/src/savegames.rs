@@ -573,11 +573,24 @@ pub struct SaveRegistries {
     pub trailing_bytes: Vec<u8>,
 }
 
-fn read_str_vec(cur: &mut ByteCursor<'_>) -> Result<Vec<String>, FormatError> {
-    let len = cur.read_u32()? as usize;
-    if len > 1_000_000 {
-        return Err(FormatError::InvalidValue("string list count exceeds sanity bound"));
+const MAX_REGISTRY_ENTRIES: usize = 65_536;
+
+fn read_registry_count(
+    cur: &mut ByteCursor<'_>,
+    min_record_bytes: usize,
+    label: &'static str,
+) -> Result<usize, FormatError> {
+    let count = cur.read_u32()? as usize;
+    if count > MAX_REGISTRY_ENTRIES
+        || count > cur.remaining() / min_record_bytes.max(1)
+    {
+        return Err(FormatError::InvalidValue(label));
     }
+    Ok(count)
+}
+
+fn read_str_vec(cur: &mut ByteCursor<'_>) -> Result<Vec<String>, FormatError> {
+    let len = read_registry_count(cur, 1, "string list count exceeds available data or sanity bound")?;
     let mut out = Vec::with_capacity(len);
     for _ in 0..len {
         out.push(cur.read_zstring()?);
@@ -602,7 +615,7 @@ impl SaveRegistries {
         let mut cur = ByteCursor::new(data);
 
         // 1. m_info_portions
-        let info_count = cur.read_u32()? as usize;
+        let info_count = read_registry_count(&mut cur, 6, "info portion count exceeds available data or sanity bound")?;
         let mut info_portions = Vec::with_capacity(info_count);
         for _ in 0..info_count {
             let id = cur.read_u16()?;
@@ -611,16 +624,16 @@ impl SaveRegistries {
         }
 
         // 2. m_character_relations
-        let rel_count = cur.read_u32()? as usize;
+        let rel_count = read_registry_count(&mut cur, 10, "character relation count exceeds available data or sanity bound")?;
         let mut character_relations = Vec::with_capacity(rel_count);
         for _ in 0..rel_count {
             let id = cur.read_u16()?;
-            let p_len = cur.read_u32()? as usize;
+            let p_len = read_registry_count(&mut cur, 6, "personal relation count exceeds available data or sanity bound")?;
             let mut personal = Vec::with_capacity(p_len);
             for _ in 0..p_len {
                 personal.push((cur.read_u16()?, cur.read_i32()?));
             }
-            let c_len = cur.read_u32()? as usize;
+            let c_len = read_registry_count(&mut cur, 8, "community relation count exceeds available data or sanity bound")?;
             let mut communities = Vec::with_capacity(c_len);
             for _ in 0..c_len {
                 communities.push((cur.read_i32()?, cur.read_i32()?));
@@ -635,11 +648,11 @@ impl SaveRegistries {
         }
 
         // 3. m_game_news
-        let news_owners = cur.read_u32()? as usize;
+        let news_owners = read_registry_count(&mut cur, 6, "game news owner count exceeds available data or sanity bound")?;
         let mut game_news = Vec::with_capacity(news_owners);
         for _ in 0..news_owners {
             let id = cur.read_u16()?;
-            let n_len = cur.read_u32()? as usize;
+            let n_len = read_registry_count(&mut cur, 16, "game news entry count exceeds available data or sanity bound")?;
             let mut items = Vec::with_capacity(n_len);
             for _ in 0..n_len {
                 let news_type = cur.read_u32()?;
@@ -659,18 +672,18 @@ impl SaveRegistries {
         }
 
         // 4. m_specific_characters
-        let sc_count = cur.read_u32()? as usize;
+        let sc_count = read_registry_count(&mut cur, 5, "specific character count exceeds available data or sanity bound")?;
         let mut specific_characters = Vec::with_capacity(sc_count);
         for _ in 0..sc_count {
             specific_characters.push((cur.read_zstring()?, cur.read_i32()?));
         }
 
         // 5. m_map_locations
-        let map_owners = cur.read_u32()? as usize;
+        let map_owners = read_registry_count(&mut cur, 6, "map location owner count exceeds available data or sanity bound")?;
         let mut map_locations = Vec::with_capacity(map_owners);
         for _ in 0..map_owners {
             let id = cur.read_u16()?;
-            let l_len = cur.read_u32()? as usize;
+            let l_len = read_registry_count(&mut cur, 10, "map location count exceeds available data or sanity bound")?;
             let mut locs = Vec::with_capacity(l_len);
             for _ in 0..l_len {
                 let object_id = cur.read_u16()?;
@@ -692,11 +705,11 @@ impl SaveRegistries {
         }
 
         // 6. m_game_tasks
-        let task_owners = cur.read_u32()? as usize;
+        let task_owners = read_registry_count(&mut cur, 6, "game task owner count exceeds available data or sanity bound")?;
         let mut tasks_by_owner = Vec::with_capacity(task_owners);
         for _ in 0..task_owners {
             let id = cur.read_u16()?;
-            let t_len = cur.read_u32()? as usize;
+            let t_len = read_registry_count(&mut cur, 71, "game task count exceeds available data or sanity bound")?;
             let mut tasks = Vec::with_capacity(t_len);
             for _ in 0..t_len {
                 let task_id = cur.read_zstring()?;
@@ -742,14 +755,14 @@ impl SaveRegistries {
         let active_task_id = cur.read_zstring()?;
 
         // 7. m_actor_statistics
-        let stat_owners = cur.read_u32()? as usize;
+        let stat_owners = read_registry_count(&mut cur, 6, "actor statistics owner count exceeds available data or sanity bound")?;
         let mut actor_statistics = Vec::with_capacity(stat_owners);
         for _ in 0..stat_owners {
             let id = cur.read_u16()?;
-            let sec_len = cur.read_u32()? as usize;
+            let sec_len = read_registry_count(&mut cur, 5, "actor statistics section count exceeds available data or sanity bound")?;
             let mut sections = Vec::with_capacity(sec_len);
             for _ in 0..sec_len {
-                let det_len = cur.read_u32()? as usize;
+                let det_len = read_registry_count(&mut cur, if alife_version > 0x0002 { 10 } else { 9 }, "actor statistics detail count exceeds available data or sanity bound")?;
                 let mut details = Vec::with_capacity(det_len);
                 for _ in 0..det_len {
                     let key = cur.read_zstring()?;
@@ -1036,6 +1049,20 @@ impl SavegameFile {
     /// Look up an ALife object by entity ID.
     pub fn find_object(&self, id: u16) -> Option<&SaveObjectRecord> {
         self.objects.iter().find(|o| o.spawn.id == id)
+    }
+}
+
+#[cfg(test)]
+mod registry_count_safety_tests {
+    use super::*;
+
+    #[test]
+    fn registry_counts_are_bounded_by_sanity_limit_and_remaining_bytes() {
+        assert!(SaveRegistries::parse(&u32::MAX.to_le_bytes(), 3).is_err());
+
+        let mut truncated = Vec::new();
+        truncated.extend_from_slice(&1u32.to_le_bytes());
+        assert!(SaveRegistries::parse(&truncated, 3).is_err());
     }
 }
 
