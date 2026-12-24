@@ -9,7 +9,7 @@ use std::ffi::CStr;
 use std::os::raw::c_char;
 use std::panic::catch_unwind;
 use std::ptr;
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use xray_core::ltx_loader::{LoadedLtxSource, OwnedLtxDocument};
 
 #[repr(C)]
@@ -101,16 +101,25 @@ impl HandleRegistry {
         }
 
         slot.entry = None;
-        slot.generation = slot.generation.wrapping_add(1);
-        if slot.generation == 0 {
-            slot.generation = 1;
+        // Never wrap a generation: after wraparound an ancient stale handle
+        // could become valid again. Retire exhausted slots permanently.
+        if let Some(next_generation) = slot.generation.checked_add(1) {
+            slot.generation = next_generation;
+            self.free_indices.push(idx);
         }
-        self.free_indices.push(idx);
         Ok(())
     }
 }
 
 static REGISTRY: LazyLock<RwLock<HandleRegistry>> = LazyLock::new(|| RwLock::new(HandleRegistry::new()));
+
+fn registry_read() -> RwLockReadGuard<'static, HandleRegistry> {
+    REGISTRY.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn registry_write() -> RwLockWriteGuard<'static, HandleRegistry> {
+    REGISTRY.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Open and parse an LTX configuration string in memory.
 /// Returns an opaque 64-bit handle or XR_INVALID_HANDLE on failure.
@@ -148,7 +157,7 @@ pub unsafe extern "C" fn xr_config_open_memory(
 
         let entry = ConfigEntry { doc };
 
-        let mut reg = REGISTRY.write().expect("lock poisoned");
+        let mut reg = registry_write();
         let handle = reg.insert(entry);
 
         if !out_status.is_null() {
@@ -184,7 +193,7 @@ pub unsafe extern "C" fn xr_config_read_string_buf(
             return XrStatus::InvalidParam as i32;
         }
 
-        let entry = match REGISTRY.read().expect("lock poisoned").get(handle) {
+        let entry = match registry_read().get(handle) {
             Some(e) => e,
             None => return XrStatus::InvalidHandle as i32,
         };
@@ -229,7 +238,7 @@ pub unsafe extern "C" fn xr_config_read_int(
             return def_val;
         }
 
-        let entry = match REGISTRY.read().expect("lock poisoned").get(handle) {
+        let entry = match registry_read().get(handle) {
             Some(e) => e,
             None => return def_val,
         };
@@ -263,7 +272,7 @@ pub unsafe extern "C" fn xr_config_read_float(
             return def_val;
         }
 
-        let entry = match REGISTRY.read().expect("lock poisoned").get(handle) {
+        let entry = match registry_read().get(handle) {
             Some(e) => e,
             None => return def_val,
         };
@@ -297,7 +306,7 @@ pub unsafe extern "C" fn xr_config_read_bool(
             return def_val;
         }
 
-        let entry = match REGISTRY.read().expect("lock poisoned").get(handle) {
+        let entry = match registry_read().get(handle) {
             Some(e) => e,
             None => return def_val,
         };
@@ -329,7 +338,7 @@ pub unsafe extern "C" fn xr_config_section_exists(
             return false;
         }
 
-        let entry = match REGISTRY.read().expect("lock poisoned").get(handle) {
+        let entry = match registry_read().get(handle) {
             Some(e) => e,
             None => return false,
         };
@@ -357,7 +366,7 @@ pub unsafe extern "C" fn xr_config_line_exists(
             return false;
         }
 
-        let entry = match REGISTRY.read().expect("lock poisoned").get(handle) {
+        let entry = match registry_read().get(handle) {
             Some(e) => e,
             None => return false,
         };
@@ -383,7 +392,7 @@ pub unsafe extern "C" fn xr_config_line_exists(
 #[no_mangle]
 pub unsafe extern "C" fn xr_config_free(handle: XrConfigHandle) -> i32 {
     let result = catch_unwind(|| {
-        let mut reg = REGISTRY.write().expect("lock poisoned");
+        let mut reg = registry_write();
         match reg.remove(handle) {
             Ok(()) => XrStatus::Success as i32,
             Err(e) => e as i32,
@@ -397,6 +406,28 @@ pub unsafe extern "C" fn xr_config_free(handle: XrConfigHandle) -> i32 {
 mod tests {
     use super::*;
     use std::ffi::CString;
+
+    #[test]
+    fn exhausted_generation_slot_is_retired_instead_of_wrapping() {
+        let mut registry = HandleRegistry::new();
+        registry.slots.push(Slot {
+            generation: u32::MAX,
+            entry: Some(Arc::new(ConfigEntry {
+                doc: OwnedLtxDocument::from_sources(&[]),
+            })),
+        });
+        let handle = ((u32::MAX as u64) << 32) | 0;
+        assert_eq!(registry.remove(handle), Ok(()));
+        assert!(registry.free_indices.is_empty());
+
+        let next = registry.insert(ConfigEntry {
+            doc: OwnedLtxDocument::from_sources(&[]),
+        });
+        assert_ne!(next, XR_INVALID_HANDLE);
+        assert_ne!(next, handle);
+        assert_eq!(registry.get(handle), None);
+        assert_eq!(registry.get(next).is_some(), true);
+    }
 
     #[test]
     fn test_handle_lifecycle_and_stale_detection() {
