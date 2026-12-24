@@ -348,6 +348,22 @@ impl FrameSubmit {
             {
                 return Err(FrameValidationError("mesh contains non-finite vertex, transform, or material data"));
             }
+            let vertex_count = mesh.vertices_xyz.len();
+            if vertex_count < 3 {
+                return Err(FrameValidationError("mesh must contain at least three vertices"));
+            }
+            if (!mesh.normals.is_empty() && mesh.normals.len() != vertex_count)
+                || (!mesh.uvs.is_empty() && mesh.uvs.len() != vertex_count)
+            {
+                return Err(FrameValidationError("mesh normal/UV counts must be zero or match vertex count"));
+            }
+            let index_count = if mesh.indices.is_empty() { vertex_count } else { mesh.indices.len() };
+            if index_count < 3 || index_count % 3 != 0 {
+                return Err(FrameValidationError("triangle-list mesh index count must be a non-zero multiple of three"));
+            }
+            if mesh.indices.iter().any(|index| *index as usize >= vertex_count) {
+                return Err(FrameValidationError("mesh index is outside vertex range"));
+            }
         }
         for skinned in &self.skinned_meshes {
             if skinned.bone_matrices.iter().flatten().flatten().any(|v| !v.is_finite()) {
@@ -486,6 +502,35 @@ mod tests {
         assert!(bad_ui.validate().unwrap_err().to_string().contains("UI rectangle"));
 
         assert!(FrameSubmit::default().validate().is_ok());
+    }
+
+    #[test]
+    fn frame_validation_rejects_malformed_mesh_topology_and_attributes() {
+        let short = FrameSubmit {
+            static_meshes: vec![MeshPacket { vertices_xyz: vec![[0.0; 3]; 2], ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(short.validate().unwrap_err().to_string().contains("three vertices"));
+
+        let mismatched = FrameSubmit {
+            dynamic_meshes: vec![MeshPacket {
+                vertices_xyz: vec![[0.0; 3]; 3],
+                normals: vec![[0.0, 1.0, 0.0]; 2],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(mismatched.validate().unwrap_err().to_string().contains("normal/UV"));
+
+        let out_of_range = FrameSubmit {
+            static_meshes: vec![MeshPacket {
+                vertices_xyz: vec![[0.0; 3]; 3],
+                indices: vec![0, 1, 3],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(out_of_range.validate().unwrap_err().to_string().contains("outside vertex range"));
     }
 
     #[test]
