@@ -134,24 +134,40 @@ impl ScriptHost {
     }
 
     pub fn discover_vfs(&self, vfs: &VirtualFileSystem) -> Result<Vec<DiscoveredScript>, ScriptError> {
-        let mut out = Vec::new();
         let roots = if self.config.script_roots.is_empty() {
             vec![PathBuf::from("gamedata/scripts"), PathBuf::from("scripts")]
         } else {
             self.config.script_roots.clone()
         };
+        let mut discovered = std::collections::BTreeMap::<String, usize>::new();
         for root in roots {
-            let root_s = root.to_string_lossy().replace('\\', "/");
-            for name in anomaly_bootstrap_order() {
-                let path = format!("{root_s}/{name}");
-                if let Ok(data) = vfs.read(&path) {
-                    out.push(DiscoveredScript {
-                        vfs_path: path,
-                        bytes: data.len(),
-                    });
+            let prefix = root.to_string_lossy().replace('\\', "/");
+            let files = vfs.list_files(&prefix)
+                .map_err(|error| ScriptError::Io(format!("list scripts under {prefix}: {error}")))?;
+            for path in files {
+                if !path.to_ascii_lowercase().ends_with(".script") {
+                    continue;
                 }
+                let bytes = vfs.file_size(&path)
+                    .map_err(|error| ScriptError::Io(format!("{path}: {error}")))?;
+                let bytes = usize::try_from(bytes)
+                    .map_err(|_| ScriptError::Io(format!("{path}: script size exceeds address space")))?;
+                discovered.insert(path, bytes);
             }
         }
+
+        let mut out: Vec<_> = discovered.into_iter()
+            .map(|(vfs_path, bytes)| DiscoveredScript { vfs_path, bytes })
+            .collect();
+        out.sort_by(|left, right| {
+            let priority = |path: &str| {
+                let name = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("");
+                anomaly_bootstrap_order().iter().position(|candidate| *candidate == name)
+                    .unwrap_or(usize::MAX)
+            };
+            priority(&left.vfs_path).cmp(&priority(&right.vfs_path))
+                .then_with(|| left.vfs_path.cmp(&right.vfs_path))
+        });
         Ok(out)
     }
 
