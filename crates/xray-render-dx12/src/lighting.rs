@@ -69,7 +69,7 @@ impl GpuLight {
             && self.range >= 0.0
             && self.color.iter().all(|value| value.is_finite())
             && self.direction.iter().all(|value| value.is_finite())
-            && self.light_type <= LightType::Directional as u32
+            && self.light_type < LightType::Directional as u32
             && self.spot_params.iter().all(|value| value.is_finite())
             && (self.light_type != LightType::Spot as u32
                 || (self.direction.iter().map(|value| (*value as f64).powi(2)).sum::<f64>() > 1.0e-10
@@ -110,6 +110,7 @@ impl DynamicLight {
             && self.color.iter().all(|v| v.is_finite())
             && self.range.is_finite()
             && self.range > 0.0
+            && self.light_type != LightType::Directional
             && self.spot_cone_angles.iter().all(|v| v.is_finite())
             && self.spot_cone_angles[0] >= 0.0
             && self.spot_cone_angles[1] >= self.spot_cone_angles[0]
@@ -341,6 +342,17 @@ impl LightManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directional_dynamic_lights_are_rejected_until_gpu_shader_supports_them() {
+        let mut gpu = GpuLight::default();
+        gpu.light_type = LightType::Directional as u32;
+        assert!(!gpu.is_valid());
+
+        let mut light = DynamicLight::new_point([0.0; 3], 10.0, [1.0; 4]);
+        light.light_type = LightType::Directional;
+        assert!(!light.is_valid());
+    }
 
     #[test]
     fn gpu_light_rejects_non_finite_and_invalid_fields() {
