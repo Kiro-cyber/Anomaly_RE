@@ -261,8 +261,17 @@ impl EngineRuntime {
             ammo_in_clip: weapon.ammo_in_clip,
             reserve_ammo: weapon.reserve_ammo,
             inventory_item_count: self.inventory.items.len(),
+            inventory_weight_kg: self.inventory.total_weight_kg(),
+            selected_inventory_uid: self.inventory.selected_uid,
             inventory_open: self.inventory.open,
             pda_open: self.pda.open,
+            pda_active_tab: match self.pda.active_tab {
+                PdaTab::Map => "map",
+                PdaTab::Quests => "quests",
+                PdaTab::Contacts => "contacts",
+            }.to_string(),
+            pda_quest_count: self.pda.quests.len(),
+            pda_blip_count: self.pda.blips.len(),
             elapsed_seconds: self.elapsed_sec,
         };
         let host = self.script_host.as_mut().ok_or_else(|| {
