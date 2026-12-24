@@ -110,8 +110,17 @@ DetailVSOutput vs_detail(uint vertex_id : SV_VertexID, uint instance_id : SV_Ins
     output.hemisphere = inst.hemi_light;
     // Native detail_s/detail_w use the clump's radial normal, biased upward,
     // and blend it with the original vertex position.
-    output.normal = lerp(normalize(world_pos - inst.position + float3(0.0, 0.75, 0.0)), v0.xyz, 0.25);
+    float3 radial_normal = safe_normalize(world_pos - inst.position + float3(0.0, 0.75, 0.0), float3(0.0, 1.0, 0.0));
+    output.normal = safe_normalize(lerp(radial_normal, safe_normalize(v0.xyz, float3(0.0, 1.0, 0.0)), 0.25), float3(0.0, 1.0, 0.0));
     return output;
+}
+
+float3 safe_normalize(float3 value, float3 fallback)
+{
+    float len_sq = dot(value, value);
+    return isfinite(len_sq) && len_sq > 1.0e-8
+        ? value * rsqrt(len_sq)
+        : fallback;
 }
 
 float4 sample_detail(DetailVSOutput input)
@@ -147,7 +156,7 @@ DetailGBufferOutput ps_detail_gbuffer(DetailVSOutput input)
     output.albedo = sample_detail(input);
     // deffer_detail_s/deffer_detail_w pass the slot's baked hemi to deffer_base.
     output.albedo.a = input.hemisphere;
-    output.normal = float4(normalize(input.normal) * 0.5 + 0.5, 1.0);
+    output.normal = float4(safe_normalize(input.normal, float3(0.0, 1.0, 0.0)) * 0.5 + 0.5, 1.0);
     output.material = float4(0.0, 1.0, 2.0 / 255.0, 0.75); // def_gloss, baked hemisphere
     return output;
 }
