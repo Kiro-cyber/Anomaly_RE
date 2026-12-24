@@ -57,9 +57,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err(format!("fixture SHA-256 mismatch: {}", entry.rel_path).into());
             }
             let text = String::from_utf8(bytes)?;
-            total_ltx_bytes += text.len();
+            total_ltx_bytes = total_ltx_bytes
+                .checked_add(text.len())
+                .ok_or("total LTX fixture size overflow")?;
             ltx_fixtures.push((entry.rel_path.clone(), text));
         }
+    }
+
+    if ltx_fixtures.is_empty() || total_ltx_bytes == 0 {
+        return Err("fixture manifest contains no non-empty LTX fixtures".into());
     }
 
     println!("Loaded {} LTX fixtures (total {} bytes text)", ltx_fixtures.len(), total_ltx_bytes);
