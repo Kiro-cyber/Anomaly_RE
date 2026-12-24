@@ -98,14 +98,25 @@ pub struct DiscoveredScript {
     pub bytes: usize,
 }
 
-#[derive(Debug)]
 pub struct ScriptHost {
     pub config: ScriptHostConfig,
     pub bindings: BindingRegistry,
     loaded: HashMap<String, String>,
     pub log: Vec<String>,
+    #[cfg(feature = "lua")]
+    runtime: Option<mlua::Lua>,
 }
 
+impl std::fmt::Debug for ScriptHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScriptHost")
+            .field("config", &self.config)
+            .field("bindings", &self.bindings)
+            .field("loaded_count", &self.loaded.len())
+            .field("log", &self.log)
+            .finish()
+    }
+}
 impl ScriptHost {
     pub fn new(config: ScriptHostConfig) -> Self {
         Self {
@@ -113,6 +124,8 @@ impl ScriptHost {
             bindings: BindingRegistry::with_anomaly_defaults(),
             loaded: HashMap::new(),
             log: Vec::new(),
+            #[cfg(feature = "lua")]
+            runtime: None,
         }
     }
 
@@ -183,10 +196,15 @@ impl ScriptHost {
 
     #[cfg(feature = "lua")]
     fn do_file_lua(&mut self, path: &str) -> Result<(), ScriptError> {
-        let _ = path;
-        Err(ScriptError::NotImplemented(
-            "mlua/LuaJIT link enabled but runtime wiring pending",
-        ))
+        let source = self
+            .loaded
+            .get(path)
+            .ok_or_else(|| ScriptError::Missing(path.to_string()))?;
+        let lua = self.runtime.get_or_insert_with(mlua::Lua::new);
+        lua.load(source.as_str())
+            .set_name(path)
+            .exec()
+            .map_err(|error| ScriptError::Runtime(format!("{path}: {error}")))
     }
 
     pub fn bootstrap_anomaly(&mut self, vfs: &VirtualFileSystem) -> Result<usize, ScriptError> {
@@ -219,15 +237,36 @@ mod tests {
         );
     }
 
+    #[cfg(not(feature = "lua"))]
     #[test]
-    fn do_file_never_reports_success_without_a_lua_runtime() {
+    fn do_file_reports_missing_runtime_when_feature_is_disabled() {
         let mut host = ScriptHost::new(ScriptHostConfig::default());
         host.loaded.insert("scripts/test.script".into(), "return true".into());
-        let result = host.do_file("scripts/test.script");
-        #[cfg(not(feature = "lua"))]
-        assert!(matches!(result, Err(ScriptError::NotImplemented(_))));
-        #[cfg(feature = "lua")]
-        assert!(matches!(result, Err(ScriptError::NotImplemented(_))));
+        assert!(matches!(
+            host.do_file("scripts/test.script"),
+            Err(ScriptError::NotImplemented(_))
+        ));
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn do_file_executes_loaded_scripts_in_a_persistent_luajit_state() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("scripts/first.script".into(), "counter = 40".into());
+        host.loaded.insert("scripts/second.script".into(), "counter = counter + 2".into());
+        host.do_file("scripts/first.script").unwrap();
+        host.do_file("scripts/second.script").unwrap();
+        let value: i64 = host.runtime.as_ref().unwrap().globals().get("counter").unwrap();
+        assert_eq!(value, 42);
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn do_file_reports_lua_runtime_errors_with_the_script_path() {
+        let mut host = ScriptHost::new(ScriptHostConfig::default());
+        host.loaded.insert("scripts/broken.script".into(), "error('broken')".into());
+        let error = host.do_file("scripts/broken.script").unwrap_err();
+        assert!(matches!(error, ScriptError::Runtime(message) if message.contains("scripts/broken.script")));
     }
 
     #[test]
@@ -242,14 +281,15 @@ mod tests {
         assert!(!anomaly_bootstrap_order().is_empty());
     }
 
+    #[cfg(feature = "lua")]
     #[test]
-    fn load_and_dofile_reports_missing_runtime() {
+    fn load_and_dofile_keeps_script_globals_between_files() {
         let mut host = ScriptHost::new(ScriptHostConfig::default());
-        host.loaded
-            .insert("test.script".into(), "function update() end".into());
-        assert!(matches!(
-            host.do_file("test.script"),
-            Err(ScriptError::NotImplemented(_))
-        ));
+        host.loaded.insert("first.script".into(), "function update() return 7 end".into());
+        host.loaded.insert("second.script".into(), "result = update()".into());
+        host.do_file("first.script").unwrap();
+        host.do_file("second.script").unwrap();
+        let result: i64 = host.runtime.as_ref().unwrap().globals().get("result").unwrap();
+        assert_eq!(result, 7);
     }
 }
