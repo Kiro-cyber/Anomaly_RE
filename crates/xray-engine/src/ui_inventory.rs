@@ -2479,7 +2479,8 @@ impl InventoryManager {
             let Some(weapon_item) = self.item_in_slot(equipment_slot).cloned() else {
                 continue;
             };
-            if !matches!(hw.state, WeaponState::Reloading)
+            if weapon_item.source_scoc.is_none()
+                && !matches!(hw.state, WeaponState::Reloading)
                 && let Some(ammo_section) = self.weapon_ammo_section(&weapon_item)
             {
                 let inventory_reserve = self.reserve_ammo_for_weapon(&weapon_item);
@@ -2564,6 +2565,7 @@ impl InventoryManager {
         ammo_left: u16,
         mut alife: Option<&mut AlifeManager>,
     ) {
+        if item.source_scoc.is_some() { return; }
         let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok()) else { return };
         let Some(manager) = alife.as_deref_mut() else { return };
         let actor_id = manager.host_actor_id.unwrap_or(0);
@@ -2630,7 +2632,8 @@ impl InventoryManager {
                 if remaining_quantity == 0 {
                     self.items.retain(|item| item.uid != uid);
                     if self.selected_uid == Some(uid) { self.selected_uid = None; }
-                    if let Some(manager) = alife.as_deref_mut()
+                    if snapshot.source_scoc.is_none()
+                        && let Some(manager) = alife.as_deref_mut()
                         && let Some(entity_id) = snapshot.source_id.and_then(|id| u16::try_from(id).ok())
                         && manager.entity(entity_id).is_some_and(|entity| {
                             entity.parent_id == manager.host_actor_id.unwrap_or(0)
