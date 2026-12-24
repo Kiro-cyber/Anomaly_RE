@@ -560,6 +560,8 @@ impl FrameSubmit {
                 !finite(&glyph.screen_rect) || !finite(&glyph.uv_rect)
                     || glyph.screen_rect[2] < 0.0 || glyph.screen_rect[3] < 0.0
                     || glyph.uv_rect.iter().any(|uv| !(0.0..=1.0).contains(uv))
+                    || glyph.uv_rect[2] < glyph.uv_rect[0]
+                    || glyph.uv_rect[3] < glyph.uv_rect[1]
             }) {
                 return Err(FrameValidationError("UI text contains invalid glyph geometry"));
             }
@@ -818,6 +820,28 @@ mod tests {
             ..Default::default()
         };
         assert!(bad_skinned_material.validate().unwrap_err().to_string().contains("skinned mesh material"));
+    }
+
+    #[test]
+    fn frame_validation_rejects_inverted_glyph_uv_rectangles() {
+        for uv_rect in [
+            [0.8, 0.0, 0.2, 1.0],
+            [0.0, 0.9, 1.0, 0.1],
+        ] {
+            let frame = FrameSubmit {
+                ui_text: vec![UiTextPacket {
+                    size_px: 16.0,
+                    font_vpath: Some("textures/ui/font.dds".into()),
+                    glyphs: vec![UiGlyphPacket {
+                        screen_rect: [0.0, 0.0, 8.0, 12.0],
+                        uv_rect,
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            assert!(frame.validate().unwrap_err().to_string().contains("glyph geometry"));
+        }
     }
 
     #[test]
