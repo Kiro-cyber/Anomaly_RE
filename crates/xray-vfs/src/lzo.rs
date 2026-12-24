@@ -343,12 +343,11 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
     let mut lit_start = 0usize;
 
     while ip + 3 < in_len {
-        let v = u32::from_le_bytes([
-            input[ip],
-            input[ip + 1],
-            input[ip + 2],
-            input.get(ip + 3).copied().unwrap_or(0),
-        ]);
+        // Hash the three-byte minimum match, not four bytes: the fourth byte
+        // may differ even when a useful LZO match begins at this position.
+        let v = u32::from(input[ip])
+            | (u32::from(input[ip + 1]) << 8)
+            | (u32::from(input[ip + 2]) << 16);
         let dindex = ((v.wrapping_mul(0x1824429d)) >> (32 - D_BITS)) as usize & (D_SIZE - 1);
         let m_pos = dict[dindex] as usize;
         dict[dindex] = ip as u32;
