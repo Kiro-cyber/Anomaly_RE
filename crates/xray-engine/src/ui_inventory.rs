@@ -2542,7 +2542,11 @@ impl InventoryManager {
             aud.play_item_use(&item.section);
         }
 
-        // Decrement remaining uses / quantity / remove when depleted
+        // Each unit in a stack has its own configured number of uses.
+        let max_uses = self.configured_max_uses(&item.section)
+            .or_else(|| classify_section_meta(&item.section).default_uses)
+            .unwrap_or(1)
+            .max(1);
         let mut remove_item = false;
         if let Some(it) = self.item_mut(uid) {
             if let Some(uses) = it.remaining_uses {
@@ -2550,7 +2554,7 @@ impl InventoryManager {
                     it.remaining_uses = Some(uses - 1);
                 } else if it.quantity > 1 {
                     it.quantity -= 1;
-                    it.remaining_uses = Some(1);
+                    it.remaining_uses = Some(max_uses);
                 } else {
                     remove_item = true;
                 }
@@ -2735,7 +2739,7 @@ impl InventoryManager {
                 };
                 let options = if is_trader {
                     vec![
-                        "1. Restock Medkit (+1 Medkit)".to_string(),
+                        "1. Trading is not available yet.".to_string(),
                         "2. What's the news around Cordon?".to_string(),
                         "3. Catch you later.".to_string(),
                     ]
@@ -2838,11 +2842,7 @@ impl InventoryManager {
                         if is_last {
                             close_dialogue = true;
                         } else if dlg.is_trader && idx == 0 {
-                            self.add_item("medkit");
-                            if let Some(aud) = audio.as_deref_mut() {
-                                aud.play_item_pickup();
-                            }
-                            dlg.status_line = "Received Medkit from trader.".to_string();
+                            dlg.status_line = "Trading is not implemented yet; no money or items were exchanged.".to_string();
                         } else {
                             dlg.status_line =
                                 "Artifact signals spotted north near the old factory.".to_string();
@@ -3757,6 +3757,25 @@ mod tests {
         assert_eq!(inv.item(uid).unwrap().ammo_elapsed, Some(7));
         let peer = inv.export_to_scoc().extract_peer_state();
         assert_eq!(peer.inventory[0].ammo_elapsed, Some(7));
+    }
+
+    #[test]
+    fn stacked_consumables_reset_uses_for_each_new_unit() {
+        let mut inventory = InventoryManager::new();
+        let uid = inventory.add_item("medkit_army");
+        {
+            let item = inventory.item_mut(uid).unwrap();
+            item.quantity = 2;
+            item.remaining_uses = Some(2);
+        }
+
+        assert!(inventory.use_item(uid, None, None, None).is_some());
+        assert_eq!(inventory.item(uid).unwrap().quantity, 2);
+        assert_eq!(inventory.item(uid).unwrap().remaining_uses, Some(1));
+
+        assert!(inventory.use_item(uid, None, None, None).is_some());
+        assert_eq!(inventory.item(uid).unwrap().quantity, 1);
+        assert_eq!(inventory.item(uid).unwrap().remaining_uses, Some(1));
     }
 
     #[test]
