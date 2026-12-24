@@ -924,8 +924,14 @@ impl ScopAlifeEntity {
 
     /// Serialize Chunk 1 ALife objects payload.
     pub fn encode_list(entities: &[Self]) -> Result<Vec<u8>, FormatError> {
-        let mut out = Vec::with_capacity(4 + entities.len() * 96);
-        out.extend_from_slice(&(entities.len() as u32).to_le_bytes());
+        let entity_count = u32::try_from(entities.len())
+            .map_err(|_| FormatError::InvalidValue(".scop entity count exceeds u32"))?;
+        let capacity = entities.len().checked_mul(96).and_then(|n| n.checked_add(4))
+            .ok_or(FormatError::InvalidValue(".scop entity list size overflow"))?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(capacity)
+            .map_err(|_| FormatError::InvalidValue(".scop entity list allocation failed"))?;
+        out.extend_from_slice(&entity_count.to_le_bytes());
         for entity in entities {
             out.push(entity.kind() as u8);
 
