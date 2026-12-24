@@ -542,14 +542,14 @@ impl DumbConvexVolume {
             let t2 = [p0[0] - p2[0], p0[1] - p2[1], p0[2] - p2[2]];
             let mut n = cross3(t1, t2);
             let mut len = dot3(n, n).sqrt();
-            if len <= f32::MIN_POSITIVE {
+            if !len.is_finite() || len <= f32::MIN_POSITIVE {
                 if self.polys[i].points.len() > 3 {
                     let p3 = self.points[self.polys[i].points[3]];
                     let t2_alt = [p0[0] - p3[0], p0[1] - p3[1], p0[2] - p3[2]];
                     n = cross3(t1, t2_alt);
                     len = dot3(n, n).sqrt();
                 }
-                if len <= f32::MIN_POSITIVE {
+                if !len.is_finite() || len <= f32::MIN_POSITIVE {
                     self.polys.remove(i);
                     continue;
                 }
@@ -559,6 +559,10 @@ impl DumbConvexVolume {
             n[1] *= inv;
             n[2] *= inv;
             let d = -dot3(n, p0);
+            if !n.iter().all(|value| value.is_finite()) || !d.is_finite() {
+                self.polys.remove(i);
+                continue;
+            }
             self.polys[i].plane_n = n;
             self.polys[i].plane_d = d;
             i += 1;
@@ -567,7 +571,11 @@ impl DumbConvexVolume {
 
     /// Extrude base convex hull against `light_direction` and return outward culling planes.
     pub fn compute_caster_model(&mut self, light_direction: [f32; 3]) -> Vec<Plane> {
-        if self.points.is_empty() {
+        if self.points.is_empty()
+            || !light_direction.iter().all(|value| value.is_finite())
+            || !dot3(light_direction, light_direction).is_finite()
+            || !self.points.iter().flatten().all(|value| value.is_finite())
+        {
             return Vec::new();
         }
         let mut cog = [0.0f32; 3];
@@ -1769,6 +1777,28 @@ pub fn project_world_to_csm_atlas(
 mod tests {
     use super::*;
     use crate::camera::{matrix_build_camera_dir, matrix_build_projection};
+
+    #[test]
+    fn dumb_convex_volume_discards_non_finite_and_degenerate_planes() {
+        let mut volume = DumbConvexVolume {
+            points: vec![
+                [0.0, 0.0, 0.0],
+                [f32::MAX, 0.0, 0.0],
+                [0.0, f32::MAX, 0.0],
+                [0.0, 0.0, f32::MAX],
+            ],
+            polys: vec![DumbPoly {
+                points: vec![0, 1, 2, 3],
+                plane_n: [0.0, 1.0, 0.0],
+                plane_d: 0.0,
+            }],
+        };
+        let planes = volume.compute_caster_model([0.0, -1.0, 0.0]);
+        assert!(planes.iter().all(|plane| {
+            plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
+        }));
+        assert!(volume.compute_caster_model([f32::NAN, 0.0, 0.0]).is_empty());
+    }
 
     #[test]
     fn rain_setup_rejects_overflow_from_finite_camera_coordinates() {
