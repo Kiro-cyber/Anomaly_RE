@@ -465,6 +465,7 @@ fn build_test_save_and_scoc() -> (ScopSaveFile, ScocFile) {
 }
 
 #[test]
+#[ignore = "requires a DirectX 12 adapter; run explicitly on GPU validation hardware"]
 fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
     let temp = make_temp_dir("full_pipeline");
     let level_dir = temp.0.join("levels").join("l01_escape");
