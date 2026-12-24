@@ -132,6 +132,26 @@ fn validate_packet(packet: &MeshPacket) -> Result<(), Dx11Error> {
     if vertex_count == 0 {
         return Err(Dx11Error::Other("empty mesh".into()));
     }
+    if !packet.normals.is_empty() && packet.normals.len() != packet.vertices_xyz.len() {
+        return Err(Dx11Error::Other(
+            "mesh normal count must be zero or match vertex count".into(),
+        ));
+    }
+    if !packet.uvs.is_empty() && packet.uvs.len() != packet.vertices_xyz.len() {
+        return Err(Dx11Error::Other(
+            "mesh UV count must be zero or match vertex count".into(),
+        ));
+    }
+    if packet
+        .vertices_xyz
+        .iter()
+        .flatten()
+        .chain(packet.normals.iter().flatten())
+        .chain(packet.uvs.iter().flatten())
+        .any(|value| !value.is_finite())
+    {
+        return Err(Dx11Error::Other("mesh contains non-finite vertex data".into()));
+    }
     u32::try_from(packet.indices.len())
         .map_err(|_| Dx11Error::Other("mesh has too many indices for D3D11".into()))?;
     if let Some(index) = packet.indices.iter().copied().find(|&i| i >= vertex_count) {
@@ -146,6 +166,29 @@ fn validate_packet(packet: &MeshPacket) -> Result<(), Dx11Error> {
 mod tests {
     use super::*;
     use crate::Dx11Device;
+
+    #[test]
+    fn rejects_mismatched_optional_vertex_attributes() {
+        let dev = Dx11Device::headless();
+        let packet = MeshPacket {
+            vertices_xyz: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            normals: vec![[0.0, 1.0, 0.0]],
+            ..Default::default()
+        };
+        let error = UploadedMesh::upload(&dev, &packet).unwrap_err();
+        assert!(error.to_string().contains("normal count"));
+    }
+
+    #[test]
+    fn rejects_non_finite_vertex_attributes() {
+        let dev = Dx11Device::headless();
+        let packet = MeshPacket {
+            vertices_xyz: vec![[f32::NAN, 0.0, 0.0]],
+            ..Default::default()
+        };
+        let error = UploadedMesh::upload(&dev, &packet).unwrap_err();
+        assert!(error.to_string().contains("non-finite"));
+    }
 
     #[test]
     fn rejects_empty_mesh() {
