@@ -2408,7 +2408,7 @@ impl InventoryManager {
         &mut self,
         uid: u64,
         hud_weapon: Option<&mut HudWeaponController>,
-        alife: Option<&mut AlifeManager>,
+        mut alife: Option<&mut AlifeManager>,
         audio: Option<&mut AudioManager>,
     ) -> Option<ItemUseEffect> {
         let item = self.item(uid)?.clone();
@@ -2464,7 +2464,7 @@ impl InventoryManager {
         self.actor_stats.radiation =
             (self.actor_stats.radiation + effect.radiation_delta).clamp(0.0, 1.0);
 
-        if let Some(mgr) = alife {
+        if let Some(mgr) = alife.as_deref_mut() {
             mgr.actor_stats.health = self.actor_stats.health;
             mgr.actor_stats.stamina = self.actor_stats.stamina;
             mgr.actor_stats.bleeding = self.actor_stats.bleeding;
@@ -2501,6 +2501,15 @@ impl InventoryManager {
         }
         if remove_item {
             self.items.retain(|it| it.uid != uid);
+            if let Some(mgr) = alife.as_deref_mut()
+                && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
+                && mgr.entity(entity_id).is_some_and(|entity| {
+                    entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+                        && matches!(entity.kind, ScopAlifeKind::Weapon | ScopAlifeKind::InventoryItem)
+                })
+            {
+                let _ = mgr.remove_entity(entity_id);
+            }
             if self.selected_uid == Some(uid) {
                 self.selected_uid = None;
             }
