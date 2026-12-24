@@ -48,6 +48,16 @@ pub struct CameraConstants {
 }
 
 impl CameraConstants {
+    /// Reject non-finite values before they enter GPU constant buffers.
+    pub fn is_finite(&self) -> bool {
+        self.view.iter().flatten()
+            .chain(self.proj.iter().flatten())
+            .chain(self.view_proj.iter().flatten())
+            .chain(self.cam_pos.iter())
+            .chain(self.padding.iter())
+            .all(|value| value.is_finite())
+    }
+
     /// HUD draws address a world matrix followed by a precomposed clip matrix.
     /// The optional lighting matrix contains ambient, hemisphere, sun color and sun direction.
     pub fn set_hud_draw_layout(&mut self, model_light_index: Option<usize>) {
