@@ -124,7 +124,7 @@ pub struct DiscoveredScript {
 }
 
 /// Safe, deferred commands Lua scripts can request from the owning EngineRuntime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeCommand {
     ToggleInventory,
     TogglePda,
@@ -637,8 +637,13 @@ mod tests {
             ammo_in_clip: 0,
             reserve_ammo: 0,
             inventory_item_count: 0,
+            inventory_weight_kg: 0.0,
+            selected_inventory_uid: None,
             inventory_open: false,
             pda_open: false,
+            pda_active_tab: "map".into(),
+            pda_quest_count: 0,
+            pda_blip_count: 0,
             elapsed_seconds: 0.0,
         }).unwrap();
         host.loaded.insert(
