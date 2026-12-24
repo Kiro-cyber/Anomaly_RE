@@ -48,7 +48,9 @@ struct Layout {
 
 impl Layout {
     fn new(width: u32, height: u32) -> Self {
-        let (width, height) = (width as f32, height as f32);
+        // A minimized or not-yet-created swapchain can report a zero-sized
+        // client area. Keep layout math finite until a valid resize arrives.
+        let (width, height) = (width.max(1) as f32, height.max(1) as f32);
         let aspect = width / height;
         let (center_scale, side_width) = if aspect > 1.77 {
             (0.75, 171.0 * 0.75)
@@ -265,5 +267,21 @@ impl LoadingScreen {
             }
         }
         renderer.ui_flush(width, height)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::Layout;
+
+    #[test]
+    fn zero_sized_loading_screen_uses_finite_fallback_layout() {
+        let layout = Layout::new(0, 0);
+        assert_eq!((layout.width, layout.height), (1.0, 1.0));
+        assert!(layout.center_scale.is_finite());
+        assert!(layout.side_width.is_finite());
+        assert!(layout.rect([10.0, 20.0, 30.0, 40.0]).into_iter().all(f32::is_finite));
+        assert!(layout.center([10.0, 20.0, 30.0, 40.0]).into_iter().all(f32::is_finite));
     }
 }
