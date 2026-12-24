@@ -47,10 +47,15 @@ enum {
 int32_t xr_dx12_renderer_create(uint32_t worker_count, Dx12Renderer **out_ptr);
 int32_t xr_dx12_renderer_destroy(Dx12Renderer *renderer);
 int32_t xr_dx12_renderer_attach_window(Dx12Renderer *renderer, void *hwnd, uint32_t width, uint32_t height);
+int32_t xr_dx12_renderer_resize(Dx12Renderer *renderer, uint32_t width, uint32_t height);
 int32_t xr_dx12_renderer_begin_frame(Dx12Renderer *renderer);
 int32_t xr_dx12_renderer_clear(Dx12Renderer *renderer, float r, float g, float b, float a);
 int32_t xr_dx12_renderer_end_frame(Dx12Renderer *renderer, uint32_t vsync);
 int32_t xr_dx12_renderer_wait_for_gpu(Dx12Renderer *renderer);
+
+/* Device state: 0 = OK, 1 = Lost, 2 = NeedReset. */
+int32_t xr_dx12_renderer_get_device_state(Dx12Renderer *renderer, int32_t *out_state);
+int32_t xr_dx12_renderer_get_stats(Dx12Renderer *renderer, void *out_stats);
 
 /* Serialize calls per renderer. All pointers must designate live sized memory.
  * Data is copied before return. On failure a valid out_handle is set to zero.
@@ -62,6 +67,9 @@ int32_t xr_dx12_create_mesh(Dx12Renderer *renderer, const void *vertices,
 int32_t xr_dx12_destroy_mesh(Dx12Renderer *renderer, XRayMeshHandle handle);
 int32_t xr_dx12_update_camera(Dx12Renderer *renderer, const CameraConstants *camera_constants_ptr);
 int32_t xr_dx12_draw_indexed(Dx12Renderer *renderer, XRayMeshHandle mesh_handle);
+int32_t xr_dx12_draw_textured(Dx12Renderer *renderer, XRayMeshHandle mesh_handle, uint32_t albedo_index);
+int32_t xr_dx12_draw_material_mesh(Dx12Renderer *renderer, XRayMeshHandle mesh_handle,
+    uint32_t albedo_index, uint32_t normal_index, uint32_t material_index);
 
 #ifdef __cplusplus
 }
