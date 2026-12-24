@@ -165,7 +165,7 @@ mod tests {
     #[test]
     #[ignore = "requires a DirectX 12 adapter"]
     fn test_worker_command_ring_fence_synchronization() {
-    let ctx = Dx12DeviceContext::new(false)
+        let ctx = Dx12DeviceContext::new(false)
         .expect("DirectX 12 adapter is required when this explicitly ignored test is run");
         let manager = MultiThreadedCommandManager::new(
             &ctx.device,
