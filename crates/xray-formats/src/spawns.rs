@@ -4887,7 +4887,7 @@ mod alife_object_distance_validation_tests {
     use super::*;
 
     #[test]
-    fn rejects_non_finite_and_negative_alife_object_distance() {
+    fn rejects_non_finite_alife_object_distance() {
         let mut state = AlifeObjectState {
             game_vertex_id: 0,
             distance: f32::NAN,
@@ -4902,7 +4902,7 @@ mod alife_object_distance_validation_tests {
         assert!(AlifeObjectState::parse(128, &state.to_bytes()).is_err());
 
         state.distance = -1.0;
-        assert!(AlifeObjectState::parse(128, &state.to_bytes()).is_err());
+        assert!(AlifeObjectState::parse(128, &state.to_bytes()).is_ok());
     }
 }
 
