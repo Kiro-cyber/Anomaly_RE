@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Error, HRESULT, Result as WinResult, s};
 
-use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, matrices_are_finite};
+use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, matrices_are_finite, vertices_are_finite};
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
 fn failure() -> Error {
@@ -544,8 +544,10 @@ impl GeometryState {
         format: u32,
         stride: u32,
     ) -> WinResult<MeshHandle> {
-        if !valid_mesh_upload(vertices.len(), indices.len(), count, format, stride) {
-            return Err(failure());
+        if !valid_mesh_upload(vertices.len(), indices.len(), count, format, stride)
+            || !vertices_are_finite(vertices)
+        {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
         }
         let vertices_buffer = UploadBuffer::new(device, vertices)?;
         let indices_buffer = UploadBuffer::new(device, indices)?;
