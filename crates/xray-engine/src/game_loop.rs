@@ -241,15 +241,34 @@ impl EngineRuntime {
         let world_loaded = self.world.is_some();
         let alife_entity_count = self.alife.as_ref().map_or(0, |alife| alife.entities.len());
         let online_entity_count = self.alife.as_ref().map_or(0, |alife| alife.online_entity_count());
-        let host = self.script_host.as_mut().ok_or_else(|| {
-            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
-        })?;
-        host.register_runtime_snapshot(
+        let stats = self.alife.as_ref()
+            .map(|alife| &alife.actor_stats)
+            .unwrap_or(&self.inventory.actor_stats);
+        let weapon = self.hud_weapon.active_weapon();
+        let snapshot = xray_scripting::RuntimeSnapshot {
             level_name,
             world_loaded,
             alife_entity_count,
             online_entity_count,
-        )
+            actor_position: self.physics.feet_position,
+            actor_health: stats.health,
+            actor_stamina: stats.stamina,
+            actor_radiation: stats.radiation,
+            actor_bleeding: stats.bleeding,
+            camera_yaw: self.camera.yaw,
+            camera_pitch: self.camera.pitch,
+            active_weapon: weapon.section.clone(),
+            ammo_in_clip: weapon.ammo_in_clip,
+            reserve_ammo: weapon.reserve_ammo,
+            inventory_item_count: self.inventory.items.len(),
+            inventory_open: self.inventory.open,
+            pda_open: self.pda.open,
+            elapsed_seconds: self.elapsed_sec,
+        };
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.register_runtime_snapshot(snapshot)
     }
 
     /// Execute a previously discovered Anomaly script in the runtime's persistent LuaJIT state.
