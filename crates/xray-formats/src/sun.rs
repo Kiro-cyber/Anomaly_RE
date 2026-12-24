@@ -85,6 +85,9 @@ impl Default for SunRay {
 /// General 4x4 cofactor matrix inverse (handles perspective & orthographic matrices,
 /// matching `D3DXMatrixInverse`). Returns `None` if singular or non-finite.
 pub fn matrix_invert_44(m: &XRayMatrix) -> Option<XRayMatrix> {
+    if !m.iter().flatten().all(|value| value.is_finite()) {
+        return None;
+    }
     let m: [[f64; 4]; 4] = std::array::from_fn(|r| std::array::from_fn(|c| m[r][c] as f64));
     let s0 = m[0][0] * m[1][1] - m[1][0] * m[0][1];
     let s1 = m[0][0] * m[1][2] - m[1][0] * m[0][2];
@@ -106,7 +109,7 @@ pub fn matrix_invert_44(m: &XRayMatrix) -> Option<XRayMatrix> {
     }
     let inv_det = 1.0 / det;
 
-    Some([
+    let out = [
         [
             ((m[1][1] * c5 - m[1][2] * c4 + m[1][3] * c3) * inv_det) as f32,
             ((-m[0][1] * c5 + m[0][2] * c4 - m[0][3] * c3) * inv_det) as f32,
@@ -131,7 +134,8 @@ pub fn matrix_invert_44(m: &XRayMatrix) -> Option<XRayMatrix> {
             ((-m[3][0] * s3 + m[3][1] * s1 - m[3][2] * s0) * inv_det) as f32,
             ((m[2][0] * s3 - m[2][1] * s1 + m[2][2] * s0) * inv_det) as f32,
         ],
-    ])
+    ];
+    out.iter().flatten().all(|value| value.is_finite()).then_some(out)
 }
 
 /// Build an off-center left-handed orthographic projection matrix for `[0, 1]` D3D depth
@@ -336,7 +340,13 @@ impl FixedConvexVolume {
                     let per_plane_view = cross3(plane_n, self.view_ray.dir);
                     let per_view_to_plane = cross3(per_plane_view, self.view_ray.dir);
                     let denom = dot3(ray.dir, per_view_to_plane);
+                    if !denom.is_finite() || denom.abs() <= EPS_S {
+                        continue;
+                    }
                     let tmp_mag = -plane_dot_ray / denom;
+                    if !tmp_mag.is_finite() {
+                        continue;
+                    }
                     if tmp_mag > max_mag {
                         max_mag = tmp_mag;
                     }
@@ -1742,6 +1752,20 @@ pub fn project_world_to_csm_atlas(
 mod tests {
     use super::*;
     use crate::camera::{matrix_build_camera_dir, matrix_build_projection};
+
+    #[test]
+    fn matrix_invert_44_rejects_non_finite_input_and_overflowed_output() {
+        let mut non_finite = XRAY_IDENTITY_MATRIX;
+        non_finite[0][0] = f32::NAN;
+        assert!(matrix_invert_44(&non_finite).is_none());
+
+        let mut overflowing = XRAY_IDENTITY_MATRIX;
+        overflowing[0][0] = f32::MIN_POSITIVE;
+        overflowing[1][1] = f32::MIN_POSITIVE;
+        overflowing[2][2] = f32::MIN_POSITIVE;
+        overflowing[3][3] = f32::MIN_POSITIVE;
+        assert!(matrix_invert_44(&overflowing).is_none());
+    }
 
     #[test]
     fn matrix_invert_44_roundtrips_perspective_and_ortho() {
