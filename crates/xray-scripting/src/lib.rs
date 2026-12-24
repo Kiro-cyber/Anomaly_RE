@@ -423,6 +423,34 @@ mod tests {
     }
 
     #[test]
+    fn discover_vfs_includes_scriptx_and_ignores_non_script_files() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xray_script_discovery_{nonce}"));
+        let scripts = root.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("bind_stalker.script"), b"function bind() end").unwrap();
+        std::fs::write(scripts.join("custom.scriptx"), b"function custom() end").unwrap();
+        std::fs::write(scripts.join("notes.txt"), b"not a script").unwrap();
+
+        let mut vfs = VirtualFileSystem::new();
+        vfs.mount_loose_dir(&root);
+        let host = ScriptHost::new(ScriptHostConfig::default());
+        let discovered = host.discover_vfs(&vfs).unwrap();
+        let paths: Vec<_> = discovered.iter().map(|script| script.vfs_path.as_str()).collect();
+
+        assert!(paths.contains(&"gamedata/scripts/bind_stalker.script"));
+        assert!(paths.contains(&"gamedata/scripts/custom.scriptx"));
+        assert!(!paths.iter().any(|path| path.ends_with("notes.txt")));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn script_source_filter_accepts_script_and_scriptx_case_insensitively() {
         for path in [
             "scripts/bind_stalker.script",
