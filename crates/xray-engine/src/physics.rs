@@ -192,6 +192,16 @@ impl StalkerController {
             return false;
         }
         let min_floor_ny = self.config.max_slope_deg.to_radians().cos();
+        if !target_y.is_finite() || !drop_allowance.is_finite() {
+            self.feet_position = previous_position;
+            self.velocity = previous_velocity;
+            self.grounded = previous_grounded;
+            self.crouching = previous_crouching;
+            self.ground_normal = previous_ground_normal;
+            self.ground_material = previous_ground_material;
+            return;
+        }
+
         if let Some((ground_y, normal, material)) = sample_ground_height(
             bvh,
             self.feet_position,
@@ -239,9 +249,12 @@ impl StalkerController {
         }
 
         // Keep state transactional if finite inputs overflow during derived movement math.
+        let previous_position = self.feet_position;
         let previous_velocity = self.velocity;
         let previous_grounded = self.grounded;
         let previous_crouching = self.crouching;
+        let previous_ground_normal = self.ground_normal;
+        let previous_ground_material = self.ground_material;
 
         // Handle crouch stand-up clearance check before expanding capsule height.
         if crouch_requested {
@@ -316,9 +329,12 @@ impl StalkerController {
             || !desired_dy.is_finite()
             || !desired_horizontal_dist_sq.is_finite()
         {
+            self.feet_position = previous_position;
             self.velocity = previous_velocity;
             self.grounded = previous_grounded;
             self.crouching = previous_crouching;
+            self.ground_normal = previous_ground_normal;
+            self.ground_material = previous_ground_material;
             return;
         }
 
@@ -331,9 +347,12 @@ impl StalkerController {
                 next_position[1] += desired_dy;
             }
             if next_position.iter().any(|value| !value.is_finite()) {
+                self.feet_position = previous_position;
                 self.velocity = previous_velocity;
                 self.grounded = previous_grounded;
                 self.crouching = previous_crouching;
+                self.ground_normal = previous_ground_normal;
+                self.ground_material = previous_ground_material;
                 return;
             }
             self.feet_position = next_position;
