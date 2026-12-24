@@ -274,6 +274,9 @@ pub enum TextureFormat {
 impl TextureUpload {
     /// Validate dimensions, mip-chain length and the exact tightly-packed byte count.
     pub fn validate(&self) -> Result<(), TextureUploadError> {
+        if self.name.trim().is_empty() {
+            return Err(TextureUploadError::EmptyName);
+        }
         if self.width == 0 || self.height == 0 {
             return Err(TextureUploadError::ZeroDimensions);
         }
@@ -321,6 +324,7 @@ impl TextureUpload {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextureUploadError {
+    EmptyName,
     ZeroDimensions,
     ZeroMipLevels,
     TooManyMipLevels { supplied: u32, maximum: u32 },
@@ -331,6 +335,7 @@ pub enum TextureUploadError {
 impl std::fmt::Display for TextureUploadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::EmptyName => write!(f, "texture upload name must not be empty"),
             Self::ZeroDimensions => write!(f, "texture dimensions must be non-zero"),
             Self::ZeroMipLevels => write!(f, "texture must contain at least one mip level"),
             Self::TooManyMipLevels { supplied, maximum } =>
@@ -529,8 +534,13 @@ impl FrameSubmit {
                 return Err(FrameValidationError("UI text contains invalid glyph geometry"));
             }
         }
+        let mut texture_names = std::collections::HashSet::with_capacity(self.texture_uploads.len());
         for texture in &self.texture_uploads {
             texture.validate().map_err(|_| FrameValidationError("texture upload payload is invalid"))?;
+            let normalized_name = texture.name.to_ascii_lowercase().replace('\\', "/");
+            if !texture_names.insert(normalized_name) {
+                return Err(FrameValidationError("frame contains duplicate texture upload names"));
+            }
         }
         Ok(())
     }
@@ -768,6 +778,28 @@ mod tests {
             pixels: vec![0; 40], ..Default::default()
         };
         assert_eq!(bc1.validate(), Ok(()));
+    }
+
+    #[test]
+    fn texture_upload_validation_rejects_empty_names() {
+        let empty = TextureUpload {
+            name: "  ".into(), width: 1, height: 1, mip_levels: 1,
+            format: TextureFormat::R8, pixels: vec![0],
+        };
+        assert_eq!(empty.validate(), Err(TextureUploadError::EmptyName));
+    }
+
+    #[test]
+    fn frame_validation_rejects_duplicate_texture_upload_names_after_normalization() {
+        let texture = |name: &str| TextureUpload {
+            name: name.into(), width: 1, height: 1, mip_levels: 1,
+            format: TextureFormat::R8, pixels: vec![255],
+        };
+        let frame = FrameSubmit {
+            texture_uploads: vec![texture("Textures\\UI\\Atlas.dds"), texture("textures/ui/atlas.dds")],
+            ..Default::default()
+        };
+        assert!(frame.validate().unwrap_err().to_string().contains("duplicate texture upload"));
     }
 
     #[test]
