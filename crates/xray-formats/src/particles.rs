@@ -1475,6 +1475,11 @@ impl ParticleGroupDef {
                 let time0 = cur.read_f32()?;
                 let time1 = cur.read_f32()?;
                 let eff_flags = cur.read_u32()?;
+                if !time0.is_finite() || !time1.is_finite() {
+                    return Err(FormatError::InvalidValue(
+                        "particle group effect contains a non-finite time",
+                    ));
+                }
                 if !dont_calc_timelimit {
                     time_limit = time_limit.max(time1);
                 }
@@ -1548,10 +1553,27 @@ impl ParticleGroupDef {
         let flags = doc.read_u32("_group", "flags").unwrap_or(0);
         let effects_count = doc.read_u32("_group", "effects_count").unwrap_or(0);
         let time_limit = doc.read_f32("_group", "timelimit").unwrap_or(0.0);
+        if effects_count > 65_536 {
+            return Err(FormatError::InvalidValue(
+                "particle group effect count exceeds sanity bound",
+            ));
+        }
+        if !time_limit.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "particle group time limit must be finite",
+            ));
+        }
 
         let mut effects = Vec::with_capacity(effects_count as usize);
         for idx in 0..effects_count {
             let sect = format!("effect_{idx:04}");
+            let time0 = doc.read_f32(&sect, "time0").unwrap_or(0.0);
+            let time1 = doc.read_f32(&sect, "time1").unwrap_or(0.0);
+            if !time0.is_finite() || !time1.is_finite() {
+                return Err(FormatError::InvalidValue(
+                    "particle group effect contains a non-finite time",
+                ));
+            }
             effects.push(GroupEffectItem {
                 effect_name: doc
                     .read_str(&sect, "effect_name")
@@ -1569,8 +1591,8 @@ impl ParticleGroupDef {
                     .read_str(&sect, "on_death_child")
                     .unwrap_or("")
                     .to_string(),
-                time0: doc.read_f32(&sect, "time0").unwrap_or(0.0),
-                time1: doc.read_f32(&sect, "time1").unwrap_or(0.0),
+                time0,
+                time1,
                 flags: doc.read_u32(&sect, "flags").unwrap_or(0),
             });
         }
@@ -3952,5 +3974,20 @@ mod particle_numeric_validation_tests {
         frame_bytes.extend_from_slice(&16i32.to_le_bytes());
         frame_bytes.extend_from_slice(&24.0f32.to_le_bytes());
         assert!(ParticleSpriteFrame::read_binary(&mut ByteCursor::new(&frame_bytes)).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod particle_group_ltx_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_oversized_group_counts_and_non_finite_times() {
+        let oversized = "[_group]\\neffects_count = 4294967295\\n";
+        assert!(ParticleGroupDef::from_pg_ltx("oversized", oversized).is_err());
+
+        let invalid_time = "[_group]\\neffects_count = 1\\ntimelimit = 10\\n[effect_0000]\\ntime0 = NaN\\ntime1 = 1\\n";
+        assert!(ParticleGroupDef::from_pg_ltx("invalid", invalid_time).is_err());
     }
 }
