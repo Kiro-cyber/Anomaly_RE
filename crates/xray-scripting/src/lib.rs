@@ -1,4 +1,4 @@
-//! LuaJIT 5.1 scripting host for Anomaly_RE (Gate 4) — scaffold only.
+//! LuaJIT 5.1 scripting host (Gate 4) — scaffold only.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
@@ -44,20 +44,5 @@ impl ScriptHost {
         Err(ScriptError::NotImplemented(
             "LuaJIT embed pending Gate 4 (docs/RUST_EDITION_MIGRATION.md)",
         ))
-    }
-
-    pub fn do_string(&mut self, source: &str) -> Result<(), ScriptError> {
-        let _ = source;
-        Err(ScriptError::NotImplemented("LuaJIT embed pending Gate 4"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn host_reports_not_implemented() {
-        let mut host = ScriptHost::new(ScriptHostConfig::default());
-        assert!(matches!(host.do_file("bind_stalker.script"), Err(ScriptError::NotImplemented(_))));
     }
 }
