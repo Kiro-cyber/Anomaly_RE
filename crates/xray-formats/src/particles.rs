@@ -1076,13 +1076,23 @@ impl Default for ParticleSpriteFrame {
 
 impl ParticleSpriteFrame {
     pub fn read_binary(cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
-        Ok(Self {
+        let frame = Self {
             tex_size: cur.read_f32_2()?,
             reserved: cur.read_f32_2()?,
             frame_dim_x: cur.read_i32()?,
             frame_count: cur.read_i32()?,
             speed: cur.read_f32()?,
-        })
+        };
+        if frame.tex_size.into_iter().chain(frame.reserved).chain([frame.speed])
+            .any(|value| !value.is_finite())
+            || frame.frame_dim_x <= 0
+            || frame.frame_count <= 0
+        {
+            return Err(FormatError::InvalidValue(
+                "particle sprite frame contains invalid dimensions or numeric values",
+            ));
+        }
+        Ok(frame)
     }
 
     pub fn to_bytes(&self) -> [u8; 28] {
