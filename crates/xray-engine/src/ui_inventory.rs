@@ -4012,8 +4012,7 @@ mod tests {
     #[test]
     fn local_inventory_uid_skips_existing_scoc_source_ids() {
         let mut inventory = InventoryManager::new();
-        let mut source_item = InventoryItem::from_section("medkit_army");
-        source_item.uid = 1;
+        let mut source_item = InventoryItem::from_section(1, "medkit_army");
         source_item.source_id = Some(2);
         inventory.items.push(source_item);
         inventory.next_uid = 2;
