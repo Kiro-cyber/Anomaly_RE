@@ -131,6 +131,7 @@ fn create_readback_buffer(device: &ID3D12Device, width: u32, height: u32) -> ID3
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_depth_buffer_hardware_readback_and_occlusion() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -341,6 +342,7 @@ fn test_depth_buffer_hardware_readback_and_occlusion() {
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_resolved_level_mesh_hardware_draw_and_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -519,6 +521,7 @@ fn test_resolved_level_mesh_hardware_draw_and_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DX12 adapter and display device"]
 fn test_skeletal_bone_palette_gpu_transform_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
