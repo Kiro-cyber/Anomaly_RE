@@ -1,0 +1,23 @@
+[package]
+name = "xray-render-dx11"
+version = "0.1.0"
+edition = "2024"
+description = "DirectX 11 renderer backend for Anomaly_RE (Gate 1+)"
+
+[features]
+default = ["d3d11"]
+d3d11 = []
+
+[dependencies]
+xray-render-api = { path = "../xray-render-api" }
+xray-core = { path = "../xray-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }

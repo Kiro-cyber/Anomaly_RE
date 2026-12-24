@@ -11,9 +11,11 @@ path = "src/main.rs"
 xray-core = { path = "../xray-core" }
 xray-vfs = { path = "../xray-vfs" }
 xray-formats = { path = "../xray-formats" }
+xray-render-api = { path = "../xray-render-api" }
 xray-render-dx12 = { path = "../xray-render-dx12" }
 xray-net = { path = "../xray-net" }
 xray-audio = { path = "../xray-audio" }
+xray-scripting = { path = "../xray-scripting" }
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D12",

@@ -9,6 +9,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 xray-core = { path = "../xray-core" }
 xray-formats = { path = "../xray-formats" }
+xray-render-api = { path = "../xray-render-api" }
 windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D12",
@@ -23,4 +24,3 @@ windows = { version = "0.61", features = [
 [dev-dependencies]
 xray-formats = { path = "../xray-formats" }
 xray-vfs = { path = "../xray-vfs" }
-

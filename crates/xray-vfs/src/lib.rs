@@ -12,6 +12,7 @@ pub mod lzo;
 pub mod mmap;
 pub mod pack;
 pub mod vfs;
+pub mod mod_manager;
 
 pub use archive::{
     compute_crc32, ArchiveBacking, ArchiveEntry, ArchiveHeader, MountedArchive, VfsError,
@@ -21,3 +22,7 @@ pub use lzhuf::{compress_lzhuf, decompress_lzhuf, decompress_lzhuf_with_limit, L
 pub use lzo::{compress_lzo1x, decompress_lzo1x, LzoError};
 pub use mmap::MappedFile;
 pub use vfs::{normalize_virtual_path, normalize_virtual_prefix, VfsSource, VirtualFileSystem};
+pub use mod_manager::{
+    anomaly_default_mod_matrix, mount_game_with_mods, CompatRow, CompatStatus, ModCategory,
+    ModEntry, ModManager,
+};

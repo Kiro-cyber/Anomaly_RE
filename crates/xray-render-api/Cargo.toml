@@ -1,0 +1,8 @@
+[package]
+name = "xray-render-api"
+version = "0.1.0"
+edition = "2024"
+description = "Renderer-neutral frame contracts for Anomaly_RE (Gate 2)"
+
+[dependencies]
+xray-core = { path = "../xray-core" }

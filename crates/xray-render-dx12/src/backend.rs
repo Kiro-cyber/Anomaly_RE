@@ -1,0 +1,137 @@
+//! Gate 2: RendererBackend on top of Dx12Renderer (direct DX12 path).
+
+use crate::lighting::GpuLight;
+use crate::renderer::Dx12Renderer;
+use xray_render_api::{FrameLight, FrameSubmit, RendererBackend};
+
+#[derive(Debug, Clone)]
+pub struct Dx12BackendError(pub String);
+
+impl std::fmt::Display for Dx12BackendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "dx12 backend: {}", self.0)
+    }
+}
+
+impl std::error::Error for Dx12BackendError {}
+
+impl From<windows::core::Error> for Dx12BackendError {
+    fn from(value: windows::core::Error) -> Self {
+        Self(value.to_string())
+    }
+}
+
+pub fn gpu_light_from_frame(light: &FrameLight) -> GpuLight {
+    GpuLight {
+        position: light.position,
+        range: light.range,
+        color: light.color,
+        direction: light.direction,
+        light_type: light.light_type,
+        spot_params: light.spot_params,
+        attenuation: light.attenuation,
+    }
+}
+
+pub fn frame_light_from_gpu(light: &GpuLight) -> FrameLight {
+    FrameLight {
+        position: light.position,
+        range: light.range,
+        color: light.color,
+        direction: light.direction,
+        light_type: light.light_type,
+        spot_params: light.spot_params,
+        attenuation: light.attenuation,
+    }
+}
+
+pub struct Dx12Backend {
+    pub renderer: Dx12Renderer,
+    last_vsync: bool,
+}
+
+impl Dx12Backend {
+    pub fn new(worker_count: usize) -> Result<Self, Dx12BackendError> {
+        Ok(Self {
+            renderer: Dx12Renderer::new(worker_count)?,
+            last_vsync: true,
+        })
+    }
+
+    pub fn from_renderer(renderer: Dx12Renderer) -> Self {
+        Self {
+            renderer,
+            last_vsync: true,
+        }
+    }
+
+    pub fn inner(&self) -> &Dx12Renderer {
+        &self.renderer
+    }
+
+    pub fn inner_mut(&mut self) -> &mut Dx12Renderer {
+        &mut self.renderer
+    }
+
+    pub fn into_inner(self) -> Dx12Renderer {
+        self.renderer
+    }
+}
+
+impl RendererBackend for Dx12Backend {
+    type Error = Dx12BackendError;
+
+    fn resize(&mut self, width: u32, height: u32) -> Result<(), Self::Error> {
+        self.renderer.resize(width, height)?;
+        Ok(())
+    }
+
+    fn begin_frame(&mut self) -> Result<(), Self::Error> {
+        let _cmd = self.renderer.begin_frame()?;
+        Ok(())
+    }
+
+    fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Self::Error> {
+        self.last_vsync = frame.vsync;
+        self.renderer.clear_backbuffer(frame.clear_color);
+        if !frame.lights.is_empty() {
+            let gpu: Vec<GpuLight> = frame.lights.iter().map(gpu_light_from_frame).collect();
+            self.renderer.update_lights(&gpu)?;
+        }
+        let _ = &frame.camera;
+        Ok(())
+    }
+
+    fn present(&mut self) -> Result<(), Self::Error> {
+        self.renderer.end_frame(self.last_vsync)?;
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for Dx12Backend {
+    type Target = Dx12Renderer;
+    fn deref(&self) -> &Self::Target {
+        &self.renderer
+    }
+}
+
+impl std::ops::DerefMut for Dx12Backend {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.renderer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn light_roundtrip_preserves_fields() {
+        let f = FrameLight::point([1.0, 2.0, 3.0], 7.5, [1.0, 0.7, 0.3, 2.0]);
+        let g = gpu_light_from_frame(&f);
+        let back = frame_light_from_gpu(&g);
+        assert_eq!(back.position, f.position);
+        assert_eq!(back.range, f.range);
+        assert_eq!(back.color, f.color);
+    }
+}
