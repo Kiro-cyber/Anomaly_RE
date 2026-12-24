@@ -16,7 +16,8 @@ use xray_formats::scop::{
     ScopGraphAndQuests, ScopHeader, ScopSaveFile, ScopWeatherState,
 };
 use xray_formats::spawns::{
-    alife_object_flags, AlifeObjectState, LevelSpawnData, INVALID_OBJECT_ID, INVALID_STORY_ID, M_UPDATE,
+    alife_object_flags, AlifeObjectState, LevelSpawnData, INVALID_OBJECT_ID, INVALID_STORY_ID,
+    M_UPDATE,
 };
 use xray_formats::vfs_bridge::{load_scoc_from_vfs, load_scop_save_from_vfs, AssetLoadError};
 use xray_net::EntityDelta;
@@ -364,8 +365,11 @@ impl AlifeManager {
                 spawn: pkt.clone(),
                 update_msg_id: M_UPDATE,
                 update_payload: Vec::new(),
-            }).ok();
-            let kind = source_scop.as_ref().map_or(classified_kind, ScopAlifeEntity::kind);
+            })
+            .ok();
+            let kind = source_scop
+                .as_ref()
+                .map_or(classified_kind, ScopAlifeEntity::kind);
             let decoded_state = pkt.decode_alife_state().unwrap_or(AlifeObjectState {
                 game_vertex_id: 0,
                 distance: 0.0,
@@ -826,7 +830,7 @@ mod level_spawn_tests {
         assert!(matches!(saved.payload, ScopAlifePayload::InventoryItem(_)));
         if let ScopAlifePayload::InventoryItem(item) = &saved.payload {
             assert_eq!(item.condition, 0.75);
-            assert_eq!(item.upgrades, vec!["upgrade_test"]);
+            assert_eq!(item.upgrades, vec!["upgrade_test".to_string()]);
         }
     }
 }
