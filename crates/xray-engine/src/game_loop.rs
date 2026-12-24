@@ -277,19 +277,51 @@ impl EngineRuntime {
     /// chunks are not run before their engine-facing X-Ray globals and subsystems are ready.
     pub fn execute_script(&mut self, vfs_path: &str) -> Result<(), xray_scripting::ScriptError> {
         self.refresh_script_runtime_snapshot()?;
-        let host = self.script_host.as_mut().ok_or_else(|| {
-            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
-        })?;
-        host.do_file(vfs_path)
+        {
+            let host = self.script_host.as_mut().ok_or_else(|| {
+                xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+            })?;
+            host.do_file(vfs_path)?;
+        }
+        self.apply_script_runtime_commands()?;
+        Ok(())
     }
 
     /// Execute the available core Anomaly bootstrap scripts after native globals are registered.
     pub fn execute_bootstrap_scripts(&mut self) -> Result<usize, xray_scripting::ScriptError> {
         self.refresh_script_runtime_snapshot()?;
-        let host = self.script_host.as_mut().ok_or_else(|| {
+        let executed = {
+            let host = self.script_host.as_mut().ok_or_else(|| {
+                xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+            })?;
+            host.execute_bootstrap()?
+        };
+        self.apply_script_runtime_commands()?;
+        Ok(executed)
+    }
+
+    /// Apply queued Lua UI requests on the engine thread, outside the Lua VM callback.
+    fn apply_script_runtime_commands(&mut self) -> Result<(), xray_scripting::ScriptError> {
+        let commands = self.script_host.as_mut().ok_or_else(|| {
             xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
-        })?;
-        host.execute_bootstrap()
+        })?.drain_runtime_commands()?;
+        for command in commands {
+            match command {
+                xray_scripting::RuntimeCommand::ToggleInventory => {
+                    self.inventory.toggle(Some(&mut self.audio));
+                }
+                xray_scripting::RuntimeCommand::TogglePda => {
+                    self.pda.toggle(Some(&mut self.audio));
+                }
+                xray_scripting::RuntimeCommand::CloseInventory => {
+                    self.inventory.set_open(false, Some(&mut self.audio));
+                }
+                xray_scripting::RuntimeCommand::ClosePda => {
+                    self.pda.set_open(false, Some(&mut self.audio));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Expose an engine service/value to Lua before executing scripts that depend on it.
@@ -1612,7 +1644,7 @@ mod scripting_integration_tests {
         let script_path = std::env::temp_dir().join(format!("xr_engine_snapshot_{nonce}.script"));
         std::fs::write(
             &script_path,
-            "assert(xr_engine.api_version == 1); assert(xr_engine.world_loaded == false); assert(xr_engine.level_name == nil); assert(xr_engine.alife_entity_count == 0); assert(xr_engine.online_entity_count == 0); assert(xr_engine.actor.x == 11); assert(xr_engine.actor.health == 0.6); assert(xr_engine.camera.yaw == 1.5); assert(xr_engine.weapon.section == 'wpn_ak74'); assert(xr_engine.weapon.ammo_in_clip == 20); assert(xr_engine.ui.inventory_open == true); assert(xr_engine.ui.pda_open == true); assert(xr_engine.elapsed_seconds == 12.5)",
+            "assert(xr_engine.api_version == 1); assert(xr_engine.world_loaded == false); assert(xr_engine.level_name == nil); assert(xr_engine.alife_entity_count == 0); assert(xr_engine.online_entity_count == 0); assert(xr_engine.actor.x == 11); assert(xr_engine.actor.health == 0.6); assert(xr_engine.camera.yaw == 1.5); assert(xr_engine.weapon.section == 'wpn_ak74'); assert(xr_engine.weapon.ammo_in_clip == 20); assert(xr_engine.ui.inventory_open == true); assert(xr_engine.ui.pda_open == true); assert(xr_engine.elapsed_seconds == 12.5); xr_engine.commands.close_inventory(); xr_engine.commands.close_pda()",
         )
         .unwrap();
 
@@ -1634,6 +1666,8 @@ mod scripting_integration_tests {
         runtime.script_host = Some(host);
 
         runtime.execute_script(&key).unwrap();
+        assert!(!runtime.inventory.open);
+        assert!(!runtime.pda.open);
         let _ = std::fs::remove_file(script_path);
     }
 }
