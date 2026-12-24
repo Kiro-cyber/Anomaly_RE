@@ -179,7 +179,7 @@ def main():
         "d3d12_loaded": False,
         "dxgi_loaded": False,
     }
-    if os.path.isfile(dll_path):
+    if os.path.isfile(dll_path) and not os.path.exists(dll_bak):
         try:
             os.replace(dll_path, dll_bak)
             res3 = run_case("Case 3 (Controlled Missing DLL Test)", bin_dbg, exe_name, args_case3, duration=3)
@@ -187,7 +187,9 @@ def main():
             if os.path.exists(dll_bak):
                 os.replace(dll_bak, dll_path)
     else:
-        print(f"ERROR: cannot run controlled missing-DLL test; original DLL not found: {dll_path}")
+        reason = "backup path already exists" if os.path.exists(dll_bak) else "original DLL not found"
+        res3["exit_code"] = f"CONTROLLED_TEST_UNAVAILABLE: {reason}"
+        print(f"ERROR: cannot run controlled missing-DLL test: {reason} ({dll_path})")
             
     print("\n==========================================")
     print("PHASE 3 ACCEPTANCE MATRIX RESULTS")
