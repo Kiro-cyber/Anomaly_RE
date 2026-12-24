@@ -543,6 +543,7 @@ impl FrameSubmit {
         for rect in &self.ui {
             if !finite(&[rect.x, rect.y, rect.w, rect.h])
                 || !finite(&rect.color) || rect.w < 0.0 || rect.h < 0.0
+                || !(rect.x + rect.w).is_finite() || !(rect.y + rect.h).is_finite()
             {
                 return Err(FrameValidationError("UI rectangle contains invalid numeric values"));
             }
@@ -559,6 +560,8 @@ impl FrameSubmit {
             if text.glyphs.iter().any(|glyph| {
                 !finite(&glyph.screen_rect) || !finite(&glyph.uv_rect)
                     || glyph.screen_rect[2] < 0.0 || glyph.screen_rect[3] < 0.0
+                    || !(glyph.screen_rect[0] + glyph.screen_rect[2]).is_finite()
+                    || !(glyph.screen_rect[1] + glyph.screen_rect[3]).is_finite()
                     || glyph.uv_rect.iter().any(|uv| !(0.0..=1.0).contains(uv))
                     || glyph.uv_rect[2] < glyph.uv_rect[0]
                     || glyph.uv_rect[3] < glyph.uv_rect[1]
@@ -752,6 +755,35 @@ mod tests {
         assert!(bad_ui.validate().unwrap_err().to_string().contains("UI rectangle"));
 
         assert!(FrameSubmit::default().validate().is_ok());
+    }
+
+    #[test]
+    fn frame_validation_rejects_ui_rectangles_whose_edges_overflow() {
+        let rectangle = FrameSubmit {
+            ui: vec![UiDrawPacket {
+                x: f32::MAX,
+                y: 0.0,
+                w: f32::MAX,
+                h: 1.0,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(rectangle.validate().unwrap_err().to_string().contains("UI rectangle"));
+
+        let glyph = FrameSubmit {
+            ui_text: vec![UiTextPacket {
+                size_px: 16.0,
+                font_vpath: Some("textures/ui/font.dds".into()),
+                glyphs: vec![UiGlyphPacket {
+                    screen_rect: [0.0, f32::MAX, 1.0, f32::MAX],
+                    uv_rect: [0.0, 0.0, 1.0, 1.0],
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(glyph.validate().unwrap_err().to_string().contains("glyph geometry"));
     }
 
     #[test]
