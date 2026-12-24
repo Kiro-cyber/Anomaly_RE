@@ -1,0 +1,54 @@
+--- a/crates/xray-engine/src/main.rs
++++ b/crates/xray-engine/src/main.rs
+@@ -31,6 +31,8 @@
+     pub save: Option<String>,
+     pub connect: Option<String>,
+     pub host_port: Option<u16>,
++    /// Bind host socket as IPv6 (`HostSession::new(port, true)`).
++    pub host_ipv6: bool,
+     pub nickname: String,
+     pub width: u32,
+     pub height: u32,
+@@ -48,6 +50,7 @@
+             save: None,
+             connect: None,
+             host_port: None,
++            host_ipv6: false,
+             nickname: "Stalker".to_string(),
+             width: 1280,
+             height: 720,
+@@ -80,6 +83,7 @@
+            -save <name>          Saved game name or .scop vpath (e.g. quicksave)\n\
+            -connect <ip[:port]>  Connect to co-op host (default port {DEFAULT_COOP_PORT})\n\
+            --host [port]         Listen as co-op host (default port {DEFAULT_COOP_PORT})\n\
++           --host-ipv6           Bind co-op host on IPv6 (use with --host)\n\
+            --nickname <name>     Player nickname for co-op sessions (default: Stalker)\n\
+            --width <px>          Window width (default: 1280)\n\
+            --height <px>         Window height (default: 720)\n\
+@@ -141,6 +145,9 @@
+                     parsed.host_port = Some(DEFAULT_COOP_PORT);
+                 }
+             }
++            "--host-ipv6" | "-host-ipv6" => {
++                parsed.host_ipv6 = true;
++            }
+             "--nickname" | "-nick" => {
+                 parsed.nickname = take_next_arg(&raw, &mut i, arg)?;
+             }
+@@ -396,7 +403,7 @@
+         let client = ClientSession::connect(addr, 0x4D4F_4E4F, &args.nickname, use_ipv6)?;
+         runtime.attach_network(NetworkSession::Client(client));
+     } else if let Some(host_port) = args.host_port {
+-        let host = HostSession::new(host_port, false)?;
++        let host = HostSession::new(host_port, args.host_ipv6)?;
+         runtime.attach_network(NetworkSession::Host(host));
+     }
+ 
+@@ -762,7 +769,7 @@
+         let client = ClientSession::connect(addr, 0x4D4F_4E4F, &args.nickname, use_ipv6)?;
+         runtime.attach_network(NetworkSession::Client(client));
+     } else if let Some(host_port) = args.host_port {
+-        let host = HostSession::new(host_port, false)?;
++        let host = HostSession::new(host_port, args.host_ipv6)?;
+         runtime.attach_network(NetworkSession::Host(host));
+     }
