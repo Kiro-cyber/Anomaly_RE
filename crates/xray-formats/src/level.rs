@@ -702,11 +702,18 @@ impl LevelGlow {
         let mut out = Vec::with_capacity(bytes.len() / LEVEL_GLOW_RECORD_SIZE);
         for rec in bytes.as_chunks::<LEVEL_GLOW_RECORD_SIZE>().0 {
             let mut c = ByteCursor::new(rec);
-            out.push(Self {
-                position: c.read_f32_3()?,
-                radius: c.read_f32()?,
-                shader_id: c.read_u16()?,
-            });
+            let position = c.read_f32_3()?;
+            let radius = c.read_f32()?;
+            let shader_id = c.read_u16()?;
+            if position.into_iter().any(|value| !value.is_finite())
+                || !radius.is_finite()
+                || radius < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "level glow contains invalid floating-point values",
+                ));
+            }
+            out.push(Self { position, radius, shader_id });
         }
         Ok(out)
     }
@@ -959,7 +966,7 @@ impl BuildLights {
         let mut out = Vec::with_capacity(bytes.len() / BUILD_LIGHT_RECORD_SIZE);
         for rec in bytes.as_chunks::<BUILD_LIGHT_RECORD_SIZE>().0 {
             let mut c = ByteCursor::new(rec);
-            out.push(BuildLightRecord {
+            let record = BuildLightRecord {
                 type_id: c.read_u16()?,
                 gi_level: c.read_u16()?,
                 diffuse: c.read_f32_3()?,
@@ -971,7 +978,20 @@ impl BuildLights {
                 attenuation: c.read_f32_3()?,
                 energy: c.read_f32()?,
                 tri: [c.read_f32_3()?, c.read_f32_3()?, c.read_f32_3()?],
-            });
+            };
+            let numeric = record.diffuse.iter()
+                .chain(record.position.iter())
+                .chain(record.direction.iter())
+                .chain(record.attenuation.iter())
+                .chain(record.tri.iter().flatten())
+                .copied()
+                .chain([record.range, record.range_sq, record.falloff, record.energy]);
+            if numeric.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue(
+                    "build.lights record contains a non-finite value",
+                ));
+            }
+            out.push(record);
         }
         Ok(out)
     }
@@ -1042,7 +1062,9 @@ fn parse_ltx_fcolor(raw: Option<&str>, default: [f32; 4]) -> [f32; 4] {
     };
     let mut out = default;
     for (idx, tok) in raw.split(',').take(4).enumerate() {
-        if let Ok(val) = tok.trim().parse::<f32>() {
+        if let Ok(val) = tok.trim().parse::<f32>()
+            && val.is_finite()
+        {
             out[idx] = val;
         }
     }
@@ -1079,7 +1101,7 @@ impl TorchLightConfig {
             "omni_range"
         };
         let def = Self::default();
-        Ok(Self {
+        let config = Self {
             section: section.to_string(),
             light_type: doc.read_i32(section, "type", def.light_type as i32).max(0) as u32,
             omni_type: doc
@@ -1115,7 +1137,24 @@ impl TorchLightConfig {
             volumetric_quality: doc.read_f32(section, "volumetric_quality", 1.0),
             volumetric_intensity: doc.read_f32(section, "volumetric_intensity", 1.0),
             volumetric_distance: doc.read_f32(section, "volumetric_distance", 1.0),
-        })
+        };
+        let numeric = [
+            config.range,
+            config.omni_range,
+            config.spot_angle_deg,
+            config.glow_radius,
+            config.volumetric_quality,
+            config.volumetric_intensity,
+            config.volumetric_distance,
+        ];
+        if numeric.iter().any(|value| !value.is_finite())
+            || config.color.iter().chain(config.omni_color.iter()).any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue(
+                "torch light configuration contains a non-finite value",
+            ));
+        }
+        Ok(config)
     }
 
     /// Build `(primary_spot_or_point, secondary_omni)` [`LevelLight`] instances at `position` & `direction`.
@@ -1342,6 +1381,19 @@ impl LevelData {
                     let attenuation = [lc.read_f32()?, lc.read_f32()?, lc.read_f32()?];
                     let theta = lc.read_f32()?;
                     let phi = lc.read_f32()?;
+                    let numeric = diffuse.iter()
+                        .chain(specular.iter())
+                        .chain(ambient.iter())
+                        .chain(position.iter())
+                        .chain(direction.iter())
+                        .chain(attenuation.iter())
+                        .copied()
+                        .chain([range, falloff, theta, phi]);
+                    if numeric.into_iter().any(|value| !value.is_finite()) {
+                        return Err(FormatError::InvalidValue(
+                            "dynamic level light contains a non-finite value",
+                        ));
+                    }
                     out.push(LevelLight {
                         controller_id,
                         light_type,
