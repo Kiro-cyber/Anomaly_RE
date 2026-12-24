@@ -3282,6 +3282,8 @@ mod tests {
 
 #[cfg(test)]
 mod graph_numeric_validation_tests {
+    use super::*;
+
     #[test]
     fn search_params_reject_nan_and_invalid_bucket_ranges() {
         let mut params = AiSearchParams::default();
