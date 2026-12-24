@@ -121,7 +121,7 @@ mod upload_validation_tests {
 pub(crate) struct UploadBuffer(pub(crate) ID3D12Resource);
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PushDrawConstants {
     pub albedo_index: u32,
     pub normal_index: u32,
@@ -131,6 +131,7 @@ pub struct PushDrawConstants {
     pub custom_param1: u32,
     pub custom_param2: u32,
     pub custom_param3: u32,
+    pub base_color: [f32; 4],
 }
 
 impl Default for PushDrawConstants {
@@ -144,6 +145,7 @@ impl Default for PushDrawConstants {
             custom_param1: u32::MAX,
             custom_param2: u32::MAX,
             custom_param3: u32::MAX,
+            base_color: [1.0; 4],
         }
     }
 }
@@ -289,7 +291,7 @@ impl GeometryPipeline {
         push.Anonymous.Constants = D3D12_ROOT_CONSTANTS {
             ShaderRegister: 1,
             RegisterSpace: 0,
-            Num32BitValues: 8,
+            Num32BitValues: 12,
         };
         let mut transforms = D3D12_ROOT_PARAMETER::default();
         transforms.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -910,7 +912,7 @@ impl GeometryState {
             );
             cmd.SetGraphicsRoot32BitConstants(
                 2,
-                8,
+                12,
                 (push as *const PushDrawConstants).cast(),
                 0,
             );
@@ -1144,7 +1146,7 @@ impl GeometryState {
             for &(handle, transform_index) in draws {
                 if current_transform != Some(transform_index) {
                     let push = PushDrawConstants { transform_index, ..Default::default() };
-                    cmd.SetGraphicsRoot32BitConstants(2, 8, (&push as *const PushDrawConstants).cast(), 0);
+                    cmd.SetGraphicsRoot32BitConstants(2, 12, (&push as *const PushDrawConstants).cast(), 0);
                     current_transform = Some(transform_index);
                 }
                 let mesh = self.meshes.get(handle).ok_or_else(failure)?;
@@ -1320,7 +1322,7 @@ impl GeometryState {
             );
             cmd.SetGraphicsRoot32BitConstants(
                 2,
-                8,
+                12,
                 (push_constants as *const PushDrawConstants).cast(),
                 0,
             );
