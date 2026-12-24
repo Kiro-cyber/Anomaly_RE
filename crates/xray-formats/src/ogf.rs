@@ -2027,6 +2027,15 @@ pub struct OgfModel {
 impl OgfModel {
     /// Parse an X-Ray OGF v4 binary stream (static, progressive, hierarchy, or skeletal).
     pub fn parse(data: &[u8]) -> Result<Self, FormatError> {
+        Self::parse_with_depth(data, 0)
+    }
+
+    fn parse_with_depth(data: &[u8], depth: usize) -> Result<Self, FormatError> {
+        if depth > 128 {
+            return Err(FormatError::InvalidValue(
+                "OGF child hierarchy exceeds maximum nesting depth",
+            ));
+        }
         use ogf_chunks::*;
         let reader = ChunkReader::new(data);
 
@@ -2131,7 +2140,7 @@ impl OgfModel {
                 for sub_entry in sub_reader.iter() {
                     let sub_entry = sub_entry?;
                     let decoded = sub_entry.decode()?;
-                    out.push(Self::parse(&decoded)?);
+                    out.push(Self::parse_with_depth(&decoded, depth + 1)?);
                 }
                 out
             }
@@ -3593,6 +3602,37 @@ mod tests {
         write_vec3(&mut b, [0.0, 1.0, 0.0]);
         b.extend_from_slice(&1.5f32.to_le_bytes());
         b
+    }
+
+    #[test]
+    fn rejects_excessively_deep_child_hierarchies() {
+        let mut nested = {
+            let mut writer = ChunkWriter::new();
+            writer.write_chunk(
+                OGF_HEADER,
+                &build_header_chunk(OgfVisualType::Normal, 0),
+            );
+            writer.into_bytes()
+        };
+
+        for _ in 0..130 {
+            let mut children = ChunkWriter::new();
+            children.write_chunk(0, &nested);
+            let mut parent = ChunkWriter::new();
+            parent.write_chunk(
+                OGF_HEADER,
+                &build_header_chunk(OgfVisualType::Hierarchy, 0),
+            );
+            parent.write_chunk(ogf_chunks::OGF_CHILDREN, &children.into_bytes());
+            nested = parent.into_bytes();
+        }
+
+        assert!(matches!(
+            OgfModel::parse(&nested),
+            Err(FormatError::InvalidValue(
+                "OGF child hierarchy exceeds maximum nesting depth"
+            ))
+        ));
     }
 
     #[test]
