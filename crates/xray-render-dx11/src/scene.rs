@@ -1,7 +1,6 @@
 //! Gate 3 — scene submission on DX11.
 
 use crate::device::Dx11Error;
-use crate::mesh::UploadedMesh;
 use crate::Dx11Renderer;
 use xray_render_api::{CameraFrame, FrameLight, FrameSubmit, MeshPacket};
 
@@ -32,24 +31,26 @@ impl SceneFrame {
 
 impl Dx11Renderer {
     pub fn draw_scene(&mut self, scene: &mut SceneFrame) -> Result<(), Dx11Error> {
+        // The current DX11 backend can clear and present, and mesh buffers can be
+        // uploaded independently, but it does not yet bind shaders/input layouts or
+        // issue Draw/DrawIndexed. Fail explicitly instead of presenting a blank frame
+        // while reporting that scene meshes were rendered.
+        if !scene.static_meshes.is_empty() || !scene.dynamic_meshes.is_empty() {
+            return Err(Dx11Error::NotAvailable(
+                "DX11 scene mesh draw pipeline is not implemented",
+            ));
+        }
+
         let frame = FrameSubmit {
             camera: scene.camera,
             lights: scene.lights.clone(),
-            static_meshes: scene.static_meshes.clone(),
-            dynamic_meshes: scene.dynamic_meshes.clone(),
             clear_color: scene.clear_color,
             vsync: scene.vsync,
             ..Default::default()
         };
         self.begin_frame()?;
         self.submit(&frame)?;
-        let mut uploaded = 0u32;
-        for packet in scene.static_meshes.iter().chain(scene.dynamic_meshes.iter()) {
-            let _mesh = UploadedMesh::upload(&self.device, packet)?;
-            uploaded += 1;
-        }
-        // Counts meshes whose upload succeeded; this is not a draw-call count.
-        scene.last_mesh_count = uploaded;
+        scene.last_mesh_count = 0;
         self.present()?;
         Ok(())
     }
@@ -59,6 +60,22 @@ impl Dx11Renderer {
 mod tests {
     use super::*;
     use crate::Dx11Renderer;
+
+    #[test]
+    fn scene_mesh_submission_fails_until_draw_pipeline_exists() {
+        let mut renderer = Dx11Renderer::headless(800, 600);
+        let mut scene = SceneFrame::sky_clear(CameraFrame::default());
+        scene.static_meshes.push(MeshPacket {
+            name: "triangle".into(),
+            vertices_xyz: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        });
+
+        let error = renderer.draw_scene(&mut scene).unwrap_err();
+        assert!(error.to_string().contains("draw pipeline is not implemented"));
+        assert_eq!(scene.last_mesh_count, 0);
+    }
 
     #[test]
     fn headless_scene_draw() {
