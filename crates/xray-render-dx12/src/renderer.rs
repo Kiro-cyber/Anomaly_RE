@@ -6,7 +6,7 @@
 
 use std::mem::ManuallyDrop;
 use windows::core::{Interface, Result as WinResult, HRESULT};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::{
     ID3D12Fence, ID3D12GraphicsCommandList, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_CPU_DESCRIPTOR_HANDLE,
@@ -377,7 +377,10 @@ impl Dx12Renderer {
         if unsafe { self.fence.GetCompletedValue() } < value {
             unsafe {
                 self.fence.SetEventOnCompletion(value, self.fence_event)?;
-                WaitForSingleObject(self.fence_event, INFINITE);
+                let wait_result = WaitForSingleObject(self.fence_event, INFINITE);
+                if wait_result != WAIT_OBJECT_0 {
+                    return Err(windows::core::Error::from_win32());
+                }
             }
         }
         let completed = unsafe { self.fence.GetCompletedValue() };
