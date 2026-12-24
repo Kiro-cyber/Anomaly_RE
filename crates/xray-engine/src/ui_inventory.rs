@@ -2539,6 +2539,8 @@ impl InventoryManager {
         if let Some(mgr) = alife.as_deref_mut()
             && let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok())
             && let Some(entity) = mgr.entities.get_mut(&entity_id)
+            && entity.parent_id == mgr.host_actor_id.unwrap_or(0)
+            && matches!(entity.kind, ScopAlifeKind::Weapon | ScopAlifeKind::InventoryItem)
             && let Some(source) = entity.source_scop.as_mut()
             && let Some(uses) = self.item(uid).and_then(|it| it.remaining_uses)
             && let Some(saved_uses) = source.spawn.client_data.get_mut(8)
