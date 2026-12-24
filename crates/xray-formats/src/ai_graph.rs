@@ -202,11 +202,19 @@ impl LevelGraph {
         if cell_size <= 0.0 || !cell_size.is_finite() {
             return Err(FormatError::InvalidValue("invalid level.ai cell_size"));
         }
+        if !factor_y.is_finite() {
+            return Err(FormatError::InvalidValue("invalid level.ai factor_y"));
+        }
 
         let box_aabb = OgfBBox {
             min: cur.read_f32_3()?,
             max: cur.read_f32_3()?,
         };
+        if box_aabb.min.into_iter().chain(box_aabb.max).any(|value| !value.is_finite())
+            || (0..3).any(|axis| box_aabb.min[axis] > box_aabb.max[axis])
+        {
+            return Err(FormatError::InvalidValue("invalid level.ai bounding box"));
+        }
         let guid = [cur.read_u64()?, cur.read_u64()?];
 
         let row_length = (((box_aabb.max[2] - box_aabb.min[2]) / cell_size) + EPS_L + 1.5)
@@ -2122,6 +2130,9 @@ impl GameGraph {
         for _ in 0..level_count {
             let name = cur.read_zstring()?;
             let offset = cur.read_f32_3()?;
+            if offset.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("game.graph level offset is not finite"));
+            }
             let id = cur.read_u8()?;
             let section = cur.read_zstring()?;
             let lvl_guid = [cur.read_u64()?, cur.read_u64()?];
@@ -2152,6 +2163,9 @@ impl GameGraph {
             let mut vc = ByteCursor::new(rec);
             let local_point = vc.read_f32_3()?;
             let global_point = vc.read_f32_3()?;
+            if local_point.into_iter().chain(global_point).any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("game.graph vertex contains a non-finite position"));
+            }
             let packed = vc.read_u32()?;
             let level_id = (packed & 0xFF) as u8;
             let level_vertex_id = packed >> 8;
@@ -2180,9 +2194,15 @@ impl GameGraph {
         let raw_edges = cur.read_bytes(edge_bytes)?;
         let mut edges = Vec::with_capacity(edge_count as usize);
         for rec in raw_edges.as_chunks::<6>().0 {
+            let distance = f32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]);
+            if !distance.is_finite() || distance < 0.0 {
+                return Err(FormatError::InvalidValue(
+                    "game.graph edge distance must be finite and non-negative",
+                ));
+            }
             edges.push(GameEdge {
                 target_vertex_id: u16::from_le_bytes([rec[0], rec[1]]),
-                distance: f32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]),
+                distance,
             });
         }
 
@@ -2196,6 +2216,14 @@ impl GameGraph {
             let point = dc.read_f32_3()?;
             let level_vertex_id = dc.read_u32()?;
             let distance = dc.read_f32()?;
+            if point.into_iter().any(|value| !value.is_finite())
+                || !distance.is_finite()
+                || distance < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "game.graph death point contains invalid floating-point values",
+                ));
+            }
             death_points.push(GameDeathPoint {
                 point,
                 level_vertex_id,
