@@ -510,10 +510,19 @@ impl AlifeManager {
         let Some(entity_id) = self.allocate_entity_id() else {
             return INVALID_OBJECT_ID;
         };
-        let spawn_pos = self
-            .host_actor()
-            .map(|a| [a.position[0] + 1.5 * f32::from(slot), a.position[1], a.position[2]])
-            .unwrap_or([0.0, 0.0, 0.0]);
+        let spawn_pos = self.host_actor().map_or([0.0; 3], |actor| {
+            let candidate = [
+                actor.position[0] + 1.5 * f32::from(slot),
+                actor.position[1],
+                actor.position[2],
+            ];
+            if candidate.iter().all(|value| value.is_finite()) {
+                candidate
+            } else {
+                // Keep the new peer at a valid host transform if the lateral offset overflows.
+                actor.position
+            }
+        });
         let visual_name = peer_state.head_tbl.visual.clone();
 
         let avatar = RemotePeerAvatar {
@@ -1163,6 +1172,22 @@ mod transform_validation_tests {
             dirty_net_sync: false,
             source_scop: None,
         }
+    }
+
+    #[test]
+    fn peer_spawn_falls_back_to_finite_host_position_on_offset_overflow() {
+        let mut manager = AlifeManager::default();
+        let mut actor = actor_entity();
+        actor.position = [f32::MAX, 12.0, -4.0];
+        manager.insert_entity(actor);
+        let scoc = ScocFile::from_peer_state(&ScocPeerState::default());
+
+        let peer_id = manager.attach_peer_scoc(1, "peer", 7, &scoc);
+
+        let peer = manager.entity(peer_id).unwrap();
+        assert_eq!(peer.position, [f32::MAX, 12.0, -4.0]);
+        assert!(peer.position.iter().all(|value| value.is_finite()));
+        assert_eq!(manager.remote_peers.get(&peer_id).unwrap().position, peer.position);
     }
 
     #[test]
