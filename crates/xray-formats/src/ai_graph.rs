@@ -1125,6 +1125,9 @@ impl LevelGraph {
 /// matching `CLevelGraph::cover_in_direction` (`level_graph_vertex.cpp:513-538`).
 #[inline]
 pub fn cover_in_direction_nibbles(angle_yaw_rad: f32, covers: [f32; 4]) -> f32 {
+    if !angle_yaw_rad.is_finite() || !covers.iter().all(|value| value.is_finite()) {
+        return 0.0;
+    }
     let mut a = angle_yaw_rad.rem_euclid(TAU);
     // C++ parameter signature swaps `(b1, b0, b3, b2)` from `(cover(0), cover(1), cover(2), cover(3))`
     let [mut b1, mut b0, b3, b2] = covers;
@@ -3292,6 +3295,17 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod cover_numeric_validation_tests {
+    use super::*;
+
+    #[test]
+    fn cover_interpolation_rejects_non_finite_inputs() {
+        assert_eq!(cover_in_direction_nibbles(f32::NAN, [0.0; 4]), 0.0);
+        assert_eq!(cover_in_direction_nibbles(0.0, [0.0, f32::INFINITY, 0.0, 0.0]), 0.0);
+    }
+}
 
 #[cfg(test)]
 mod bucket_queue_numeric_validation_tests {
