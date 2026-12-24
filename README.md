@@ -17,7 +17,7 @@ DX12 — единственный поддерживаемый графичес�
 | VFS + LTX / OGF / OMF / ANM | Работает |
 | LZO (безопасная декомпрессия) | Исправлено |
 | **DX12 renderer** (Gate 1–3) | Основной backend; развитие продолжается |
-| Renderer-neutral API (Gate 2) | Scaffold `xray-render-api` |
+| Renderer-neutral API (Gate 2) | Contracts and DX12 adapter exist; UI producer migration remains incomplete |
 | DX12 runtime | Основной и единственный графический backend |
 | LuaJIT 5.1 runtime (Gate 4) | Embedded through `mlua`/vendored LuaJIT; X-Ray/Anomaly API and script parity incomplete |
 | HUD / сеть / аудио на текущем runtime | В работе (parity) |
@@ -88,9 +88,8 @@ crates/
   xray-vfs           # Архивы, LZO
   xray-formats       # OGF / OMF / ANM / …
   xray-render-api    # Нейтральный API (Gate 2)
-  xray-render-dx11   # Целевой backend (Gate 1+)
   xray-render-dx12   # Единственный графический backend
-  xray-scripting     # LuaJIT host (Gate 4, scaffold)
+  xray-scripting     # Embedded LuaJIT host; X-Ray/Anomaly bindings in progress
   xray-audio / xray-net / xray-engine
 ```
 
