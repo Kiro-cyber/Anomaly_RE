@@ -1076,11 +1076,15 @@ impl Dx12Renderer {
         if self.wallmarks_manager.is_none() {
             self.wallmarks_manager = Some(crate::wallmarks::WallmarksManager::new());
         }
-        let vertices_va = self
-            .wallmarks_manager
-            .as_mut()
-            .unwrap()
-            .upload(&self.device_ctx.device, vertices)?;
+        let (vertices_va, wallmark_upload) = {
+            let manager = self.wallmarks_manager.as_mut().unwrap();
+            let va = manager.upload(&self.device_ctx.device, vertices)?;
+            let resource = manager.take_upload_resource().ok_or_else(|| {
+                windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))
+            })?;
+            (va, resource)
+        };
+        self.geometry.track_resource(wallmark_upload);
         let wallmark = self.wallmark_renderer.as_ref().unwrap();
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
