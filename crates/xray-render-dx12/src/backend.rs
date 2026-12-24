@@ -176,10 +176,6 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
         return Err(Dx12BackendError("DX12 generic UI text requires a resolved font atlas; submit glyph quads through the UI font bridge".into()));
     }
 
-    if frame.particles.iter().any(|particle| particle.texture_vpath.is_some()) {
-        return Err(Dx12BackendError("DX12 particle texture paths must be resolved to bindless descriptors by the engine before submission".into()));
-    }
-
     Ok(())
 }
 
@@ -256,15 +252,17 @@ impl RendererBackend for Dx12Backend {
         // World-space particle billboards use the renderer's native instanced pipeline.
         let mut particles = Vec::with_capacity(frame.particles.len());
         for packet in &frame.particles {
+            let texture_index = packet.texture_vpath.as_deref().map(|path| {
+                self.renderer.get_texture(path)
+                    .map(|texture| texture.descriptor_index.0)
+                    .ok_or_else(|| Dx12BackendError(format!("particle texture '{}' is not loaded", path)))
+            }).transpose()?.unwrap_or(u32::MAX);
             particles.push(GpuParticleInstance {
                 position: packet.position,
                 rotation: packet.rotation_radians,
                 size: packet.size,
                 color: packet.color,
-                texture_index: packet.texture_vpath.as_deref()
-                    .and_then(|path| self.renderer.get_texture(path))
-                    .map(|texture| texture.descriptor_index.0)
-                    .unwrap_or(u32::MAX),
+                texture_index,
                 blend_mode: if packet.blend == ParticleBlendMode::Additive { 1 } else { 0 },
                 ..Default::default()
             });
