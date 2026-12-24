@@ -1584,6 +1584,11 @@ impl AlifeInventoryItemState {
     pub fn parse_from_cursor(version: u16, cur: &mut ByteCursor<'_>) -> Result<Self, FormatError> {
         let base = AlifeDynamicVisualState::parse_from_cursor(version, cur)?;
         let condition = if version > 52 { cur.read_f32()? } else { 1.0 };
+        if !condition.is_finite() {
+            return Err(FormatError::InvalidValue(
+                "ALife inventory item condition is not finite",
+            ));
+        }
         let mut upgrades = Vec::new();
         if version > 123 {
             let count = cur.read_u32()? as usize;
@@ -4525,5 +4530,37 @@ p1:position = 4, 2, 6
             trailing: Vec::new(),
         }.to_bytes()).unwrap();
         assert_eq!(torch.condition, 1.0);
+    }
+}
+
+
+#[cfg(test)]
+mod inventory_item_state_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_inventory_item_condition() {
+        let state = AlifeInventoryItemState {
+            base: AlifeDynamicVisualState {
+                alife: AlifeObjectState {
+                    game_vertex_id: 0,
+                    distance: 0.0,
+                    direct_control: true,
+                    level_vertex_id: 0,
+                    flags: 0,
+                    custom_data: String::new(),
+                    story_id: INVALID_STORY_ID,
+                    spawn_story_id: INVALID_SPAWN_STORY_ID,
+                    subclass_payload: Vec::new(),
+                },
+                visual: ServerVisualState::default(),
+                trailing: Vec::new(),
+            },
+            condition: f32::NAN,
+            upgrades: Vec::new(),
+            trailing: Vec::new(),
+        };
+
+        assert!(AlifeInventoryItemState::parse(128, &state.to_bytes()).is_err());
     }
 }
