@@ -5,7 +5,7 @@ edition = "2024"
 description = "DirectX 11 renderer backend for Anomaly_RE (Gate 1+)"
 
 [features]
-default = []
+default = ["d3d11"]
 d3d11 = []
 
 [dependencies]
