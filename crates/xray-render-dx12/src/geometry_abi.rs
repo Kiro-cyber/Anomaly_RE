@@ -114,10 +114,22 @@ impl<T> Default for MeshRegistry<T> {
     }
 }
 
+fn allocate_mesh_handle(next: &AtomicU64) -> Option<MeshHandle> {
+    next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        current.checked_add(1)
+    })
+    .ok()
+}
+
 impl<T> MeshRegistry<T> {
     pub fn insert(&mut self, value: T) -> Option<MeshHandle> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let handle = NEXT.fetch_add(1, Ordering::Relaxed);
+        let handle = allocate_mesh_handle(&NEXT)?;
+        // A collision must never replace a live mesh, even if the allocator is
+        // changed or corrupted in a future implementation.
+        if self.0.contains_key(&handle) {
+            return None;
+        }
         self.0.insert(handle, value);
         Some(handle)
     }
@@ -172,6 +184,15 @@ mod tests {
         assert!(indices_in_bounds(&2u32.to_ne_bytes(), INDEX_FORMAT_U32, 3));
         assert!(!indices_in_bounds(&3u32.to_ne_bytes(), INDEX_FORMAT_U32, 3));
         assert!(!indices_in_bounds(&[0, 0], 16, 3));
+    }
+
+    #[test]
+    fn mesh_handle_allocator_stops_before_u64_wraparound() {
+        let next = AtomicU64::new(u64::MAX - 1);
+        assert_eq!(allocate_mesh_handle(&next), Some(u64::MAX - 1));
+        assert_eq!(next.load(Ordering::Relaxed), u64::MAX);
+        assert_eq!(allocate_mesh_handle(&next), None);
+        assert_eq!(next.load(Ordering::Relaxed), u64::MAX);
     }
 
     #[test]
