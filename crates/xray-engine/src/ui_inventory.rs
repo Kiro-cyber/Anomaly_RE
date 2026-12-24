@@ -3625,6 +3625,42 @@ mod tests {
     use super::*;
     use xray_formats::scoc::{ScocTable, ScocValue};
 
+    fn inventory_scop_entity(id: u16, condition: f32, uses: u8) -> ScopAlifeEntity {
+        let alife = xray_formats::spawns::AlifeObjectState {
+            game_vertex_id: 0,
+            distance: 0.0,
+            direct_control: true,
+            level_vertex_id: 0,
+            flags: 0,
+            custom_data: String::new(),
+            story_id: xray_formats::spawns::INVALID_STORY_ID,
+            spawn_story_id: xray_formats::spawns::INVALID_STORY_ID,
+            subclass_payload: Vec::new(),
+        };
+        let mut entity = ScopAlifeEntity::new(
+            id,
+            "medkit_army",
+            "medkit",
+            [0.0; 3],
+            [0.0; 3],
+            ScopAlifePayload::InventoryItem(xray_formats::spawns::AlifeInventoryItemState {
+                base: xray_formats::spawns::AlifeDynamicVisualState {
+                    alife,
+                    visual: xray_formats::spawns::ServerVisualState::default(),
+                    trailing: Vec::new(),
+                },
+                condition,
+                upgrades: vec!["upgrade_test".to_string()],
+                trailing: Vec::new(),
+            }),
+        );
+        entity.spawn.client_data = vec![0, 0, 0];
+        entity.spawn.client_data.extend_from_slice(&condition.to_le_bytes());
+        entity.spawn.client_data.push(0);
+        entity.spawn.client_data.push(uses);
+        entity
+    }
+
     #[test]
     fn test_inventory_grid_placement_drag_and_equip_sync() {
         let mut inv = InventoryManager::new();
@@ -3721,6 +3757,51 @@ mod tests {
         assert_eq!(inv.item(uid).unwrap().ammo_elapsed, Some(7));
         let peer = inv.export_to_scoc().extract_peer_state();
         assert_eq!(peer.inventory[0].ammo_elapsed, Some(7));
+    }
+
+    #[test]
+    fn consuming_partial_uses_updates_owned_scop_client_state() {
+        let mut inventory = InventoryManager::new();
+        let uid = inventory.add_item("medkit_army");
+        inventory.item_mut(uid).unwrap().remaining_uses = Some(3);
+        inventory.item_mut(uid).unwrap().source_id = Some(5);
+
+        let mut saved = inventory_scop_entity(5, 0.85, 3);
+        saved.spawn.parent_id = 0;
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        assert!(inventory.use_item(uid, None, Some(&mut alife), None).is_some());
+        let entity = alife.entity(5).unwrap();
+        assert_eq!(entity.source_scop.as_ref().unwrap().spawn.client_data[8], 2);
+        assert!(entity.dirty_net_sync);
+        assert_eq!(inventory.item(uid).unwrap().remaining_uses, Some(2));
+    }
+
+    #[test]
+    fn pickup_preserves_condition_upgrades_and_remaining_uses() {
+        let mut saved = inventory_scop_entity(5, 0.42, 4);
+        saved.spawn.parent_id = INVALID_OBJECT_ID;
+        let mut alife = AlifeManager::default();
+        alife.insert_entity(crate::alife_manager::LiveAlifeEntity::from_scop_entity(&saved));
+
+        let mut inventory = InventoryManager::new();
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 5,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit Army".to_string(),
+            distance_m: 1.0,
+        });
+
+        assert!(inventory.interact_with_target(Some(&mut alife), None));
+        let item = inventory.items.iter().find(|item| item.source_id == Some(5)).unwrap();
+        assert!((item.condition - 0.42).abs() < 0.001);
+        assert!(item.has_upgrades);
+        assert_eq!(item.remaining_uses, Some(4));
+        let entity = alife.entity(5).unwrap();
+        assert_eq!(entity.parent_id, 0);
+        assert!(!entity.online);
+        assert!(entity.source_scop.is_some());
     }
 
     #[test]
