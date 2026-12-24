@@ -376,7 +376,7 @@ pub struct RainManager {
     speeds: Vec<f32>,
     active_count: u32,
     max_capacity: usize,
-    upload_buffer: Option<ID3D12Resource>,
+    pending_uploads: Vec<ID3D12Resource>,
     rng_state: u64,
 }
 
@@ -388,7 +388,7 @@ impl RainManager {
             speeds: vec![50.0; cap],
             active_count: 0,
             max_capacity: cap,
-            upload_buffer: None,
+            pending_uploads: Vec::new(),
             rng_state: 0x123456789ABCDEF0,
         };
 
@@ -526,13 +526,13 @@ impl RainManager {
         }
 
         let va = unsafe { res.GetGPUVirtualAddress() };
-        self.upload_buffer = Some(res);
+        self.pending_uploads.push(res);
         Ok(va)
     }
 
     /// Transfer the latest upload resource to the renderer's fence-tracked lifetime queue.
-    pub fn take_upload_resource(&mut self) -> Option<ID3D12Resource> {
-        self.upload_buffer.take()
+    pub fn take_upload_resources(&mut self) -> Vec<ID3D12Resource> {
+        std::mem::take(&mut self.pending_uploads)
     }
 
     #[inline]
