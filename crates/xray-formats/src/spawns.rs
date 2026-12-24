@@ -668,10 +668,8 @@ impl AlifeObjectState {
             }
             game_vertex_id = cur.read_u16()?;
             distance = cur.read_f32()?;
-            if !distance.is_finite() || distance < 0.0 {
-                return Err(FormatError::InvalidValue(
-                    "ALife object distance must be finite and non-negative",
-                ));
+            if !distance.is_finite() {
+                return Err(FormatError::InvalidValue("ALife object distance is not finite"));
             }
         }
 
@@ -3682,12 +3680,9 @@ impl AlifeSmartCoverState {
         if !hold_position_time.is_finite()
             || !enter_min_enemy_distance.is_finite()
             || !exit_min_enemy_distance.is_finite()
-            || hold_position_time < 0.0
-            || enter_min_enemy_distance < 0.0
-            || exit_min_enemy_distance < 0.0
         {
             return Err(FormatError::InvalidValue(
-                "ALife smart-cover timing and distances must be finite and non-negative",
+                "ALife smart-cover timing and distances must be finite",
             ));
         }
         let trailing = state_bytes[cur.position()..].to_vec();
