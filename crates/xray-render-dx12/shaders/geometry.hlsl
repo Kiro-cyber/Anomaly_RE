@@ -89,6 +89,14 @@ float4x4 load_transform(uint index)
     return float4x4(r0, r1, r2, r3);
 }
 
+float3 safe_normalize(float3 value, float3 fallback)
+{
+    float len_sq = dot(value, value);
+    return isfinite(len_sq) && len_sq > 1.0e-8
+        ? value * rsqrt(len_sq)
+        : fallback;
+}
+
 struct VSInput
 {
     float3 position : POSITION;
@@ -139,8 +147,8 @@ PSInput vs_main(VSInput input)
     {
         float4x4 world = load_transform(transform_index);
         world_pos = mul(local_pos, world);
-        world_normal = normalize(mul(input.normal, (float3x3)world));
-        world_tangent = normalize(mul(input.tangent, (float3x3)world));
+        world_normal = safe_normalize(mul(input.normal, (float3x3)world), float3(0.0, 1.0, 0.0));
+        world_tangent = safe_normalize(mul(input.tangent, (float3x3)world), float3(1.0, 0.0, 0.0));
     }
     else
     {
@@ -191,7 +199,7 @@ PSInput vs_hud_model_lq(VSInput input)
     if (padding[0].y >= 1.0)
     {
         float4x4 light = load_transform((uint)padding[0].y - 1);
-        float3 normal = normalize(output.normal);
+        float3 normal = safe_normalize(output.normal, float3(0.0, 1.0, 0.0));
         // R4 calc_model_lq_lighting computes this at vertices. The uploaded
         // colors already include the pass's 2x scale and object light factors.
         output.model_light = light[0].xyz + light[1].xyz * max(0.0, normal.y)
@@ -224,15 +232,15 @@ float4 ps_main(PSInput input) : SV_Target0
             tangent_normal = n_tex.rgb * 2.0 - 1.0;
         }
 
-        float3 N = normalize(input.normal);
-        float3 T = normalize(input.tangent - N * dot(input.tangent, N));
+        float3 N = safe_normalize(input.normal, float3(0.0, 1.0, 0.0));
+        float3 T = safe_normalize(input.tangent - N * dot(input.tangent, N), float3(1.0, 0.0, 0.0));
         float3 B = cross(N, T);
         float3x3 TBN = float3x3(T, B, N);
-        world_normal = normalize(mul(tangent_normal, TBN));
+        world_normal = safe_normalize(mul(tangent_normal, TBN), N);
     }
 
     // Directional sunlight and shadow evaluation
-    float3 sun_dir = normalize(float3(0.577, 0.577, 0.577));
+    float3 sun_dir = safe_normalize(float3(0.577, 0.577, 0.577), float3(0.577, 0.577, 0.577));
     float shadow_factor = 1.0;
 
     // custom_param0 binds shadow map bindless index
@@ -279,13 +287,13 @@ float4 ps_main(PSInput input) : SV_Target0
 
                 if (light.light_type == 1) // SPOT
                 {
-                    float spot_cos = dot(-L, normalize(light.direction));
+                    float spot_cos = dot(-L, safe_normalize(light.direction, float3(0.0, -1.0, 0.0)));
                     float spot_factor = saturate((spot_cos - light.spot_params.y) / max(0.0001, light.spot_params.x - light.spot_params.y));
                     att *= spot_factor;
                 }
 
-                float3 V = normalize(cam_pos.xyz - input.world_pos.xyz);
-                float3 H = normalize(L + V);
+                float3 V = safe_normalize(cam_pos.xyz - input.world_pos.xyz, L);
+                float3 H = safe_normalize(L + V, world_normal);
                 float spec = pow(saturate(dot(world_normal, H)), 32.0);
 
                 dynamic_light_accum += (light.color.rgb * light.color.a) * (n_dot_l * att + spec * att * 0.5);
@@ -348,7 +356,7 @@ GBufferOutput ps_gbuffer(PSInput input)
     GBufferOutput output;
 
     // Decode normal
-    float3 world_normal = normalize(input.normal);
+    float3 world_normal = safe_normalize(input.normal, float3(0.0, 1.0, 0.0));
     if (normal_index != 0xFFFFFFFF)
     {
         float4 n_tex = g_textures[NonUniformResourceIndex(normal_index)].Sample(g_sampler, input.uv);
@@ -369,10 +377,10 @@ GBufferOutput ps_gbuffer(PSInput input)
         }
 
         float3 N = world_normal;
-        float3 T = normalize(input.tangent - N * dot(input.tangent, N));
+        float3 T = safe_normalize(input.tangent - N * dot(input.tangent, N), float3(1.0, 0.0, 0.0));
         float3 B = cross(N, T);
         float3x3 tbn = float3x3(T, B, N);
-        world_normal = normalize(mul(tangent_normal, tbn));
+        world_normal = safe_normalize(mul(tangent_normal, tbn), N);
     }
 
     // Decode albedo
@@ -442,7 +450,7 @@ float4 ps_level_forward(PSInput input) : SV_Target0
         discard;
 
     // Monolith's lmapE / vert passes combine baked RGB, sun and hemisphere.
-    float3 N = normalize(input.normal);
+    float3 N = safe_normalize(input.normal, float3(0.0, 1.0, 0.0));
     float3 hemi = forward_hemi.rgb * (0.5 + 0.5 * N.y);
     float3 sun = forward_sun_color.rgb * dot(N, forward_sun_direction.xyz);
     float4 baked = input.baked_color;
@@ -480,7 +488,7 @@ GBufferOutput ps_hud_gbuffer(PSInput input)
     if (surface_alpha_ref <= 255)
         clip(albedo.a - (float)surface_alpha_ref / 255.0);
 
-    float3 N = normalize(input.normal);
+    float3 N = safe_normalize(input.normal, float3(0.0, 1.0, 0.0));
     float gloss = 2.0 / 255.0;
     if (normal_index != 0xFFFFFFFF)
     {
@@ -495,11 +503,11 @@ GBufferOutput ps_hud_gbuffer(PSInput input)
             tangent_normal = bump.wzy + error - 1.0;
             gloss = bump.x * bump.x;
         }
-        float3 T = normalize(input.tangent);
-        float3 B = normalize(input.bitangent);
+        float3 T = safe_normalize(input.tangent, float3(1.0, 0.0, 0.0));
+        float3 B = safe_normalize(input.bitangent, float3(0.0, 0.0, 1.0));
         float3 surface_normal = mul(tangent_normal, float3x3(T, B, N));
         if (dot(surface_normal, surface_normal) > 1e-6)
-            N = normalize(surface_normal);
+            N = safe_normalize(surface_normal, N);
     }
 
     float roughness = 1.0 - gloss;
