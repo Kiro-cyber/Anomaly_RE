@@ -66,9 +66,6 @@ fn packet_to_gpu_mesh(packet: &MeshPacket) -> Result<(Vec<XRayVertex>, Vec<u16>,
     {
         return Err(Dx12BackendError(format!("mesh '{}' contains non-finite vertex or transform data", packet.name)));
     }
-    if packet.material.is_some() {
-        return Err(Dx12BackendError(format!("mesh '{}' requests a material; DX12 material binding is not wired into RendererBackend yet", packet.name)));
-    }
     let mut indices = if packet.indices.is_empty() {
         (0..count).map(|i| i as u32).collect::<Vec<_>>()
     } else { packet.indices.clone() };
@@ -145,9 +142,7 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
     if !frame.ui_text.is_empty() {
         return Err(Dx12BackendError("DX12 generic UI text requires a resolved font atlas; submit glyph quads through the UI font bridge".into()));
     }
-    if frame.ui.iter().any(|rect| rect.texture_vpath.is_some()) {
-        return Err(Dx12BackendError("DX12 generic textured UI requires VFS texture resolution; solid UI rectangles are supported".into()));
-    }
+
     if frame.particles.iter().any(|particle| particle.texture_vpath.is_some()) {
         return Err(Dx12BackendError("DX12 particle texture paths must be resolved to bindless descriptors by the engine before submission".into()));
     }
@@ -191,12 +186,27 @@ impl RendererBackend for Dx12Backend {
             let transform_index = u32::try_from(transforms.len())
                 .map_err(|_| Dx12BackendError("too many mesh transforms in one frame".into()))?;
             transforms.push(world);
-            draws.push((handle, transform_index));
+            let material = packet.material.as_ref().map(|material| {
+                let albedo = material.diffuse_vpath.as_deref()
+                    .and_then(|path| self.renderer.get_texture(path))
+                    .map(|texture| texture.descriptor_index);
+                let normal = material.bump_vpath.as_deref()
+                    .and_then(|path| self.renderer.get_texture(path))
+                    .map(|texture| texture.descriptor_index);
+                (albedo, normal)
+            });
+            draws.push((handle, transform_index, material));
         }
         if !transforms.is_empty() {
             self.renderer.update_transforms(&transforms)?;
-            for (handle, transform_index) in draws {
-                self.renderer.draw_mesh_with_transform(handle, transform_index)?;
+            for (handle, transform_index, material) in draws {
+                if let Some((albedo, normal)) = material {
+                    self.renderer.draw_textured_material_mesh_with_transform(
+                        handle, albedo, normal, None, transform_index,
+                    )?;
+                } else {
+                    self.renderer.draw_mesh_with_transform(handle, transform_index)?;
+                }
             }
         }
 
@@ -229,7 +239,16 @@ impl RendererBackend for Dx12Backend {
 
         // Generic solid UI rectangles are queued and flushed as one batch.
         for rect in &frame.ui {
-            self.renderer.ui_fill_rect([rect.x, rect.y, rect.w, rect.h], rect.color);
+            if let Some(path) = rect.texture_vpath.as_deref() {
+                let texture = self.renderer.get_texture(path)
+                    .ok_or_else(|| Dx12BackendError(format!("UI texture '{}' is not loaded in the DX12 texture registry", path)))?;
+                self.renderer.ui_draw_textured_rect(
+                    [rect.x, rect.y, rect.w, rect.h], [0.0, 0.0, 1.0, 1.0],
+                    texture.descriptor_index, rect.color,
+                );
+            } else {
+                self.renderer.ui_fill_rect([rect.x, rect.y, rect.w, rect.h], rect.color);
+            }
         }
         if !frame.ui.is_empty() {
             self.renderer.ui_flush(self.renderer.width, self.renderer.height)?;
@@ -275,7 +294,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(validate_frame(&textured_ui).unwrap_err().to_string().contains("VFS"));
+        assert!(validate_frame(&textured_ui).is_ok());
     }
 
     #[test]
@@ -342,7 +361,7 @@ mod tests {
         let invalid = MeshPacket { vertices_xyz: vec![[0.0;3];3], indices: vec![0,1,3], ..Default::default() };
         assert!(packet_to_gpu_mesh(&invalid).unwrap_err().to_string().contains("index"));
         let material = MeshPacket { vertices_xyz: vec![[0.0;3];3], indices: vec![0,1,2], material: Some(Default::default()), ..Default::default() };
-        assert!(packet_to_gpu_mesh(&material).unwrap_err().to_string().contains("material"));
+        assert!(packet_to_gpu_mesh(&material).is_ok());
     }
     #[test]
     fn rejects_non_finite_camera_and_light_values() {
