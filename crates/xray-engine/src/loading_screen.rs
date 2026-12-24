@@ -84,6 +84,9 @@ impl Layout {
 
 impl LoadingScreen {
     pub(crate) fn set_level(&mut self, vfs: &VirtualFileSystem, level_dir: &str, language: &str) {
+        // A failed/missing lookup for the next level must not retain the previous level's tip.
+        self.tip = None;
+
         // The original picks a cosmetic variant without tying it to gameplay state.
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -273,7 +276,24 @@ impl LoadingScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::Layout;
+    use super::{Layout, LoadingScreen, LoadingTip};
+    use xray_vfs::VirtualFileSystem;
+
+    #[test]
+    fn changing_level_clears_previous_tip_when_new_level_has_no_tip_data() {
+        let mut screen = LoadingScreen {
+            tip: Some(LoadingTip {
+                header: "old header".to_owned(),
+                number: "old number".to_owned(),
+                text: "old tip".to_owned(),
+            }),
+            ..Default::default()
+        };
+
+        screen.set_level(&VirtualFileSystem::new(), "levels/new_level", "eng");
+
+        assert!(screen.tip.is_none());
+    }
 
     #[test]
     fn zero_sized_loading_screen_uses_finite_fallback_layout() {
