@@ -695,6 +695,9 @@ impl GeometryState {
         device: &ID3D12Device,
         constants: &CameraConstants,
     ) -> WinResult<()> {
+        if !constants.is_finite() {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
         let bytes = unsafe {
             std::slice::from_raw_parts(
                 (constants as *const CameraConstants).cast::<u8>(),
