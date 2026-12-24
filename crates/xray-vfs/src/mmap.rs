@@ -85,7 +85,9 @@ mod win {
                 let file_handle = CreateFileW(
                     wide.as_ptr(),
                     GENERIC_READ,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    // Do not share write access: an external writer could mutate or truncate
+                    // the backing file while Rust exposes the mapped region as `&[u8]`.
+                    FILE_SHARE_READ,
                     std::ptr::null(),
                     OPEN_EXISTING,
                     FILE_ATTRIBUTE_NORMAL,
