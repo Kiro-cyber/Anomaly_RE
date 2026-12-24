@@ -251,13 +251,26 @@ impl Envelope {
     }
 
     /// Serialize in `CEnvelope::Save` (`Load_2`) binary format.
-    pub fn write_load2(&self, out: &mut Vec<u8>) {
+    /// Serialize with a checked u16 key count.
+    pub fn try_write_load2(&self, out: &mut Vec<u8>) -> Result<(), FormatError> {
+        let count = u16::try_from(self.keys.len())
+            .map_err(|_| FormatError::InvalidValue("envelope key count exceeds u16"))?;
+        let additional = self.keys.len().checked_mul(8).and_then(|n| n.checked_add(4))
+            .ok_or(FormatError::UnexpectedEof)?;
+        out.try_reserve(additional)
+            .map_err(|_| FormatError::InvalidValue("envelope serialization allocation failed"))?;
         out.push(self.behavior[0] as u8);
         out.push(self.behavior[1] as u8);
-        out.extend_from_slice(&(self.keys.len() as u16).to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
         for key in &self.keys {
             key.write_load2(out);
         }
+        Ok(())
+    }
+
+    /// Compatibility wrapper; invalid oversized envelopes are not serialized.
+    pub fn write_load2(&self, out: &mut Vec<u8>) {
+        let _ = self.try_write_load2(out);
     }
 
     /// Parse text LightWave `.mot`/ASCII envelope block (`CEnvelope::LoadA`).
@@ -1314,6 +1327,17 @@ mod tests {
             shape: EnvelopeShape::Linear,
             ..EnvelopeKey::default()
         }
+    }
+
+    #[test]
+    fn envelope_load2_writer_emits_checked_key_count() {
+        let envelope = Envelope {
+            behavior: [EnvelopeBehavior::Reset, EnvelopeBehavior::Constant],
+            keys: vec![EnvelopeKey { time: 1.0, value: 2.0, shape: 0, tension: 0.0, continuity: 0.0, bias: 0.0 }],
+        };
+        let mut bytes = Vec::new();
+        envelope.try_write_load2(&mut bytes).unwrap();
+        assert_eq!(u16::from_le_bytes([bytes[2], bytes[3]]), 1);
     }
 
     #[test]
