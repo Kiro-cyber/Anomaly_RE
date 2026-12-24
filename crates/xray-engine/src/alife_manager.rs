@@ -875,12 +875,36 @@ mod level_spawn_tests {
 mod entity_id_allocator_tests {
     use super::*;
 
+    fn allocator_test_entity(id: u16) -> LiveAlifeEntity {
+        LiveAlifeEntity {
+            id,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: INVALID_STORY_ID,
+            name: format!("entity_{id}"),
+            section: "test_entity".to_string(),
+            role: EntityRole::Stalker,
+            kind: ScopAlifeKind::DynamicObject,
+            position: [0.0; 3],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        }
+    }
+
     #[test]
     fn exhausted_entity_id_space_returns_none_without_looping() {
         let mut manager = AlifeManager::default();
         manager.entities.extend(
             (1..INVALID_OBJECT_ID).map(|id| {
-                (id, test_entity(id, INVALID_STORY_ID, EntityRole::Stalker))
+                (id, allocator_test_entity(id))
             }),
         );
         manager.next_dynamic_id = INVALID_OBJECT_ID - 1;
@@ -892,7 +916,7 @@ mod entity_id_allocator_tests {
     fn allocator_wraps_to_first_free_id() {
         let mut manager = AlifeManager::default();
         manager.next_dynamic_id = INVALID_OBJECT_ID - 1;
-        manager.insert_entity(test_entity(INVALID_OBJECT_ID - 1, INVALID_STORY_ID, EntityRole::Stalker));
+        manager.insert_entity(allocator_test_entity(INVALID_OBJECT_ID - 1));
 
         assert_eq!(manager.allocate_entity_id(), Some(1));
         assert_eq!(manager.allocate_entity_id(), Some(2));
