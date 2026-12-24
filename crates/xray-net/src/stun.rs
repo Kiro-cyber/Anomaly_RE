@@ -90,8 +90,9 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
         offset += 4;
 
         let padded_len = attr_len.checked_add(3).ok_or("STUN attribute length overflow")? & !3;
-        if offset.checked_add(padded_len).is_none_or(|padded_end| padded_end > end) {
-            return Err("STUN attribute or padding is truncated");
+        match offset.checked_add(padded_len) {
+            Some(padded_end) if padded_end <= end => {}
+            _ => return Err("STUN attribute or padding is truncated"),
         }
 
         let attr_data = &data[offset..offset + attr_len];
