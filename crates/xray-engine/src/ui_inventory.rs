@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::alife_manager::{AlifeManager, EntityRole};
-use crate::hud_weapon::{HudWeaponController, WeaponFireMode, WeaponSpec};
+use crate::hud_weapon::{HudWeaponController, WeaponFireMode, WeaponSpec, WeaponState};
 use crate::input::{EngineInput, MouseButton};
 use xray_audio::AudioManager;
 use xray_core::ltx_loader::OwnedLtxDocument;
@@ -2434,6 +2434,7 @@ impl InventoryManager {
             if let Some(item) = self.item_in_slot(eq_slot).cloned() {
                 let mut spec = build_weapon_spec_for_section(hud_idx as u8, &item.section, item.ammo_elapsed);
                 spec.bullet_material = self.configured_bullet_material(&item);
+                spec.reserve_ammo = self.reserve_ammo_for_weapon(&item);
                 hw.slots[slot_arr_idx] = spec;
             } else {
                 // Slot unequipped: mark section empty / cleared clip so HUD knows slot is vacant
@@ -2464,9 +2465,23 @@ impl InventoryManager {
             (EquipmentSlot::SecondaryWeapon, 3usize),
         ];
         for (equipment_slot, hud_index) in mappings {
-            let Some(uid) = self.item_in_slot(equipment_slot).map(|item| item.uid) else {
+            let Some(weapon_item) = self.item_in_slot(equipment_slot).cloned() else {
                 continue;
             };
+            if !matches!(hw.state, WeaponState::Reloading)
+                && let Some(ammo_section) = self.weapon_ammo_section(&weapon_item)
+            {
+                let inventory_reserve = self.reserve_ammo_for_weapon(&weapon_item);
+                let hud_reserve = hw.slots[hud_index].reserve_ammo;
+                if inventory_reserve > hud_reserve {
+                    self.consume_ammo_from_section(
+                        &ammo_section,
+                        inventory_reserve - hud_reserve,
+                        alife.as_deref_mut(),
+                    );
+                }
+            }
+            let uid = weapon_item.uid;
             let ammo = i64::from(hw.slots[hud_index].ammo_in_clip);
             let source_id = if let Some(item) = self.item_mut(uid) {
                 item.ammo_elapsed = Some(ammo);
@@ -2484,6 +2499,169 @@ impl InventoryManager {
             {
                 weapon.ammo_elapsed = ammo.clamp(0, i64::from(u16::MAX)) as u16;
                 entity.dirty_net_sync = true;
+            }
+        }
+    }
+
+    fn weapon_ammo_section(&self, weapon: &InventoryItem) -> Option<String> {
+        if let Some(section) = weapon.ammo_section.as_deref()
+            && !section.trim().is_empty()
+        {
+            return Some(section.trim().to_owned());
+        }
+        let settings = self.item_settings.as_ref()?;
+        let ammo_type = usize::try_from(weapon.ammo_type.unwrap_or_default()).ok()?;
+        settings.read_str(&weapon.section, "ammo_class")?
+            .split(',')
+            .nth(ammo_type)
+            .map(str::trim)
+            .filter(|section| !section.is_empty())
+            .map(str::to_owned)
+    }
+
+    fn ammo_box_size(&self, section: &str) -> Option<u32> {
+        let size = self.item_settings.as_ref()?.read_f32(section, "box_size", 0.0);
+        (size.is_finite() && size > 0.0)
+            .then(|| size.round().clamp(1.0, f32::from(u16::MAX)) as u32)
+    }
+
+    fn reserve_ammo_for_weapon(&self, weapon: &InventoryItem) -> u32 {
+        let Some(section) = self.weapon_ammo_section(weapon) else { return 0 };
+        let box_size = self.ammo_box_size(&section);
+        self.items.iter()
+            .filter(|item| self.counts_rounds(item) && item.section.eq_ignore_ascii_case(&section))
+            .map(|item| {
+                let rounds_per_box = match item.ammo_elapsed {
+                    Some(rounds) => u32::try_from(rounds).unwrap_or(0),
+                    None => box_size.unwrap_or(0),
+                };
+                let rounds_per_box = box_size.map_or(rounds_per_box, |size| rounds_per_box.min(size));
+                rounds_per_box.saturating_mul(item.quantity.max(1))
+            })
+            .fold(0u32, u32::saturating_add)
+    }
+
+    fn update_alife_ammo_box(
+        &self,
+        item: &InventoryItem,
+        ammo_left: u16,
+        mut alife: Option<&mut AlifeManager>,
+    ) {
+        let Some(entity_id) = item.source_id.and_then(|id| u16::try_from(id).ok()) else { return };
+        let Some(manager) = alife.as_deref_mut() else { return };
+        let actor_id = manager.host_actor_id.unwrap_or(0);
+        let Some(entity) = manager.entities.get_mut(&entity_id) else { return };
+        if entity.parent_id != actor_id || entity.kind != ScopAlifeKind::InventoryItem {
+            return;
+        }
+        let Some(source) = entity.source_scop.as_mut() else { return };
+        let Ok(mut ammo) = AlifeItemAmmoState::parse(source.spawn.version, &source.spawn.state_payload) else {
+            return;
+        };
+        ammo.ammo_left = ammo_left;
+        if let ScopAlifePayload::InventoryItem(saved) = &mut source.payload {
+            saved.trailing = ammo.ammo_left.to_le_bytes().into_iter()
+                .chain(ammo.trailing)
+                .collect();
+            source.sync_state_payload();
+            entity.dirty_net_sync = true;
+        }
+    }
+
+    fn consume_ammo_from_section(
+        &mut self,
+        ammo_section: &str,
+        rounds: u32,
+        mut alife: Option<&mut AlifeManager>,
+    ) {
+        let Some(box_size) = self.ammo_box_size(ammo_section) else {
+            // Without a configured box size, only consume boxes whose remaining rounds are explicit.
+            if !self.items.iter().any(|item| {
+                item.section.eq_ignore_ascii_case(ammo_section) && item.ammo_elapsed.is_some()
+            }) {
+                return;
+            }
+        };
+        let candidates: Vec<u64> = self.items.iter()
+            .filter(|item| self.counts_rounds(item) && item.section.eq_ignore_ascii_case(ammo_section))
+            .map(|item| item.uid)
+            .collect();
+        let mut remaining = rounds;
+        for uid in candidates {
+            if remaining == 0 { break; }
+            let Some(snapshot) = self.item(uid).cloned() else { continue };
+            let configured_box_size = self.ammo_box_size(ammo_section);
+            let per_box = match snapshot.ammo_elapsed {
+                Some(value) => u32::try_from(value).unwrap_or(0),
+                None => configured_box_size.unwrap_or(0),
+            };
+            let per_box = configured_box_size.map_or(per_box, |size| per_box.min(size));
+            if per_box == 0 { continue; }
+            let quantity = snapshot.quantity.max(1);
+            let available = per_box.saturating_mul(quantity);
+            let consumed = remaining.min(available);
+            remaining -= consumed;
+            let full_boxes = consumed / per_box;
+            let partial_rounds = consumed % per_box;
+
+            if partial_rounds == 0 {
+                let remaining_quantity = quantity.saturating_sub(full_boxes);
+                if remaining_quantity == 0 {
+                    self.items.retain(|item| item.uid != uid);
+                    if self.selected_uid == Some(uid) { self.selected_uid = None; }
+                    if let Some(manager) = alife.as_deref_mut()
+                        && let Some(entity_id) = snapshot.source_id.and_then(|id| u16::try_from(id).ok())
+                        && manager.entity(entity_id).is_some_and(|entity| {
+                            entity.parent_id == manager.host_actor_id.unwrap_or(0)
+                                && entity.kind == ScopAlifeKind::InventoryItem
+                        })
+                    {
+                        let _ = manager.remove_entity(entity_id);
+                    }
+                } else if let Some(item) = self.item_mut(uid) {
+                    item.quantity = remaining_quantity;
+                }
+                continue;
+            }
+
+            let partial_left = per_box - partial_rounds;
+            let remaining_full_boxes = quantity.saturating_sub(full_boxes).saturating_sub(1);
+            let full_weight = if let Some(size) = configured_box_size {
+                self.item_settings.as_ref()
+                    .map(|settings| settings.read_f32(
+                        ammo_section,
+                        "inv_weight",
+                        classify_section_meta(ammo_section).weight_kg,
+                    ))
+                    .filter(|weight| weight.is_finite() && *weight >= 0.0)
+                    .unwrap_or(snapshot.weight_kg * size as f32 / per_box as f32)
+            } else {
+                snapshot.weight_kg
+            };
+            let partial_weight = if let Some(size) = configured_box_size {
+                full_weight * partial_left as f32 / size as f32
+            } else {
+                full_weight * partial_left as f32 / per_box as f32
+            };
+            if let Some(item) = self.item_mut(uid) {
+                item.quantity = 1;
+                item.ammo_elapsed = Some(i64::from(partial_left));
+                item.weight_kg = partial_weight;
+            }
+            self.update_alife_ammo_box(&snapshot, partial_left.min(u32::from(u16::MAX)) as u16, alife.as_deref_mut());
+
+            if remaining_full_boxes > 0 {
+                let mut full_stack = snapshot;
+                full_stack.uid = self.allocate_uid();
+                full_stack.source_id = None;
+                full_stack.source_scoc = None;
+                full_stack.quantity = remaining_full_boxes;
+                full_stack.ammo_elapsed = Some(i64::from(per_box));
+                full_stack.weight_kg = full_weight;
+                full_stack.grid_pos = None;
+                full_stack.equipped_slot = None;
+                full_stack.grid_pos = self.place_in_bag(&full_stack);
+                self.items.push(full_stack);
             }
         }
     }
