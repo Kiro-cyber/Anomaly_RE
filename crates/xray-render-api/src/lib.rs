@@ -127,9 +127,18 @@ fn transform_normal(matrix: Mat4, normal: Vec3) -> Vec3 {
     }
     let inverse_determinant = determinant.recip();
     [
-        (cofactors[0][0] * normal[0] + cofactors[0][1] * normal[1] + cofactors[0][2] * normal[2]) * inverse_determinant,
-        (cofactors[1][0] * normal[0] + cofactors[1][1] * normal[1] + cofactors[1][2] * normal[2]) * inverse_determinant,
-        (cofactors[2][0] * normal[0] + cofactors[2][1] * normal[1] + cofactors[2][2] * normal[2]) * inverse_determinant,
+        (cofactors[0][0] * normal[0]
+            + cofactors[0][1] * normal[1]
+            + cofactors[0][2] * normal[2])
+            * inverse_determinant,
+        (cofactors[1][0] * normal[0]
+            + cofactors[1][1] * normal[1]
+            + cofactors[1][2] * normal[2])
+            * inverse_determinant,
+        (cofactors[2][0] * normal[0]
+            + cofactors[2][1] * normal[1]
+            + cofactors[2][2] * normal[2])
+            * inverse_determinant,
     ]
 }
 
