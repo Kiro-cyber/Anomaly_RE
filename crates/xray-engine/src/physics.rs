@@ -192,16 +192,6 @@ impl StalkerController {
             return false;
         }
         let min_floor_ny = self.config.max_slope_deg.to_radians().cos();
-        if !target_y.is_finite() || !drop_allowance.is_finite() {
-            self.feet_position = previous_position;
-            self.velocity = previous_velocity;
-            self.grounded = previous_grounded;
-            self.crouching = previous_crouching;
-            self.ground_normal = previous_ground_normal;
-            self.ground_material = previous_ground_material;
-            return;
-        }
-
         if let Some((ground_y, normal, material)) = sample_ground_height(
             bvh,
             self.feet_position,
@@ -443,9 +433,12 @@ impl StalkerController {
         }
 
         if new_pos.iter().any(|value| !value.is_finite()) {
+            self.feet_position = previous_position;
             self.velocity = previous_velocity;
             self.grounded = previous_grounded;
             self.crouching = previous_crouching;
+            self.ground_normal = previous_ground_normal;
+            self.ground_material = previous_ground_material;
             return;
         }
         self.feet_position = new_pos;
@@ -470,9 +463,12 @@ impl StalkerController {
             } else if next_y.is_finite() {
                 self.feet_position[1] = next_y;
             } else {
+                self.feet_position = previous_position;
                 self.velocity = previous_velocity;
                 self.grounded = previous_grounded;
                 self.crouching = previous_crouching;
+                self.ground_normal = previous_ground_normal;
+                self.ground_material = previous_ground_material;
                 return;
             }
             self.grounded = false;
@@ -492,6 +488,16 @@ impl StalkerController {
         } else {
             (-desired_dy).max(0.0) + 0.02
         };
+
+        if !target_y.is_finite() || !drop_allowance.is_finite() {
+            self.feet_position = previous_position;
+            self.velocity = previous_velocity;
+            self.grounded = previous_grounded;
+            self.crouching = previous_crouching;
+            self.ground_normal = previous_ground_normal;
+            self.ground_material = previous_ground_material;
+            return;
+        }
 
         if let Some((ground_y, normal, material)) = sample_ground_height(
             bvh,
