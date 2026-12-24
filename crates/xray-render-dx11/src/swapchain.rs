@@ -245,6 +245,9 @@ impl Dx11Swapchain {
     }
 
     pub fn clear(&mut self, device: &Dx11Device, color: ColorRgba) -> Result<(), Dx11Error> {
+        if color.iter().any(|channel| !channel.is_finite()) {
+            return Err(Dx11Error::Other("clear color contains non-finite values".into()));
+        }
         self.last_clear = color;
         #[cfg(windows)]
         if let Some(sc) = self.real.as_ref() {
@@ -272,5 +275,34 @@ impl Dx11Swapchain {
         { self.real.is_some() }
         #[cfg(not(windows))]
         { false }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn headless_clear_rejects_non_finite_color_without_mutating_state() {
+        let mut swapchain = Dx11Swapchain::headless(640, 480);
+        let device = Dx11Device::headless();
+        swapchain.last_clear = [0.2, 0.3, 0.4, 1.0];
+
+        let result = swapchain.clear(&device, [0.0, f32::NAN, 0.0, 1.0]);
+
+        assert!(result.unwrap_err().to_string().contains("non-finite"));
+        assert_eq!(swapchain.last_clear, [0.2, 0.3, 0.4, 1.0]);
+    }
+
+    #[test]
+    fn headless_clear_accepts_finite_hdr_values() {
+        let mut swapchain = Dx11Swapchain::headless(640, 480);
+        let device = Dx11Device::headless();
+        let color = [2.0, 0.5, 0.25, 1.0];
+
+        swapchain.clear(&device, color).unwrap();
+
+        assert_eq!(swapchain.last_clear, color);
     }
 }
