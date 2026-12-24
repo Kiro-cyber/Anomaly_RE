@@ -282,6 +282,12 @@ impl HostSession {
     /// Sends a synchronous co-op [`LevelChangeNotice`] packet to the connected peer.
     pub fn send_level_change_notice(&mut self, notice: &LevelChangeNotice) -> std::io::Result<()> {
         if let Some(peer) = &mut self.peer {
+            if !peer.reliability.can_queue_reliable() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "reliable packet queue is full",
+                ));
+            }
             let (ack, ack_bits) = peer.reliability.generate_ack();
             let seq = peer.reliability.next_sequence();
             let header = PacketHeader::new(
@@ -410,7 +416,6 @@ impl ClientSession {
                 continue;
             }
 
-            self.last_heard = Instant::now();
             // Challenge packets are deliberately repeatable so a lost handshake
             // response can be recovered. Gameplay/control packets are processed once.
             if header.packet_type != PacketType::ConnectChallenge
@@ -424,6 +429,7 @@ impl ClientSession {
             if header.packet_type == PacketType::ConnectChallenge {
                 self.reliability.on_packet_received(header.sequence);
             }
+            self.last_heard = Instant::now();
 
             match header.packet_type {
                 PacketType::ConnectChallenge => {
@@ -530,6 +536,12 @@ impl ClientSession {
     pub fn send_level_change_notice(&mut self, notice: &LevelChangeNotice) -> std::io::Result<()> {
         if self.state != ClientState::Connected {
             return Ok(());
+        }
+        if !self.reliability.can_queue_reliable() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "reliable packet queue is full",
+            ));
         }
         let (ack, ack_bits) = self.reliability.generate_ack();
         let seq = self.reliability.next_sequence();
