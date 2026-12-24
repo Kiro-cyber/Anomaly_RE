@@ -312,6 +312,9 @@ impl AlifeManager {
     /// Insert or replace an entity while maintaining `host_actor_id`, `story_id_index`, and `next_dynamic_id`.
     pub fn insert_entity(&mut self, entity: LiveAlifeEntity) {
         let entity_id = entity.id;
+        if entity_id == INVALID_OBJECT_ID {
+            return;
+        }
         let is_host_actor = matches!(entity.role, EntityRole::LocalHostActor) || entity_id == 0;
         if !matches!(entity.role, EntityRole::RemotePeerActor { .. }) {
             self.remote_peers.remove(&entity_id);
@@ -788,6 +791,16 @@ mod tests {
             dirty_net_sync: false,
             source_scop: None,
         }
+    }
+
+    #[test]
+    fn invalid_object_id_is_never_inserted_into_live_world() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(INVALID_OBJECT_ID, 123, EntityRole::LocalHostActor));
+
+        assert!(manager.entity(INVALID_OBJECT_ID).is_none());
+        assert!(manager.find_by_story_id(123).is_none());
+        assert_eq!(manager.host_actor_id, None);
     }
 
     #[test]
