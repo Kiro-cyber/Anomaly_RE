@@ -123,9 +123,14 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
         } else if attr_type == ATTR_MAPPED_ADDRESS && attr_len >= 8 {
             let family = attr_data[1];
             let port = u16::from_be_bytes([attr_data[2], attr_data[3]]);
-            if family == 1 && attr_len >= 8 {
+            if family == 1 && attr_len == 8 {
                 let ip = Ipv4Addr::new(attr_data[4], attr_data[5], attr_data[6], attr_data[7]);
                 return Ok(SocketAddr::new(IpAddr::V4(ip), port));
+            } else if family == 2 && attr_len == 20 {
+                let mut ip_bytes = [0u8; 16];
+                ip_bytes.copy_from_slice(&attr_data[4..20]);
+                let ip = Ipv6Addr::from(ip_bytes);
+                return Ok(SocketAddr::new(IpAddr::V6(ip), port));
             }
         }
 
@@ -283,6 +288,27 @@ mod tests {
 
         let addr = parse_binding_response(&resp, &tx_id).expect("failed to parse STUN response");
         assert_eq!(addr, "203.0.113.195:54321".parse::<SocketAddr>().unwrap());
+    }
+
+    #[test]
+    fn parses_mapped_ipv6_address_attribute() {
+        let tx_id = [0x42; 12];
+        let expected: Ipv6Addr = "2001:db8::1234".parse().unwrap();
+        let mut response = Vec::new();
+        response.extend_from_slice(&BINDING_RESPONSE.to_be_bytes());
+        response.extend_from_slice(&24u16.to_be_bytes());
+        response.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+        response.extend_from_slice(&tx_id);
+        response.extend_from_slice(&ATTR_MAPPED_ADDRESS.to_be_bytes());
+        response.extend_from_slice(&20u16.to_be_bytes());
+        response.extend_from_slice(&[0, 2]);
+        response.extend_from_slice(&54321u16.to_be_bytes());
+        response.extend_from_slice(&expected.octets());
+
+        assert_eq!(
+            parse_binding_response(&response, &tx_id).unwrap(),
+            SocketAddr::new(IpAddr::V6(expected), 54321)
+        );
     }
 
     #[test]
