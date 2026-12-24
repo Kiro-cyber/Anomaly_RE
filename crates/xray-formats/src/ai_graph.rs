@@ -3021,3 +3021,52 @@ mod tests {
         assert!((d_all - 4.0).abs() < 1e-5);
     }
 }
+
+
+#[cfg(test)]
+mod graph_numeric_validation_tests {
+    use super::*;
+
+    fn game_graph_header(vertex_count: u16, edge_count: u32, death_point_count: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8];
+        bytes.extend_from_slice(&vertex_count.to_le_bytes());
+        bytes.extend_from_slice(&edge_count.to_le_bytes());
+        bytes.extend_from_slice(&death_point_count.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        bytes.push(0); // level count
+        bytes
+    }
+
+    #[test]
+    fn rejects_non_finite_level_ai_and_game_graph_values() {
+        let mut level_ai = Vec::new();
+        level_ai.extend_from_slice(&XRAI_CURRENT_VERSION.to_le_bytes());
+        level_ai.extend_from_slice(&0u32.to_le_bytes());
+        level_ai.extend_from_slice(&1.0f32.to_le_bytes());
+        level_ai.extend_from_slice(&f32::NAN.to_le_bytes());
+        for value in [0.0f32; 6] {
+            level_ai.extend_from_slice(&value.to_le_bytes());
+        }
+        level_ai.extend_from_slice(&0u64.to_le_bytes());
+        level_ai.extend_from_slice(&0u64.to_le_bytes());
+        assert!(LevelGraph::parse(&level_ai).is_err());
+
+        let mut vertex_graph = game_graph_header(1, 0, 0);
+        vertex_graph.extend_from_slice(&f32::INFINITY.to_le_bytes());
+        for value in [0.0f32; 5] {
+            vertex_graph.extend_from_slice(&value.to_le_bytes());
+        }
+        vertex_graph.extend_from_slice(&0u32.to_le_bytes());
+        vertex_graph.extend_from_slice(&[0u8; 4]);
+        vertex_graph.extend_from_slice(&0u32.to_le_bytes());
+        vertex_graph.extend_from_slice(&0u32.to_le_bytes());
+        vertex_graph.extend_from_slice(&[0u8; 2]);
+        assert!(GameGraph::parse(&vertex_graph).is_err());
+
+        let mut edge_graph = game_graph_header(0, 1, 0);
+        edge_graph.extend_from_slice(&0u16.to_le_bytes());
+        edge_graph.extend_from_slice(&f32::NAN.to_le_bytes());
+        assert!(GameGraph::parse(&edge_graph).is_err());
+    }
+}
