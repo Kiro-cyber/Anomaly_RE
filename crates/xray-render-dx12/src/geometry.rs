@@ -510,6 +510,9 @@ impl GeometryState {
         format: u32,
         stride: u32,
     ) -> WinResult<MeshHandle> {
+        if stride == 0 || vertices.len() > u32::MAX as usize || indices.len() > u32::MAX as usize {
+            return Err(failure());
+        }
         let vertices_buffer = UploadBuffer::new(device, vertices)?;
         let indices_buffer = UploadBuffer::new(device, indices)?;
         let mesh = Mesh {
@@ -539,6 +542,9 @@ impl GeometryState {
         indices: &[u16],
         ranges: &[StaticMeshRange],
     ) -> WinResult<Vec<MeshHandle>> {
+        if stride == 0 {
+            return Err(failure());
+        }
         let vertex_size = vertices.len();
         let vertex_count = vertex_size / stride as usize;
         let index_size = std::mem::size_of_val(indices);
