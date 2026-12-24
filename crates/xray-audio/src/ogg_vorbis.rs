@@ -454,6 +454,18 @@ fn float32_unpack(x: u32) -> f32 {
     (mantissa * 2.0_f64.powi(exponent - 788)) as f32
 }
 
+fn checked_vq_table_len(entries: usize, dimensions: usize) -> Result<usize, OggVorbisError> {
+    if entries == 0 || dimensions == 0 {
+        return Err(OggVorbisError::InvalidCodebook("VQ dimensions and entries must be non-zero"));
+    }
+    let table_len = entries.checked_mul(dimensions)
+        .ok_or(OggVorbisError::InvalidCodebook("VQ table size overflow"))?;
+    if table_len > 4_000_000 {
+        return Err(OggVorbisError::InvalidCodebook("excessive VQ table size"));
+    }
+    Ok(table_len)
+}
+
 fn lookup1_values(entries: usize, dimensions: usize) -> usize {
     if dimensions == 0 || entries == 0 {
         return 0;
@@ -590,11 +602,19 @@ impl Codebook {
                 .read_bit_opt()
                 .ok_or(OggVorbisError::InvalidCodebook("truncated VQ sequence_p"))?
                 != 0;
+            // Validate the full decoded table before allocating multiplicands.
+            // In particular, lookup_type 2 is entries * dimensions and both values
+            // come from untrusted stream bits; allocating first permits a tiny Ogg
+            // header to request tens of gigabytes.
+            let table_len = checked_vq_table_len(entries, dimensions)?;
             let lookup_values = if lookup_type == 1 {
                 lookup1_values(entries, dimensions)
             } else {
-                entries.saturating_mul(dimensions)
+                table_len
             };
+            if lookup_values > table_len {
+                return Err(OggVorbisError::InvalidCodebook("VQ lookup count exceeds table size"));
+            }
             let mut multiplicands = Vec::with_capacity(lookup_values);
             for _ in 0..lookup_values {
                 let m = br
@@ -603,10 +623,6 @@ impl Codebook {
                 multiplicands.push(m);
             }
 
-            let table_len = entries.saturating_mul(dimensions);
-            if table_len > 4_000_000 {
-                return Err(OggVorbisError::InvalidCodebook("excessive VQ table size"));
-            }
             vq_table.resize(table_len, 0.0);
             if lookup_type == 1 && lookup_values > 0 && dimensions > 0 {
                 for entry in 0..entries {
@@ -2287,6 +2303,20 @@ fn parse_setup_packet(
 // ---------------------------------------------------------------------------
 // Comprehensive Tests (IMDCT Reference Match, Synthetic Vorbis I Stream, VFS)
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod vq_allocation_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_zero_or_excessive_vq_dimensions_before_allocation() {
+        assert!(checked_vq_table_len(1, 0).is_err());
+        assert!(checked_vq_table_len(0, 1).is_err());
+        assert!(checked_vq_table_len(2_000_000, 65_535).is_err());
+        assert!(checked_vq_table_len(usize::MAX, 2).is_err());
+        assert_eq!(checked_vq_table_len(2_000, 2_000).unwrap(), 4_000_000);
+    }
+}
 
 #[cfg(test)]
 mod tests {
