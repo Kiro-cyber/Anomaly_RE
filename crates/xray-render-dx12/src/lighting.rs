@@ -312,21 +312,21 @@ impl LightManager {
             return Vec::new();
         }
         let center = [
-            ((aabb_min[0] as f64 + aabb_max[0] as f64) * 0.5) as f32,
-            ((aabb_min[1] as f64 + aabb_max[1] as f64) * 0.5) as f32,
-            ((aabb_min[2] as f64 + aabb_max[2] as f64) * 0.5) as f32,
+            (aabb_min[0] as f64 + aabb_max[0] as f64) * 0.5,
+            (aabb_min[1] as f64 + aabb_max[1] as f64) * 0.5,
+            (aabb_min[2] as f64 + aabb_max[2] as f64) * 0.5,
         ];
 
-        let mut candidate_lights: Vec<(f32, GpuLight)> = self
+        let mut candidate_lights: Vec<(f64, GpuLight)> = self
             .lights
             .iter()
             .filter(|light| light.enabled && light.is_valid() && light.intersects_aabb(aabb_min, aabb_max))
-            .map(|l| {
-                let dx = l.position[0] - center[0];
-                let dy = l.position[1] - center[1];
-                let dz = l.position[2] - center[2];
+            .map(|light| {
+                let dx = light.position[0] as f64 - center[0];
+                let dy = light.position[1] as f64 - center[1];
+                let dz = light.position[2] as f64 - center[2];
                 let dist_sq = dx * dx + dy * dy + dz * dz;
-                (dist_sq, l.evaluate_at(time_seconds))
+                (dist_sq, light.evaluate_at(time_seconds))
             })
             .collect();
 
@@ -485,6 +485,25 @@ mod tests {
         assert!(!manager.lights[2].intersects_aabb(
             [f32::NAN; 3], [1.0; 3]
         ));
+    }
+
+    #[test]
+    fn visible_light_priority_uses_f64_for_large_finite_coordinates() {
+        let mut manager = LightManager::new();
+        manager.add_light(DynamicLight::new_point(
+            [3.0e19, 0.0, 0.0],
+            4.0e19,
+            [1.0, 0.0, 0.0, 1.0],
+        ));
+        manager.add_light(DynamicLight::new_point(
+            [2.0e19, 0.0, 0.0],
+            4.0e19,
+            [0.0, 1.0, 0.0, 1.0],
+        ));
+
+        let visible = manager.select_visible_lights([0.0; 3], [0.0; 3], 1, 0.0);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].position, [2.0e19, 0.0, 0.0]);
     }
 
     #[test]
