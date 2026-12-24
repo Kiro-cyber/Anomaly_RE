@@ -1148,7 +1148,7 @@ impl ParticleEffectInstance {
     /// Execute one explicit `dt_sec` substep (ignoring `update_step_ms` accumulation).
     pub fn step_fixed_dt(&mut self, dt_sec: f32) -> ParticleStepEvents {
         let mut events = ParticleStepEvents::default();
-        if !self.playing || dt_sec <= 0.0 {
+        if !self.playing || !dt_sec.is_finite() || dt_sec <= 0.0 {
             self.recompute_idle_bounds();
             return events;
         }
@@ -3189,6 +3189,56 @@ fn merge_aabb(dst_min: &mut [f32; 3], dst_max: &mut [f32; 3], src_min: [f32; 3],
 mod tests {
     use super::*;
     use crate::particles::{GroupEffectItem, ParticleSpriteFrame};
+
+    #[test]
+    fn fixed_dt_steps_ignore_non_finite_delta_time() {
+        let def = ParticleEffectDef {
+            name: "test\\move".to_string(),
+            flags: ped_flags::DF_SPRITE,
+            max_particles: 1,
+            update_step_ms: 10,
+            shader: None,
+            texture: None,
+            frame: None,
+            time_limit: None,
+            collision: None,
+            velocity_scale: None,
+            align_to_path_rotation: None,
+            actions: vec![CompiledParticleAction {
+                outer_type: 12,
+                flags: 0,
+                inner_type: 12,
+                kind: ParticleActionKind::Move,
+            }],
+        };
+        let mut instance = ParticleEffectInstance::new(def, 1);
+        instance.play();
+        instance.particles.push(ParticleState {
+            pos: [1.0, 2.0, 3.0],
+            pos_b: [1.0, 2.0, 3.0],
+            vel: [4.0, 5.0, 6.0],
+            size: [1.0; 3],
+            rot: [0.0; 3],
+            color_rgba: [1.0; 4],
+            age: 0.0,
+            frame_q8: 0,
+            animate_ccw: false,
+        });
+
+        instance.step_fixed_dt(f32::NAN);
+        assert_eq!(instance.particles()[0].pos, [1.0, 2.0, 3.0]);
+        assert_eq!(instance.particles()[0].age, 0.0);
+
+        instance.step_fixed_dt_with_collision(
+            f32::INFINITY,
+            None,
+            ParticleCollisionConfig::default(),
+            |_, _, _| None,
+            |_| true,
+        );
+        assert_eq!(instance.particles()[0].pos, [1.0, 2.0, 3.0]);
+        assert_eq!(instance.particles()[0].age, 0.0);
+    }
 
     #[test]
     fn test_particle_domain_sampling_and_perlin_noise() {
