@@ -173,12 +173,19 @@ impl ModManager {
     }
 
     pub fn enable_matching(&mut self, needles: &[&str]) {
+        // Ignore blank selectors: an empty string is contained in every mod ID
+        // and would otherwise silently enable the entire installation.
+        let needles: Vec<String> = needles
+            .iter()
+            .map(|needle| needle.trim().to_ascii_lowercase())
+            .filter(|needle| !needle.is_empty())
+            .collect();
+
         for m in &mut self.mods {
             let id_l = m.id.to_ascii_lowercase();
-            m.enabled = needles.iter().any(|n| {
-                let n = n.to_ascii_lowercase();
-                id_l.contains(&n) || n.contains(&id_l)
-            });
+            m.enabled = needles
+                .iter()
+                .any(|needle| id_l.contains(needle) || needle.contains(&id_l));
         }
     }
 
@@ -327,6 +334,20 @@ mod tests {
 
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn enable_matching_ignores_blank_selectors() {
+        let root = temp_mod_tree();
+        let mut manager = ModManager::new();
+        assert_eq!(manager.scan_mods_dir(&root).unwrap(), 1);
+
+        manager.enable_matching(&["", "   "]);
+        assert!(!manager.mods[0].enabled);
+
+        manager.enable_matching(&[" MCM_ "]);
+        assert!(manager.mods[0].enabled);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
