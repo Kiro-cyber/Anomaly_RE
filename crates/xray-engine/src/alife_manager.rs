@@ -600,7 +600,9 @@ impl AlifeManager {
             return;
         };
         if let Some(actor) = self.entities.get_mut(&actor_id) {
-            let moved = (actor.position[0] - position[0]).abs() > 1e-4
+            let moved = actor.position.iter().any(|value| !value.is_finite())
+                || actor.angle.iter().any(|value| !value.is_finite())
+                || (actor.position[0] - position[0]).abs() > 1e-4
                 || (actor.position[1] - position[1]).abs() > 1e-4
                 || (actor.position[2] - position[2]).abs() > 1e-4
                 || (actor.angle[1] - yaw).abs() > 1e-4
@@ -1181,6 +1183,22 @@ mod transform_validation_tests {
 
         assert!(!manager.apply_network_delta(&delta));
         assert_eq!(manager.entity(0).unwrap().position, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn repairing_non_finite_host_transform_marks_entity_for_network_sync() {
+        let mut manager = AlifeManager::default();
+        let mut actor = actor_entity();
+        actor.position[0] = f32::NAN;
+        actor.angle[1] = f32::INFINITY;
+        manager.insert_entity(actor);
+
+        manager.set_host_camera_transform([4.0, 5.0, 6.0], 0.75, -0.25, [0.0; 3]);
+
+        let actor = manager.entity(0).unwrap();
+        assert_eq!(actor.position, [4.0, 5.0, 6.0]);
+        assert_eq!(actor.angle, [-0.25, 0.75, 0.0]);
+        assert!(actor.dirty_net_sync);
     }
 
     #[test]
