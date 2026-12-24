@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn rejects_stun_datagrams_with_trailing_bytes() {
         let tx_id = [7u8; 12];
-        let mut response = build_binding_request(&tx_id);
+        let mut response = build_binding_request(&tx_id).to_vec();
         response[0..2].copy_from_slice(&BINDING_RESPONSE.to_be_bytes());
         response.extend_from_slice(&[0]);
 
