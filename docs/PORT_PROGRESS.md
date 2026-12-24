@@ -1,29 +1,29 @@
 # Anomaly_RE Port Progress (2026-12-24)
 
-## Merged to main earlier
+## Merged to main
 - LZO length-run overflow fix (`checked_len_add`)
 - Full LZO dictionary compressor
 - Parallel-fix capability audit report
 
-## In progress (local package `Anomaly_RE_port_progress/`)
+## Ready to apply (local package `Anomaly_RE_port_progress/`)
 
-### 1. HUD action motions + aim rotation
-- `anm_shots` / `anm_reload` / `anm_hide` (+ empty variants)
-- One-shot bone palette playback during Firing/Reloading/Holstering
-- `prepare_action_playback` from `collect_hud_draw_parts`
-- **Aim rotation**: `aim_hud_offset_rot` / `aim_hud_offset_pos` on the fallback HUD root path
+### HUD (`hud_weapon.patch`)
+1. Action motions: `anm_shots` / `anm_reload` / `anm_hide` (+ empty)
+2. Aim rotation: `aim_hud_offset_rot` / `aim_hud_offset_pos` on fallback root path
+3. `prepare_action_playback` from `collect_hud_draw_parts`
 
-### 2. Co-op IPv6 host CLI
+### Net CLI (`main_net_cli.patch`)
 ```
---host-ipv6    Bind co-op host on IPv6 (use with --host)
+--host-ipv6              Bind co-op host on IPv6
+--stun-query [server]    One-shot STUN public address query (then exit)
 ```
 
-## Remaining parity
-- Script layers / independent hand IK
+## Remaining
+- Script layers / hand IK
 - HUD lighting
-- STUN hole-punch CLI (`--stun`)
-- XRRL relay CLI flag
-- Visual comparison vs Monolith with live assets
+- STUN hole-punch in session connect path
+- XRRL relay CLI
+- Live visual parity checks
 
-## Do not merge
-`feature/hud-action-motion-aliases` — `game_loop.rs` corrupted by placeholder commit.
+## Broken remote branch
+Do **not** merge `feature/hud-action-motion-aliases` (corrupted `game_loop.rs`).
