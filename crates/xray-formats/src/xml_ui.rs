@@ -1055,8 +1055,8 @@ impl Default for UiViewport {
 impl UiViewport {
     pub fn new(width: f32, height: f32) -> Self {
         Self {
-            width: width.max(1.0),
-            height: height.max(1.0),
+            width: if width.is_finite() { width.max(1.0) } else { UI_BASE_WIDTH },
+            height: if height.is_finite() { height.max(1.0) } else { UI_BASE_HEIGHT },
         }
     }
 
@@ -1389,6 +1389,19 @@ impl UiWindowDef {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn viewport_dimensions_remain_finite_for_invalid_inputs() {
+        let viewport = UiViewport::new(f32::INFINITY, f32::NAN);
+        assert_eq!(viewport.width, UI_BASE_WIDTH);
+        assert_eq!(viewport.height, UI_BASE_HEIGHT);
+        assert!(viewport.scale().into_iter().all(f32::is_finite));
+        assert_eq!(viewport.aspect_ratio(), UI_BASE_WIDTH / UI_BASE_HEIGHT);
+
+        let zero = UiViewport::new(0.0, -1.0);
+        assert_eq!(zero.width, 1.0);
+        assert_eq!(zero.height, 1.0);
+    }
+
     #[test]
     fn include_directive_parser_is_safe_for_multibyte_prefixes() {
         assert_eq!(parse_include_directive("#éééé"), None);
