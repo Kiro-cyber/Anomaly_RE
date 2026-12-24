@@ -175,6 +175,19 @@ mod tests {
     }
 
     #[test]
+    fn camera_constants_reject_non_finite_values() {
+        let mut constants = CameraConstants::default();
+        assert!(constants.is_finite());
+
+        constants.view[2][1] = f32::NAN;
+        assert!(!constants.is_finite());
+
+        constants = CameraConstants::default();
+        constants.padding[11] = f32::INFINITY;
+        assert!(!constants.is_finite());
+    }
+
+    #[test]
     fn phase4_rejects_invalid_sizes_and_formats() {
         assert_eq!(mesh_byte_sizes(3, 44, 3, INDEX_FORMAT_U16), Some((132, 6)));
         assert_eq!(mesh_byte_sizes(3, 44, 3, INDEX_FORMAT_U32), Some((132, 12)));
