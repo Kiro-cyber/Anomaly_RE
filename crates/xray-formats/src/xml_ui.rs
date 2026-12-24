@@ -127,13 +127,37 @@ fn parse_include_directive(line: &str) -> Option<&str> {
     Some(rest[..q2].trim())
 }
 
+fn normalize_include_path(path: &str) -> Result<String, FormatError> {
+    let normalized = path.replace('/', "\\");
+    if normalized.is_empty()
+        || normalized.starts_with('\\')
+        || normalized.contains(':')
+        || normalized.contains('\0')
+    {
+        return Err(FormatError::InvalidValue("xml #include path is not relative"));
+    }
+
+    let mut components = Vec::new();
+    for component in normalized.split('\\') {
+        match component {
+            "" | "." => {}
+            ".." => return Err(FormatError::InvalidValue("xml #include path traversal rejected")),
+            value => components.push(value),
+        }
+    }
+    if components.is_empty() {
+        return Err(FormatError::InvalidValue("xml #include path is empty"));
+    }
+    Ok(components.join("\\"))
+}
+
 fn read_include_candidate<P: XmlFileProvider>(
     provider: &P,
     base_dir: &str,
     current_dir: &str,
     inc_path: &str,
 ) -> Result<(String, Vec<u8>), FormatError> {
-    let normalized_inc = inc_path.replace('/', "\\");
+    let normalized_inc = normalize_include_path(inc_path)?;
     let primary = join_virtual_path(base_dir, &normalized_inc);
     if let Ok(bytes) = provider.read_xml_bytes(&primary) {
         return Ok((primary, bytes));
@@ -180,7 +204,7 @@ fn expand_recursive<P: XmlFileProvider>(
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         if let Some(inc) = parse_include_directive(line) {
             if inc.contains('*') || inc.contains('?') {
-                let inc_norm = inc.replace('/', "\\");
+                let inc_norm = normalize_include_path(inc)?;
                 let (inc_sub_dir, pattern) = match inc_norm.rfind('\\') {
                     Some(idx) => (&inc_norm[..idx], &inc_norm[idx + 1..]),
                     None => ("", inc_norm.as_str()),
@@ -1409,6 +1433,38 @@ mod tests {
             }
             Ok(out)
         }
+    }
+
+    #[test]
+    fn xml_includes_reject_parent_traversal_and_absolute_paths() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "configs\\ui\\main.xml".into(),
+            br#"#include "../../outside.xml""#.to_vec(),
+        );
+        files.insert("outside.xml".into(), b"<outside/>".to_vec());
+        let provider = MemXmlProvider(files);
+        assert!(expand_xml_includes(&provider, "configs", "configs\\ui\\main.xml").is_err());
+
+        assert!(normalize_include_path("..\\outside.xml").is_err());
+        assert!(normalize_include_path("/outside.xml").is_err());
+        assert!(normalize_include_path("C:\\outside.xml").is_err());
+        assert_eq!(
+            normalize_include_path("ui/parts/../button.xml").unwrap_err(),
+            FormatError::InvalidValue("xml #include path traversal rejected"),
+        );
+    }
+
+    #[test]
+    fn xml_wildcard_includes_reject_parent_traversal() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "configs\\ui\\main.xml".into(),
+            br#"#include "../*.xml""#.to_vec(),
+        );
+        files.insert("configs\\escape.xml".into(), b"<escape/>".to_vec());
+        let provider = MemXmlProvider(files);
+        assert!(expand_xml_includes(&provider, "configs", "configs\\ui\\main.xml").is_err());
     }
 
     #[test]
