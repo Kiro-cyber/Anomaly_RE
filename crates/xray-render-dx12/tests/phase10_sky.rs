@@ -188,8 +188,7 @@ fn test_skybox_procedural_cube_hardware_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware skybox test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: skybox test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -272,8 +271,7 @@ fn test_skybox_dual_texture_blending_readback() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware skybox blend test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: skybox blend test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
@@ -377,8 +375,7 @@ fn test_skybox_occlusion_by_foreground_geometry() {
     let mut renderer = match Dx12Renderer::new(1) {
         Ok(r) => r,
         Err(_) => {
-            eprintln!("Skipping hardware sky occlusion test: D3D12 device unavailable");
-            return;
+            panic!("Hardware test requires a usable DirectX 12 device: sky occlusion test");
         }
     };
     renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
