@@ -144,6 +144,29 @@ pub fn compute_spatial_gains(
     emitter: &AudioEmitter3D,
     occlusion: Option<&SoundOcclusionMesh>,
 ) -> SpatialMixGains {
+    let inputs_finite = listener.position.iter().chain(listener.forward.iter())
+        .chain(listener.up.iter()).chain(listener.right.iter())
+        .chain(listener.velocity.iter()).chain(emitter.position.iter())
+        .chain(emitter.velocity.iter()).all(|value| value.is_finite())
+        && [
+            emitter.min_dist, emitter.max_dist, emitter.base_volume, emitter.gain,
+            emitter.pitch, emitter.doppler_factor,
+        ].iter().all(|value| value.is_finite())
+        && match emitter.attenuation {
+            AttenuationModel::InverseClamped { rolloff } => rolloff.is_finite(),
+            AttenuationModel::Linear | AttenuationModel::None => true,
+        };
+    if !inputs_finite {
+        return SpatialMixGains {
+            left_gain: 0.0,
+            right_gain: 0.0,
+            distance: f32::INFINITY,
+            distance_attenuation: 0.0,
+            occlusion_transmission: 1.0,
+            pan: 0.0,
+            effective_pitch: 1.0,
+        };
+    }
     let base_amp = (emitter.base_volume * emitter.gain).max(0.0);
 
     if !emitter.spatialized {
@@ -279,6 +302,20 @@ fn normalize_or(v: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_finite_listener_or_emitter_state_is_silent() {
+        let listener = AudioListener { position: [f32::NAN, 0.0, 0.0], ..Default::default() };
+        let gains = compute_spatial_gains(&listener, &AudioEmitter3D::default(), None);
+        assert_eq!(gains.left_gain, 0.0);
+        assert_eq!(gains.right_gain, 0.0);
+        assert_eq!(gains.effective_pitch, 1.0);
+
+        let emitter = AudioEmitter3D { gain: f32::INFINITY, ..Default::default() };
+        let gains = compute_spatial_gains(&AudioListener::default(), &emitter, None);
+        assert_eq!(gains.distance_attenuation, 0.0);
+        assert_eq!(gains.left_gain, 0.0);
+    }
 
     #[test]
     fn test_distance_attenuation_and_stereo_panning() {
