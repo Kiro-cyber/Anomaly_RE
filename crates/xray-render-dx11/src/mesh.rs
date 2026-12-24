@@ -127,6 +127,11 @@ impl UploadedMesh {
 }
 
 fn validate_packet(packet: &MeshPacket) -> Result<(), Dx11Error> {
+    if packet.material.is_some() {
+        return Err(Dx11Error::NotAvailable(
+            "DX11 mesh upload does not yet support material bindings",
+        ));
+    }
     if packet.world.iter().flatten().any(|value| !value.is_finite()) {
         return Err(Dx11Error::Other("mesh world transform contains non-finite values".into()));
     }
@@ -214,6 +219,21 @@ mod tests {
         };
         let error = UploadedMesh::upload(&dev, &packet).unwrap_err();
         assert!(error.to_string().contains("world transform"));
+    }
+
+    #[test]
+    fn rejects_materials_until_dx11_material_binding_exists() {
+        let dev = Dx11Device::headless();
+        let packet = MeshPacket {
+            vertices_xyz: vec![[0.0, 0.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+            material: Some(Default::default()),
+            ..Default::default()
+        };
+        assert!(UploadedMesh::upload(&dev, &packet)
+            .unwrap_err()
+            .to_string()
+            .contains("material bindings"));
     }
 
     #[test]
