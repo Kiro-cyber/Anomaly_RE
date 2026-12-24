@@ -74,7 +74,7 @@ const _: () = assert!(std::mem::align_of::<CameraConstants>() == 256);
 
 /// Validate the 11 native-endian float fields in each 44-byte XRayVertex.
 pub fn vertices_are_finite(vertices: &[u8]) -> bool {
-    vertices.len().is_multiple_of(VERTEX_STRIDE as usize)
+    vertices.len() % VERTEX_STRIDE as usize == 0
         && vertices.chunks_exact(4).all(|bytes| {
             f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]).is_finite()
         })
