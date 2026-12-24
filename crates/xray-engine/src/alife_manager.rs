@@ -791,6 +791,15 @@ mod tests {
         assert_eq!(manager.find_by_story_id(200).map(|entity| entity.id), Some(42));
         assert_eq!(manager.host_actor_id, None);
     }
+
+    #[test]
+    fn removing_entity_cleans_story_index() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(51, 901, EntityRole::Stalker));
+        assert!(manager.remove_entity(51).is_some());
+        assert!(manager.entity(51).is_none());
+        assert!(manager.find_by_story_id(901).is_none());
+    }
 }
 
 
@@ -845,7 +854,7 @@ mod level_spawn_tests {
 
         let exported = manager.export_to_scop(None);
         let saved = exported.entities.iter().find(|entity| entity.id() == 71).unwrap();
-        assert!(matches!(saved.payload, ScopAlifePayload::InventoryItem(_)));
+        assert!(matches!(&saved.payload, ScopAlifePayload::InventoryItem(_)));
         if let ScopAlifePayload::InventoryItem(item) = &saved.payload {
             assert_eq!(item.condition, 0.75);
             assert_eq!(item.upgrades, vec!["upgrade_test".to_string()]);
