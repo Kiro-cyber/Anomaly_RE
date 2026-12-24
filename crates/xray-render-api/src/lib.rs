@@ -359,8 +359,10 @@ impl FrameSubmit {
                 return Err(FrameValidationError("skinned mesh bone indices/weights must match vertex count"));
             }
             if skinned.bone_weights.iter().any(|weights| {
+                let total = weights.iter().sum::<f32>();
                 weights.iter().any(|weight| !weight.is_finite() || *weight < 0.0)
-                    || weights.iter().sum::<f32>() <= f32::EPSILON
+                    || !total.is_finite()
+                    || total <= f32::EPSILON
             }) {
                 return Err(FrameValidationError("skinned mesh contains invalid bone weights"));
             }
