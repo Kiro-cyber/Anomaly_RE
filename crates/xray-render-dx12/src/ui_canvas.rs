@@ -405,6 +405,16 @@ impl UiCanvas {
         bg_color: [f32; 4],
         bar_color: [f32; 4],
     ) {
+        // This immediate-mode path is also used outside FrameSubmit, so apply
+        // the same finite geometry guarantees before writing GPU instance data.
+        if !rect.iter().chain(bg_color.iter()).chain(bar_color.iter()).all(|v| v.is_finite())
+            || !fraction.is_finite()
+            || rect[2] < 0.0
+            || rect[3] < 0.0
+        {
+            return;
+        }
+
         // Background
         self.fill_rect(rect, bg_color);
         // Filled bar
@@ -445,5 +455,43 @@ impl UiCanvas {
                 UI_FONT_MASK,
             );
         }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::UiCanvas;
+
+    #[test]
+    fn meter_bar_rejects_non_finite_input_without_queuing_gpu_quads() {
+        let mut canvas = UiCanvas::new();
+        canvas.draw_meter_bar(
+            [10.0, 20.0, f32::NAN, 4.0],
+            0.5,
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0; 4],
+        );
+        canvas.draw_meter_bar(
+            [10.0, 20.0, 100.0, 4.0],
+            f32::INFINITY,
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0; 4],
+        );
+        assert!(canvas.is_empty());
+    }
+
+    #[test]
+    fn meter_bar_clamps_finite_progress_and_preserves_background() {
+        let mut canvas = UiCanvas::new();
+        canvas.draw_meter_bar(
+            [10.0, 20.0, 100.0, 4.0],
+            2.0,
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0; 4],
+        );
+        assert_eq!(canvas.len(), 2);
+        assert_eq!(canvas.quads[0].rect, [10.0, 20.0, 100.0, 4.0]);
+        assert_eq!(canvas.quads[1].rect, [10.0, 20.0, 100.0, 4.0]);
     }
 }
