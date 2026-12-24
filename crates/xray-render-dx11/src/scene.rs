@@ -2,7 +2,7 @@
 
 use crate::device::Dx11Error;
 use crate::Dx11Renderer;
-use xray_render_api::{CameraFrame, FrameLight, FrameSubmit, MeshPacket};
+use xray_render_api::{CameraFrame, FrameLight, FrameSubmit, MeshPacket, ParticlePacket, SkinnedMeshPacket};
 
 #[derive(Clone, Debug, Default)]
 pub struct SceneFrame {
@@ -10,6 +10,8 @@ pub struct SceneFrame {
     pub lights: Vec<FrameLight>,
     pub static_meshes: Vec<MeshPacket>,
     pub dynamic_meshes: Vec<MeshPacket>,
+    pub skinned_meshes: Vec<SkinnedMeshPacket>,
+    pub particles: Vec<ParticlePacket>,
     pub clear_color: [f32; 4],
     pub vsync: bool,
     pub last_mesh_count: u32,
