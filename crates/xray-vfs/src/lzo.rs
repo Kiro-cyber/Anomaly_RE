@@ -37,7 +37,7 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
 
     macro_rules! need_ip {
         ($n:expr) => {
-            if ip.checked_add($n).is_none_or(|end| end > in_len) {
+            if ip.checked_add($n).map_or(true, |end| end > in_len) {
                 return Err(LzoError::UnexpectedEof);
             }
         };
@@ -45,7 +45,7 @@ pub fn decompress_lzo1x(input: &[u8], output: &mut [u8]) -> Result<usize, LzoErr
 
     macro_rules! need_op {
         ($n:expr) => {
-            if op.checked_add($n).is_none_or(|end| end > out_len) {
+            if op.checked_add($n).map_or(true, |end| end > out_len) {
                 return Err(LzoError::OutputOverrun);
             }
         };
