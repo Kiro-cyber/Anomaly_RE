@@ -209,9 +209,7 @@ impl ShaderCompiler {
             return Err(ShaderError::CompilationFailed(combined.trim().to_string()));
         }
 
-        let bytecode = std::fs::read(&out_file)
-            .map_err(|e| ShaderError::IoError(format!("Failed to read compiled CSO: {}", e)))?;
-        let _ = std::fs::remove_file(&out_file);
+        let bytecode = read_and_remove_compiled_output(&out_file)?;
         if !valid_shader_bytecode(&bytecode) {
             return Err(ShaderError::CompilationFailed(
                 "DXC produced an empty or invalid DXBC/DXIL container".to_string(),
@@ -220,6 +218,12 @@ impl ShaderCompiler {
 
         Ok(bytecode)
     }
+}
+
+fn read_and_remove_compiled_output(path: &PathBuf) -> Result<Vec<u8>, ShaderError> {
+    let read_result = std::fs::read(path);
+    let _ = std::fs::remove_file(path);
+    read_result.map_err(|e| ShaderError::IoError(format!("Failed to read compiled CSO: {}", e)))
 }
 
 fn valid_shader_bytecode(bytes: &[u8]) -> bool {
@@ -321,6 +325,20 @@ impl ShaderBytecodeCache {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compiled_output_is_removed_after_read() {
+        let path = std::env::temp_dir().join(format!(
+            "xray_shader_cleanup_test_{}_{}.cso",
+            std::process::id(),
+            TEMP_FILE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        std::fs::write(&path, b"compiled bytecode").unwrap();
+
+        let bytes = read_and_remove_compiled_output(&path).unwrap();
+        assert_eq!(bytes, b"compiled bytecode");
+        assert!(!path.exists());
+    }
+
     #[test]
     fn shader_cache_rejects_empty_and_non_container_bytecode() {
         assert!(!valid_shader_bytecode(&[]));
