@@ -748,6 +748,9 @@ impl GeometryState {
             self.lights = None;
             return Ok(());
         }
+        if !lights.iter().all(crate::lighting::GpuLight::is_valid) {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
         let bytes = crate::lighting::GpuLight::as_bytes(lights);
         self.lights = Some(UploadBuffer::new(device, bytes)?);
         Ok(())
