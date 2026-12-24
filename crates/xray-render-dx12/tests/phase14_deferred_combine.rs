@@ -230,6 +230,7 @@ fn create_fullscreen_quad(renderer: &mut Dx12Renderer) -> xray_render_dx12::Mesh
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn hud_gbuffer_uses_packed_bump_error_and_exported_bitangent() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -301,6 +302,7 @@ fn hud_gbuffer_uses_packed_bump_error_and_exported_bitangent() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_gbuffer_mrt_rasterization_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -460,6 +462,7 @@ fn test_gbuffer_mrt_rasterization_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_deferred_combine_directional_sunlight() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -604,6 +607,7 @@ fn test_deferred_combine_directional_sunlight() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_deferred_combine_dynamic_point_light_attenuation() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -756,6 +760,7 @@ fn test_deferred_combine_dynamic_point_light_attenuation() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_deferred_full_pipeline_gbuffer_combine_and_tonemap() {
     let window = Window(unsafe {
         CreateWindowExW(
