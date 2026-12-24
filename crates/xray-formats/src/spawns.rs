@@ -2050,17 +2050,6 @@ impl AlifeCustomZoneState {
             (0, 0)
         };
         let start_time_shift = if version > 106 { cur.read_u32()? } else { 0 };
-        if !hold_position_time.is_finite()
-            || !enter_min_enemy_distance.is_finite()
-            || !exit_min_enemy_distance.is_finite()
-            || hold_position_time < 0.0
-            || enter_min_enemy_distance < 0.0
-            || exit_min_enemy_distance < 0.0
-        {
-            return Err(FormatError::InvalidValue(
-                "ALife smart-cover timing and distances must be finite and non-negative",
-            ));
-        }
         Ok(Self {
             restrictor,
             max_power,
@@ -3634,6 +3623,17 @@ impl AlifeSmartCoverState {
         } else {
             false
         };
+        if !hold_position_time.is_finite()
+            || !enter_min_enemy_distance.is_finite()
+            || !exit_min_enemy_distance.is_finite()
+            || hold_position_time < 0.0
+            || enter_min_enemy_distance < 0.0
+            || exit_min_enemy_distance < 0.0
+        {
+            return Err(FormatError::InvalidValue(
+                "ALife smart-cover timing and distances must be finite and non-negative",
+            ));
+        }
         let trailing = state_bytes[cur.position()..].to_vec();
         Ok(Self {
             alife,
