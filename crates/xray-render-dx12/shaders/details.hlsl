@@ -27,6 +27,14 @@ SamplerState g_sampler : register(s0);
 ByteAddressBuffer g_detail_vertices : register(t0, space1);
 ByteAddressBuffer g_detail_instances : register(t0, space2);
 
+float3 safe_normalize(float3 value, float3 fallback)
+{
+    float len_sq = dot(value, value);
+    return isfinite(len_sq) && len_sq > 1.0e-8
+        ? value * rsqrt(len_sq)
+        : fallback;
+}
+
 struct DetailVSOutput
 {
     float4 position : SV_Position;
@@ -113,14 +121,6 @@ DetailVSOutput vs_detail(uint vertex_id : SV_VertexID, uint instance_id : SV_Ins
     float3 radial_normal = safe_normalize(world_pos - inst.position + float3(0.0, 0.75, 0.0), float3(0.0, 1.0, 0.0));
     output.normal = safe_normalize(lerp(radial_normal, safe_normalize(v0.xyz, float3(0.0, 1.0, 0.0)), 0.25), float3(0.0, 1.0, 0.0));
     return output;
-}
-
-float3 safe_normalize(float3 value, float3 fallback)
-{
-    float len_sq = dot(value, value);
-    return isfinite(len_sq) && len_sq > 1.0e-8
-        ? value * rsqrt(len_sq)
-        : fallback;
 }
 
 float4 sample_detail(DetailVSOutput input)
