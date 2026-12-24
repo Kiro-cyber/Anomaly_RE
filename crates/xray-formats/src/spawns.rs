@@ -184,6 +184,9 @@ impl PatrolPath {
         let mut points = Vec::with_capacity(pcount);
         for idx in 0..pcount {
             let pos = pcur.read_f32_3()?;
+            if pos.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("patrol point contains a non-finite position"));
+            }
             let flags = pcur.read_u32()?;
             let pt_name = pcur.read_zstring()?;
             points.push(PatrolPoint {
@@ -204,6 +207,9 @@ impl PatrolPath {
             let from = u32::from(lcur.read_u16()?);
             let to = u32::from(lcur.read_u16()?);
             let probability = lcur.read_f32()?;
+            if !probability.is_finite() || probability < 0.0 {
+                return Err(FormatError::InvalidValue("patrol edge probability must be finite and non-negative"));
+            }
             edges.push(PatrolEdge {
                 from,
                 to,
@@ -278,6 +284,9 @@ impl PatrolPath {
             let mut pcur = ByteCursor::new(&pt_bytes);
             let pt_name = pcur.read_zstring()?;
             let pos = pcur.read_f32_3()?;
+            if pos.into_iter().any(|value| !value.is_finite()) {
+                return Err(FormatError::InvalidValue("patrol point contains a non-finite position"));
+            }
             let flags = pcur.read_u32()?;
             let level_vertex_id = pcur.read_u32()?;
             let game_vertex_id = pcur.read_u16()?;
@@ -301,6 +310,9 @@ impl PatrolPath {
                 for _ in 0..n {
                     let to = ecur.read_u32()?;
                     let probability = ecur.read_f32()?;
+                    if !probability.is_finite() || probability < 0.0 {
+                        return Err(FormatError::InvalidValue("patrol edge probability must be finite and non-negative"));
+                    }
                     edges.push(PatrolEdge {
                         from,
                         to,
@@ -1135,6 +1147,9 @@ impl AlifeSpawnArchive {
                 for _ in 0..n {
                     let to = ecur.read_u16()?;
                     let weight = ecur.read_f32()?;
+                    if !weight.is_finite() || weight < 0.0 {
+                        return Err(FormatError::InvalidValue("spawn edge weight must be finite and non-negative"));
+                    }
                     edges.push(SpawnEdge { from, to, weight });
                 }
             }
@@ -1149,10 +1164,21 @@ impl AlifeSpawnArchive {
         let mut artefact_spawn_positions = Vec::with_capacity(art_count);
         for rec in raw_art.as_chunks::<20>().0 {
             let mut dc = ByteCursor::new(rec);
+            let point = dc.read_f32_3()?;
+            let level_vertex_id = dc.read_u32()?;
+            let distance = dc.read_f32()?;
+            if point.into_iter().any(|value| !value.is_finite())
+                || !distance.is_finite()
+                || distance < 0.0
+            {
+                return Err(FormatError::InvalidValue(
+                    "artifact spawn point contains invalid floating-point values",
+                ));
+            }
             artefact_spawn_positions.push(GameDeathPoint {
-                point: dc.read_f32_3()?,
-                level_vertex_id: dc.read_u32()?,
-                distance: dc.read_f32()?,
+                point,
+                level_vertex_id,
+                distance,
             });
         }
 
@@ -4882,6 +4908,49 @@ mod alife_object_distance_validation_tests {
 
         state.distance = -1.0;
         assert!(AlifeObjectState::parse(128, &state.to_bytes()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod patrol_numeric_validation_tests {
+    use super::*;
+
+    fn path_with_values(position: [f32; 3], probability: f32) -> PatrolPath {
+        PatrolPath {
+            name: "test_path".to_string(),
+            level_override: None,
+            way_type: 0,
+            points: vec![PatrolPoint {
+                vertex_id: 0,
+                name: "point".to_string(),
+                pos: position,
+                flags: 0,
+                level_vertex_id: INVALID_AI_VERTEX,
+                game_vertex_id: INVALID_GAME_VERTEX,
+            }],
+            edges: vec![PatrolEdge {
+                from: 0,
+                to: 0,
+                probability,
+            }],
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_patrol_positions_and_invalid_edge_probabilities() {
+        let non_finite_position = path_with_values([f32::NAN, 0.0, 0.0], 1.0);
+        assert!(PatrolPath::from_raw_chunk(&non_finite_position.to_raw_chunk()).is_err());
+        assert!(PatrolPath::from_serialized_chunks(
+            "test_path".to_string(),
+            &non_finite_position.to_serialized_chunks(),
+        ).is_err());
+
+        let negative_probability = path_with_values([0.0; 3], -0.5);
+        assert!(PatrolPath::from_raw_chunk(&negative_probability.to_raw_chunk()).is_err());
+        assert!(PatrolPath::from_serialized_chunks(
+            "test_path".to_string(),
+            &negative_probability.to_serialized_chunks(),
+        ).is_err());
     }
 }
 
