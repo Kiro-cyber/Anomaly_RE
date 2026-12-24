@@ -248,6 +248,11 @@ pub fn decompress_scop(data: &[u8]) -> Result<(u32, Vec<u8>), FormatError> {
     inner.resize(uncompressed_size, 0);
     let written = xray_vfs::decompress_lzo1x(payload, &mut inner)
         .map_err(|_| FormatError::InvalidValue("LZO1X decompression failed for .scop savegame"))?;
+    if written != uncompressed_size {
+        return Err(FormatError::InvalidValue(
+            ".scop decompressed size does not match its header",
+        ));
+    }
     inner.truncate(written);
     Ok((version, inner))
 }
@@ -1092,6 +1097,19 @@ mod registry_count_safety_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scop_decompression_rejects_header_size_mismatch() {
+        let inner = b"valid save payload";
+        let mut encoded = compress_scop(ALIFE_VERSION, inner);
+        let wrong_size = (inner.len() as u32) - 1;
+        encoded[8..12].copy_from_slice(&wrong_size.to_le_bytes());
+        assert!(decompress_scop(&encoded)
+            .unwrap_err()
+            .to_string()
+            .contains("decompressed size"));
+    }
+
+    
     use super::*;
     use crate::spawns::{cse_spawn_flags, m_spawn_flags, AlifeObjectState, SPAWN_VERSION};
 
