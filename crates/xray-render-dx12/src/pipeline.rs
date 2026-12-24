@@ -189,7 +189,7 @@ impl PipelineManager {
         compute_shader_bytecode: &[u8],
     ) -> WinResult<ID3D12PipelineState> {
         let pkey = PipelineKey::Compute(key);
-        let mut cache = self.pso_cache.lock().unwrap();
+        let mut cache = lock_cache(&self.pso_cache);
         if let Some(pso) = cache.get(&pkey) {
             return Ok(pso.clone());
         }
@@ -216,7 +216,7 @@ impl PipelineManager {
         key: PipelineKey,
         creator: F,
     ) -> WinResult<ID3D12PipelineState> {
-        let mut cache = self.pso_cache.lock().unwrap();
+        let mut cache = lock_cache(&self.pso_cache);
         if let Some(pso) = cache.get(&key) {
             return Ok(pso.clone());
         }
@@ -228,7 +228,7 @@ impl PipelineManager {
 
     /// Count of currently cached PSOs
     pub fn cached_pso_count(&self) -> usize {
-        self.pso_cache.lock().unwrap().len()
+        lock_cache(&self.pso_cache).len()
     }
 }
 
