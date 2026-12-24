@@ -2667,7 +2667,7 @@ impl InventoryManager {
     /// Execute `Action::Use` (`E`): close/advance dialogue, open NPC/Trader dialogue, or pick up item.
     pub fn interact_with_target(
         &mut self,
-        alife: Option<&mut AlifeManager>,
+        mut alife: Option<&mut AlifeManager>,
         mut audio: Option<&mut AudioManager>,
     ) -> bool {
         if self.dialogue.is_some() {
@@ -2725,7 +2725,11 @@ impl InventoryManager {
                 section,
                 ..
             } => {
-                if let Some(mgr) = alife
+                let source_entity = alife
+                    .as_deref()
+                    .and_then(|mgr| mgr.entity(entity_id))
+                    .cloned();
+                if let Some(mgr) = alife.as_deref_mut()
                     && let Some(ent) = mgr.entities.get_mut(&entity_id)
                 {
                     ent.online = false;
@@ -2735,6 +2739,29 @@ impl InventoryManager {
                 let uid = self.add_item(section);
                 if let Some(it) = self.item_mut(uid) {
                     it.source_id = Some(i64::from(entity_id));
+                    if let Some(entity) = &source_entity {
+                        if let Some(source) = &entity.source_scop {
+                            if let Some((_, condition)) = source.inventory_item_client_state() {
+                                it.condition = condition;
+                            }
+                            if let Some(uses) = source.eatable_item_remaining_uses() {
+                                it.remaining_uses = Some(i64::from(uses));
+                            }
+                            match &source.payload {
+                                ScopAlifePayload::Weapon(weapon) => {
+                                    it.condition = weapon.item.condition.clamp(0.0, 1.0);
+                                    it.has_upgrades = !weapon.item.upgrades.is_empty();
+                                    it.ammo_elapsed = Some(i64::from(weapon.ammo_elapsed));
+                                    it.ammo_type = Some(i64::from(weapon.ammo_type));
+                                }
+                                ScopAlifePayload::InventoryItem(saved) => {
+                                    it.condition = saved.condition.clamp(0.0, 1.0);
+                                    it.has_upgrades = !saved.upgrades.is_empty();
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
                 }
                 self.hover_target = None;
                 if let Some(aud) = audio {
