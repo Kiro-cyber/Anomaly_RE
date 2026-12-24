@@ -239,6 +239,7 @@ impl OwnedLtxDocument {
     pub fn read_f32(&self, section: &str, key: &str, default: f32) -> f32 {
         self.read_str(section, key)
             .and_then(|s| s.parse::<f32>().ok())
+            .filter(|value| value.is_finite())
             .unwrap_or(default)
     }
 
@@ -313,6 +314,16 @@ mod tests {
             }
             Ok(out)
         }
+    }
+
+    #[test]
+    fn owned_float_reader_rejects_non_finite_values() {
+        let doc = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
+            virtual_path: "test.ltx".into(),
+            depth: 0,
+            text: "[values]\nvalue = NaN\n".into(),
+        }]);
+        assert_eq!(doc.read_f32("values", "value", 4.25), 4.25);
     }
 
     #[test]
