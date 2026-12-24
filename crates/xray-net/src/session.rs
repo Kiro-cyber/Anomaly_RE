@@ -221,18 +221,6 @@ impl HostSession {
             }
         }
 
-        let mut resend_failed = false;
-        if let Some(peer) = &mut self.peer {
-            for packet in peer.reliability.collect_resends() {
-                self.transport.send_to(&packet.payload, peer.endpoint)?;
-            }
-            resend_failed = peer.reliability.is_exhausted();
-        }
-        if resend_failed {
-            self.peer = None;
-            self.incoming_level_notices.clear();
-        }
-
         if self
             .peer
             .as_ref()
@@ -240,6 +228,18 @@ impl HostSession {
         {
             self.peer = None;
             self.incoming_level_notices.clear();
+        } else {
+            let mut resend_failed = false;
+            if let Some(peer) = &mut self.peer {
+                for packet in peer.reliability.collect_resends() {
+                    self.transport.send_to(&packet.payload, peer.endpoint)?;
+                }
+                resend_failed = peer.reliability.is_exhausted();
+            }
+            if resend_failed {
+                self.peer = None;
+                self.incoming_level_notices.clear();
+            }
         }
 
         Ok(deltas)
@@ -430,17 +430,18 @@ impl ClientSession {
             }
         }
 
-        for packet in self.reliability.collect_resends() {
-            self.transport.send_to(&packet.payload, self.host_addr)?;
-        }
-        if self.reliability.is_exhausted() {
-            self.state = ClientState::DisconnectedTimeout;
-            self.assigned_slot = None;
-            self.session_id = None;
-            self.incoming_level_notices.clear();
-        }
-
         self.update_timeout(Instant::now());
+        if self.state == ClientState::Connected {
+            for packet in self.reliability.collect_resends() {
+                self.transport.send_to(&packet.payload, self.host_addr)?;
+            }
+            if self.reliability.is_exhausted() {
+                self.state = ClientState::DisconnectedTimeout;
+                self.assigned_slot = None;
+                self.session_id = None;
+                self.incoming_level_notices.clear();
+            }
+        }
         if self.state == ClientState::Connected
             && heartbeat_due(self.last_sent_heartbeat, Instant::now())
         {
@@ -455,6 +456,7 @@ impl ClientSession {
             self.assigned_slot = None;
             self.session_id = None;
             self.incoming_level_notices.clear();
+            self.reliability.clear_pending_reliable();
         }
     }
 
