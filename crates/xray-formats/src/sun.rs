@@ -292,6 +292,20 @@ impl FixedConvexVolume {
         let mut dest = Vec::new();
         let mut translation = [0.0f32; 3];
 
+        let rays_finite = self.view_frustum_rays.iter().all(|ray| {
+            ray.origin.iter().chain(ray.dir.iter()).all(|value| value.is_finite())
+        });
+        if !map_size.is_finite()
+            || map_size <= 0.0
+            || !rays_finite
+            || !self.view_ray.origin.iter().chain(self.view_ray.dir.iter())
+                .chain(self.light_ray.origin.iter()).chain(self.light_ray.dir.iter())
+                .all(|value| value.is_finite())
+            || !self.light_cuboid_points.iter().flatten().all(|value| value.is_finite())
+        {
+            return (dest, translation);
+        }
+
         if (1.0 - dot3(self.view_ray.dir, self.light_ray.dir).abs()).abs() < EPS_S {
             return (dest, translation);
         }
@@ -1752,6 +1766,25 @@ pub fn project_world_to_csm_atlas(
 mod tests {
     use super::*;
     use crate::camera::{matrix_build_camera_dir, matrix_build_projection};
+
+    #[test]
+    fn fixed_caster_rejects_invalid_map_size_without_mutating_rays() {
+        let mut volume = FixedConvexVolume {
+            view_frustum_rays: vec![SunRay::default()],
+            view_ray: SunRay::default(),
+            light_ray: SunRay::default(),
+            light_cuboid_points: [[0.0; 3]; 8],
+            light_cuboid_polys: [(
+                [0, 1, 2, 3],
+                Plane { n: [0.0, 1.0, 0.0], d: 0.0 },
+            ); 4],
+        };
+        let original_rays = volume.view_frustum_rays.clone();
+        let (planes, translation) = volume.compute_caster_model_fixed(f32::NAN, true);
+        assert!(planes.is_empty());
+        assert_eq!(translation, [0.0; 3]);
+        assert_eq!(volume.view_frustum_rays, original_rays);
+    }
 
     #[test]
     fn matrix_invert_44_rejects_non_finite_input_and_overflowed_output() {
