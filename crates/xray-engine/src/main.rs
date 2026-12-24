@@ -18,7 +18,7 @@ use xray_engine::{
     EngineConfig, EngineRuntime, NetworkSession, WindowConfig,
 };
 use xray_net::{ClientSession, HostSession};
-use xray_vfs::VirtualFileSystem;
+use xray_vfs::{ModManager, VirtualFileSystem};
 
 pub const DEFAULT_COOP_PORT: u16 = 5445;
 const MAX_RENDER_DIMENSION: u32 = 16_384;
@@ -295,6 +295,13 @@ pub fn mount_vfs_from_args(args: &LaunchArgs) -> Result<VirtualFileSystem, Box<d
     {
         vfs.mount_loose_dir(custom_gd);
     }
+
+    // Archive discovery mounts mod .xdb volumes, but loose MO2-style mod
+    // directories need their own high-priority VFS layers as well.
+    let mut mod_manager = ModManager::new();
+    mod_manager.scan_mods_dir(&layout.root_dir)?;
+    mod_manager.mount_enabled(&mut vfs);
+
     if let Some(app_data) = &layout.app_data_dir
         && app_data.is_dir()
     {
@@ -551,6 +558,34 @@ mod tests {
             "$game_data$ = false | true | $fs_root$ | ..\\outside\\gamedata\\\n",
         ).unwrap();
         assert!(parse_fsgame_layout(&fsltx).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mount_vfs_includes_loose_mod_gamedata() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xray_mod_mount_{nonce}"));
+        let base = root.join("gamedata").join("configs");
+        let mod_configs = root.join("mods").join("LooseMod").join("gamedata").join("configs");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&mod_configs).unwrap();
+        fs::write(base.join("mod_test.ltx"), b"base").unwrap();
+        fs::write(mod_configs.join("mod_test.ltx"), b"mod override").unwrap();
+
+        let args = LaunchArgs {
+            fsltx: None,
+            ..Default::default()
+        };
+        let old_cwd = env::current_dir().unwrap();
+        env::set_current_dir(&root).unwrap();
+        let result = mount_vfs_from_args(&args);
+        env::set_current_dir(old_cwd).unwrap();
+        let vfs = result.expect("mount game root and loose mods");
+        assert_eq!(vfs.read_bytes("configs/mod_test.ltx").unwrap(), b"mod override");
+
         let _ = fs::remove_dir_all(&root);
     }
 
