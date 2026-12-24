@@ -1195,7 +1195,7 @@ mod spawn_overlay_numeric_validation_tests {
         assert!(parse_vec3_str("0, 0, 0, 1").is_none());
 
         let cfg = SpawnOverlaysConfig::from_ltx_str(
-            "[settings]\\nlink_tolerance = NaN\\n[spawn_patch@test]\\nposition = 0, inf, 0\\n",
+            "[settings]\nlink_tolerance = NaN\n[spawn_patch@test]\nposition = 0, inf, 0\n",
         );
         assert_eq!(cfg.link_tolerance, DEFAULT_LINK_TOLERANCE);
         assert!(cfg.diagnostics.iter().any(|message| message.contains("link_tolerance")));
