@@ -154,10 +154,11 @@ impl ScriptHost {
                     .map_err(|_| ScriptError::Io(format!("{path}: script size exceeds address space")))?;
                 // Keep the historical public script key shape while VFS stores paths
                 // relative to gamedata (and therefore lists "scripts/..." here).
-                let canonical_path = if path.starts_with("gamedata/") {
-                    path
+                let normalized_path = path.replace('\\', "/");
+                let canonical_path = if normalized_path.starts_with("scripts/") {
+                    format!("gamedata/{normalized_path}")
                 } else {
-                    format!("gamedata/{}", path.replace('\\', "/"))
+                    normalized_path
                 };
                 discovered.insert(canonical_path, bytes);
             }
