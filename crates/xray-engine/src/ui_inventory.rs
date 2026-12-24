@@ -3983,7 +3983,7 @@ mod tests {
         inventory.item_settings = Some(Arc::new(OwnedLtxDocument::from_sources(&[LoadedLtxSource {
             virtual_path: "weapons.ltx".to_owned(),
             depth: 0,
-            text: "[wpn_ak74]\\nammo_class = ammo_545x39_fmj\\n[ammo_545x39_fmj]\\nclass = AMMO\\nbox_size = 30\\ninv_weight = 0.6\\n".to_owned(),
+            text: "[wpn_ak74]\nammo_class = ammo_545x39_fmj\n[ammo_545x39_fmj]\nclass = AMMO\nbox_size = 30\ninv_weight = 0.6\n".to_owned(),
         }])));
         let weapon_uid = inventory.add_item("wpn_ak74");
         let ammo_uid = inventory.add_item("ammo_545x39_fmj");
