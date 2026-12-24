@@ -8,7 +8,6 @@
 //! - Destination `WorldLoader` geometry + `level.cform` BVH terrain elevation update (`y = 0.0 -> 2.0`)
 //! - Live `xray-net` `LevelChangeNotice` handshake (`PrepareTransition -> ReadyAtDestination -> CommitSpawn`)
 //!   between co-op Host and Client `EngineRuntime` instances over loopback UDP
-//! - Live DirectX 12 RTX 4060 `UiCanvas` loading splash screen + multi-stage progress meter rendering
 
 use std::fs;
 use std::net::SocketAddr;
@@ -34,7 +33,6 @@ use xray_formats::spawns::{
     INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, SPAWN_VERSION,
 };
 use xray_net::{ClientSession, ClientState, HostSession};
-use xray_formats::xml_ui::UiViewport;
 use xray_vfs::VirtualFileSystem;
 
 struct TempDirGuard(PathBuf);
