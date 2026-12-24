@@ -72,6 +72,14 @@ const _: () = assert!(std::mem::size_of::<HudVertex>() == 56);
 const _: () = assert!(std::mem::size_of::<CameraConstants>() == 256);
 const _: () = assert!(std::mem::align_of::<CameraConstants>() == 256);
 
+/// Validate the 11 native-endian float fields in each 44-byte XRayVertex.
+pub fn vertices_are_finite(vertices: &[u8]) -> bool {
+    vertices.len().is_multiple_of(VERTEX_STRIDE as usize)
+        && vertices.chunks_exact(4).all(|bytes| {
+            f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]).is_finite()
+        })
+}
+
 /// Reject non-finite elements before uploading transform matrices to the GPU.
 pub fn matrices_are_finite(matrices: &[[[f32; 4]; 4]]) -> bool {
     matrices.iter().flatten().flatten().all(|value| value.is_finite())
@@ -177,6 +185,15 @@ mod tests {
         assert_eq!(offset_of!(CameraConstants, view_proj), 128);
         assert_eq!(offset_of!(CameraConstants, cam_pos), 192);
         assert_eq!(offset_of!(CameraConstants, padding), 208);
+    }
+
+    #[test]
+    fn vertex_upload_rejects_non_finite_components() {
+        let mut vertices = vec![0u8; VERTEX_STRIDE as usize];
+        assert!(vertices_are_finite(&vertices));
+        vertices[24..28].copy_from_slice(&f32::NAN.to_ne_bytes());
+        assert!(!vertices_are_finite(&vertices));
+        assert!(!vertices_are_finite(&vertices[..vertices.len() - 1]));
     }
 
     #[test]
