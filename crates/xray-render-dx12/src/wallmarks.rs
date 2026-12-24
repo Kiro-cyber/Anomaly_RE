@@ -340,7 +340,6 @@ impl WallmarkRenderer {
 pub struct WallmarksManager {
     pool: StaticWallmarkPool,
     upload_buffer: Option<ID3D12Resource>,
-    upload_capacity_bytes: usize,
 }
 
 impl Default for WallmarksManager {
@@ -354,7 +353,6 @@ impl WallmarksManager {
         Self {
             pool: StaticWallmarkPool::new(),
             upload_buffer: None,
-            upload_capacity_bytes: 0,
         }
     }
 
@@ -406,7 +404,8 @@ impl WallmarksManager {
             .collect_visible_batches(time_now, camera_pos, frustum, ssa_discard)
     }
 
-    /// Upload a contiguous slice of `GpuWallmarkVertex` records to an upload buffer and return GPU VA
+    /// Upload an immutable per-submission snapshot of wallmark vertices.
+    /// The caller must take and retain the returned resource until its GPU fence completes.
     pub fn upload(
         &mut self,
         device: &ID3D12Device,
@@ -417,53 +416,56 @@ impl WallmarksManager {
         }
 
         let needed_bytes = std::mem::size_of_val(vertices).max(256);
-
-        if self.upload_buffer.is_none() || self.upload_capacity_bytes < needed_bytes {
-            let heap_props = D3D12_HEAP_PROPERTIES {
-                Type: D3D12_HEAP_TYPE_UPLOAD,
-                CreationNodeMask: 1,
-                VisibleNodeMask: 1,
-                ..Default::default()
-            };
-            let desc = D3D12_RESOURCE_DESC {
-                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-                Width: needed_bytes as u64,
-                Height: 1,
-                DepthOrArraySize: 1,
-                MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-                ..Default::default()
-            };
-            let mut res: Option<ID3D12Resource> = None;
-            unsafe {
-                device.CreateCommittedResource(
-                    &heap_props,
-                    D3D12_HEAP_FLAG_NONE,
-                    &desc,
-                    D3D12_RESOURCE_STATE_GENERIC_READ,
-                    None,
-                    &mut res,
-                )?;
-            }
-            self.upload_buffer = Some(res.ok_or_else(failure)?);
-            self.upload_capacity_bytes = needed_bytes;
-        }
-
-        let res = self.upload_buffer.as_ref().unwrap();
+        let width = u64::try_from(needed_bytes).map_err(|_| failure())?;
+        let heap_props = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_UPLOAD,
+            CreationNodeMask: 1,
+            VisibleNodeMask: 1,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: width,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let mut res: Option<ID3D12Resource> = None;
         unsafe {
-            let mut mapped = std::ptr::null_mut();
+            device.CreateCommittedResource(
+                &heap_props,
+                D3D12_HEAP_FLAG_NONE,
+                &desc,
+                D3D12_RESOURCE_STATE_GENERIC_READ,
+                None,
+                &mut res,
+            )?;
+        }
+        let res = res.ok_or_else(failure)?;
+        let mut mapped = std::ptr::null_mut();
+        unsafe {
             res.Map(0, None, Some(&mut mapped))?;
             std::ptr::copy_nonoverlapping(
-                vertices.as_ptr() as *const u8,
+                vertices.as_ptr().cast::<u8>(),
                 mapped.cast(),
                 std::mem::size_of_val(vertices),
             );
             res.Unmap(0, None);
-            Ok(res.GetGPUVirtualAddress())
         }
+
+        let va = unsafe { res.GetGPUVirtualAddress() };
+        self.upload_buffer = Some(res);
+        Ok(va)
+    }
+
+    /// Transfer the latest upload resource to the renderer's fence-tracked lifetime queue.
+    pub fn take_upload_resource(&mut self) -> Option<ID3D12Resource> {
+        self.upload_buffer.take()
     }
 }
