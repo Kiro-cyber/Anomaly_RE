@@ -286,13 +286,16 @@ impl FrameSubmit {
                 return Err(FrameValidationError("light contains invalid numeric values"));
             }
         }
-        for mesh in self.static_meshes.iter().chain(&self.dynamic_meshes) {
+        for mesh in self.static_meshes.iter().chain(&self.dynamic_meshes)
+            .chain(self.skinned_meshes.iter().map(|skinned| &skinned.mesh))
+        {
             if mesh.vertices_xyz.iter().flatten().any(|v| !v.is_finite())
                 || mesh.normals.iter().flatten().any(|v| !v.is_finite())
                 || mesh.uvs.iter().flatten().any(|v| !v.is_finite())
                 || mesh.world.iter().flatten().any(|v| !v.is_finite())
+                || mesh.material.as_ref().is_some_and(|material| !finite(&material.base_color))
             {
-                return Err(FrameValidationError("mesh contains non-finite vertex or transform data"));
+                return Err(FrameValidationError("mesh contains non-finite vertex, transform, or material data"));
             }
         }
         for skinned in &self.skinned_meshes {
@@ -391,6 +394,30 @@ mod tests {
         assert!(bad_ui.validate().unwrap_err().to_string().contains("UI rectangle"));
 
         assert!(FrameSubmit::default().validate().is_ok());
+    }
+
+    #[test]
+    fn frame_validation_checks_skinned_geometry_and_material_color() {
+        let bad_skinned = FrameSubmit {
+            skinned_meshes: vec![SkinnedMeshPacket {
+                mesh: MeshPacket {
+                    vertices_xyz: vec![[f32::NAN, 0.0, 0.0]],
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(bad_skinned.validate().unwrap_err().to_string().contains("mesh"));
+
+        let bad_material = FrameSubmit {
+            static_meshes: vec![MeshPacket {
+                material: Some(MaterialDesc { base_color: [1.0, f32::INFINITY, 1.0, 1.0], ..Default::default() }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(bad_material.validate().unwrap_err().to_string().contains("material"));
     }
 
     #[test]
