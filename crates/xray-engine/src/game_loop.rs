@@ -124,7 +124,7 @@ pub struct EngineRuntime {
     /// Scripts discovered from the mounted game data. The current host stages source;
     /// execution remains gated on the LuaJIT runtime implementation.
     pub script_host: Option<xray_scripting::ScriptHost>,
-    pub item_grid_index: Option<Arc<ItemGridIndex>>;
+    pub item_grid_index: Option<Arc<ItemGridIndex>>,
     pub elapsed_sec: f32,
     pub running: bool,
     pause_menu: PauseMenu,
