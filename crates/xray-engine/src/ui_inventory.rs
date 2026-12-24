@@ -1378,7 +1378,8 @@ impl InventoryManager {
 
         mgr.add_item("ammo_5.45x39_fmj");
         mgr.add_item("medkit_army");
-        mgr.hud_sync_dirty = false;
+        // The HUD must rebuild from the actual starter inventory, not its template ammo defaults.
+        mgr.hud_sync_dirty = true;
         mgr
     }
 
