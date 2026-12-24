@@ -358,7 +358,7 @@ impl ClientSession {
         let mut deltas = Vec::new();
 
         // Resend connection request while pending, otherwise maintain the connected session.
-        if self.state == ClientState::SendingRequest
+        if matches!(self.state, ClientState::SendingRequest | ClientState::Challenged)
             && self.last_sent_request.elapsed() > Duration::from_millis(250)
         {
             self.send_connect_request()?;
@@ -374,7 +374,9 @@ impl ClientSession {
 
             match header.packet_type {
                 PacketType::ConnectChallenge => {
-                    if let Ok(challenge) = ConnectChallenge::read_from(payload) {
+                    if self.state != ClientState::Connected
+                        && let Ok(challenge) = ConnectChallenge::read_from(payload)
+                    {
                         self.state = ClientState::Challenged;
 
                         // Answer challenge back to host
@@ -517,6 +519,26 @@ mod session_timing_tests {
             now
         ));
         assert!(!session_timed_out(now - TIMEOUT_THRESHOLD, now));
+    }
+
+    #[test]
+    fn client_and_host_complete_coop_handshake() {
+        let mut host = HostSession::new(0, false).unwrap();
+        let host_addr = host.local_addr().unwrap();
+        let host_addr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), host_addr.port());
+        let mut client = ClientSession::connect(host_addr, 7, "handshake-test", false).unwrap();
+
+        for _ in 0..100 {
+            host.update().unwrap();
+            client.update().unwrap();
+            if client.state() == ClientState::Connected {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        assert_eq!(client.state(), ClientState::Connected);
+        assert!(host.has_peer());
     }
 
     #[test]
