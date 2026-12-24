@@ -123,6 +123,7 @@ fn create_custom_rgba8_dds(width: u32, height: u32, pixels: &[[u8; 4]]) -> Vec<u
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -214,6 +215,7 @@ fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_ui_canvas_textured_atlas_region_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -329,6 +331,7 @@ fn test_ui_canvas_textured_atlas_region_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_ui_canvas_crosshair_and_meter_hud_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -523,6 +526,7 @@ fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_ui_canvas_font_atlas_and_string_rendering_readback() {
     use xray_formats::fonts::{FontAlignment, FontAtlas, FontDrawParams};
     use xray_render_dx12::GlyphQuad;
