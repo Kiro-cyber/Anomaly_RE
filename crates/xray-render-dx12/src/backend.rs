@@ -147,6 +147,9 @@ fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
     if frame.ui.iter().any(|rect| rect.texture_vpath.is_some()) {
         return Err(Dx12BackendError("DX12 generic textured UI requires VFS texture resolution; solid UI rectangles are supported".into()));
     }
+    if frame.particles.iter().any(|particle| particle.texture_vpath.is_some()) {
+        return Err(Dx12BackendError("DX12 particle texture paths must be resolved to bindless descriptors by the engine before submission".into()));
+    }
     if !frame.texture_uploads.is_empty() {
         return Err(Dx12BackendError("DX12 generic texture uploads require format-aware staging; use the DDS texture loader until that adapter is available".into()));
     }
@@ -223,8 +226,7 @@ impl RendererBackend for Dx12Backend {
             self.renderer.ui_fill_rect([rect.x, rect.y, rect.w, rect.h], rect.color);
         }
         if !frame.ui.is_empty() {
-            let (width, height) = self.renderer.dimensions();
-            self.renderer.ui_flush(width, height)?;
+            self.renderer.ui_flush(self.renderer.width, self.renderer.height)?;
         }
         Ok(())
     }
