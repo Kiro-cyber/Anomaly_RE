@@ -155,7 +155,7 @@ fn wasapi_worker_thread(
 
     let setup = unsafe { setup_wasapi_client(sample_rate) };
     let (client, render_client, buffer_frames) = match setup {
-        Ok(res) => res
+        Ok(res) => res,
         Err(err) => {
             let _ = init_tx.send(Err(err));
             if com_initialized {
