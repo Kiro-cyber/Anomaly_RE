@@ -299,6 +299,9 @@ impl XRayArchive {
             }
 
             let key = full_name.to_ascii_lowercase();
+            if entries.contains_key(&key) {
+                return Err(VfsError::InvalidPath(full_name));
+            }
             entries.insert(
                 key,
                 ArchiveEntry {
