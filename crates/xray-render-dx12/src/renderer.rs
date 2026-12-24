@@ -1013,7 +1013,15 @@ impl Dx12Renderer {
         if num_drops == 0 {
             return Ok(());
         }
-        let raindrops_va = self.rain_manager.as_mut().unwrap().upload(&self.device_ctx.device)?;
+        let (raindrops_va, rain_upload) = {
+            let manager = self.rain_manager.as_mut().unwrap();
+            let va = manager.upload(&self.device_ctx.device)?;
+            let resource = manager.take_upload_resource().ok_or_else(|| {
+                windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))
+            })?;
+            (va, resource)
+        };
+        self.geometry.track_resource(rain_upload);
         let rain = self.rain_renderer.as_ref().unwrap();
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
