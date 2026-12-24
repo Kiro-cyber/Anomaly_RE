@@ -652,7 +652,7 @@ impl SaveRegistries {
         let mut game_news = Vec::with_capacity(news_owners);
         for _ in 0..news_owners {
             let id = cur.read_u16()?;
-            let n_len = read_registry_count(&mut cur, 16, "game news entry count exceeds available data or sanity bound")?;
+            let n_len = read_registry_count(&mut cur, 15, "game news entry count exceeds available data or sanity bound")?;
             let mut items = Vec::with_capacity(n_len);
             for _ in 0..n_len {
                 let news_type = cur.read_u32()?;
@@ -709,7 +709,7 @@ impl SaveRegistries {
         let mut tasks_by_owner = Vec::with_capacity(task_owners);
         for _ in 0..task_owners {
             let id = cur.read_u16()?;
-            let t_len = read_registry_count(&mut cur, 71, "game task count exceeds available data or sanity bound")?;
+            let t_len = read_registry_count(&mut cur, 68, "game task count exceeds available data or sanity bound")?;
             let mut tasks = Vec::with_capacity(t_len);
             for _ in 0..t_len {
                 let task_id = cur.read_zstring()?;
