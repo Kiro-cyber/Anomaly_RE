@@ -124,6 +124,7 @@ impl Dx12Backend {
 }
 
 fn validate_frame(frame: &FrameSubmit) -> Result<(), Dx12BackendError> {
+    frame.validate().map_err(|error| Dx12BackendError(error.to_string()))?;
     if !frame.clear_color.iter().all(|value| value.is_finite()) {
         return Err(Dx12BackendError("DX12 RendererBackend clear color contains non-finite values".into()));
     }
