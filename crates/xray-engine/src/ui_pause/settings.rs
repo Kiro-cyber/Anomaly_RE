@@ -315,8 +315,10 @@ impl Control {
         } else {
             direction
         };
+        let current = self.slider_value(*settings);
+        let current = if current.is_finite() { current.clamp(min, max) } else { min };
         let value = fraction.map_or_else(
-            || self.slider_value(*settings) + step * direction,
+            || current + step * direction,
             |t| min + (max - min) * self.track_fraction(t.clamp(0.0, 1.0)),
         );
         let value = (min + ((value - min) / step).round() * step).clamp(min, max);
