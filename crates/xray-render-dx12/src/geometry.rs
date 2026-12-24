@@ -15,12 +15,13 @@ fn failure() -> Error {
 }
 
 fn valid_upload_sizes(vertex_size: usize, index_size: usize, stride: u32) -> bool {
-    stride != 0 && vertex_size != 0 && index_size != 0
-        && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
+    stride != 0 && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
 }
 
 fn valid_mesh_upload(vertex_size: usize, index_size: usize, count: u32, format: u32, stride: u32) -> bool {
     valid_upload_sizes(vertex_size, index_size, stride)
+        && vertex_size != 0
+        && index_size != 0
         && vertex_size % stride as usize == 0
         && count != 0
         && format == crate::geometry_abi::INDEX_FORMAT_U16
@@ -60,6 +61,9 @@ impl Default for PushDrawConstants {
 
 impl UploadBuffer {
     pub(crate) fn new(device: &ID3D12Device, bytes: &[u8]) -> WinResult<Self> {
+        if bytes.is_empty() || bytes.len() > u32::MAX as usize {
+            return Err(failure());
+        }
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_UPLOAD,
             CreationNodeMask: 1,
@@ -1331,9 +1335,10 @@ mod validation_tests {
     fn rejects_zero_stride_and_oversized_uploads() {
         assert!(!valid_upload_sizes(128, 64, 0));
         assert!(valid_upload_sizes(128, 64, 32));
-        assert!(!valid_upload_sizes(0, 64, 32));
-        assert!(!valid_upload_sizes(128, 0, 32));
+        assert!(valid_upload_sizes(0, 64, 32));
+        assert!(valid_upload_sizes(128, 0, 32));
         assert!(!valid_mesh_upload(0, 2, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(16, 0, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
         assert!(!valid_mesh_upload(10, 4, 2, crate::geometry_abi::INDEX_FORMAT_U16, 4));
         assert!(!valid_mesh_upload(16, 3, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
         assert!(!valid_mesh_upload(16, 4, 3, crate::geometry_abi::INDEX_FORMAT_U16, 4));
