@@ -575,15 +575,13 @@ mod tests {
         fs::write(base.join("mod_test.ltx"), b"base").unwrap();
         fs::write(mod_configs.join("mod_test.ltx"), b"mod override").unwrap();
 
+        let fsltx = root.join("fsgame.ltx");
+        fs::write(&fsltx, "").unwrap();
         let args = LaunchArgs {
-            fsltx: None,
+            fsltx: Some(fsltx),
             ..Default::default()
         };
-        let old_cwd = env::current_dir().unwrap();
-        env::set_current_dir(&root).unwrap();
-        let result = mount_vfs_from_args(&args);
-        env::set_current_dir(old_cwd).unwrap();
-        let vfs = result.expect("mount game root and loose mods");
+        let vfs = mount_vfs_from_args(&args).expect("mount game root and loose mods");
         assert_eq!(vfs.read_bytes("configs/mod_test.ltx").unwrap(), b"mod override");
 
         let _ = fs::remove_dir_all(&root);
