@@ -3013,6 +3013,21 @@ impl InventoryManager {
                 is_trader,
                 ..
             } => {
+                let valid_target = alife.as_deref()
+                    .and_then(|manager| manager.entity(entity_id))
+                    .is_some_and(|entity| {
+                        entity.online
+                            && entity.parent_id == INVALID_OBJECT_ID
+                            && if is_trader {
+                                entity.role == EntityRole::Trader
+                            } else {
+                                matches!(entity.role, EntityRole::Stalker | EntityRole::RemotePeerActor { .. })
+                            }
+                    });
+                if !valid_target {
+                    self.hover_target = None;
+                    return false;
+                }
                 let greeting = if is_trader {
                     format!("{name}: Good hunting, stalker. Got artifacts or spare gear to trade?")
                 } else {
@@ -3049,10 +3064,22 @@ impl InventoryManager {
                 section,
                 ..
             } => {
-                let source_entity = alife
+                let Some(source_entity) = alife
                     .as_deref()
                     .and_then(|mgr| mgr.entity(entity_id))
-                    .cloned();
+                    .cloned()
+                else {
+                    self.hover_target = None;
+                    return false;
+                };
+                if !source_entity.online
+                    || source_entity.parent_id != INVALID_OBJECT_ID
+                    || source_entity.section != section
+                    || !matches!(source_entity.role, EntityRole::InventoryItem | EntityRole::Weapon)
+                {
+                    self.hover_target = None;
+                    return false;
+                }
                 if let Some(mgr) = alife.as_deref_mut()
                     && let Some(ent) = mgr.entities.get_mut(&entity_id)
                 {
@@ -3978,6 +4005,34 @@ mod tests {
             dirty_net_sync: false,
             source_scop: None,
         }
+    }
+
+    #[test]
+    fn interaction_cannot_grant_item_from_missing_or_invalid_alife_target() {
+        let mut inventory = InventoryManager::new();
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 44,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit".to_string(),
+            distance_m: 1.0,
+        });
+        assert!(!inventory.interact_with_target(None, None));
+        assert!(inventory.items.is_empty());
+
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(live_target_entity(
+            44,
+            EntityRole::Stalker,
+            [0.0, 0.0, 1.0],
+        ));
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 44,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit".to_string(),
+            distance_m: 1.0,
+        });
+        assert!(!inventory.interact_with_target(Some(&mut manager), None));
+        assert!(inventory.items.is_empty());
     }
 
     #[test]
