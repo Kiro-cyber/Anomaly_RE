@@ -2028,6 +2028,11 @@ impl LevelCrossTable {
         for rec in bytes[..need].as_chunks::<6>().0 {
             let game_vertex_id = u16::from_le_bytes([rec[0], rec[1]]);
             let distance = f32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]);
+            if !distance.is_finite() || distance < 0.0 {
+                return Err(FormatError::InvalidValue(
+                    "cross-table distance must be finite and non-negative",
+                ));
+            }
             cells.push(CrossTableCell {
                 game_vertex_id,
                 distance,
@@ -2682,6 +2687,29 @@ mod tests {
         assert_eq!(lg.find_vertex_by_position(pos1), Some(1));
         assert_eq!(lg.find_path_astar(0, 2), Some(vec![0, 1, 2]));
         assert!((lg.vertex_plane_y(1, 3.0, 1.0).unwrap() - pos1[1]).abs() < 0.05);
+    }
+
+    #[test]
+    fn cross_table_rejects_non_finite_and_negative_distances() {
+        for distance in [f32::NAN, f32::INFINITY, -1.0] {
+            let mut raw = Vec::new();
+            raw.extend_from_slice(&9u32.to_le_bytes());
+            raw.extend_from_slice(&1u32.to_le_bytes());
+            raw.extend_from_slice(&3u32.to_le_bytes());
+            raw.extend_from_slice(&1u64.to_le_bytes());
+            raw.extend_from_slice(&2u64.to_le_bytes());
+            raw.extend_from_slice(&3u64.to_le_bytes());
+            raw.extend_from_slice(&4u64.to_le_bytes());
+            raw.extend_from_slice(&0u16.to_le_bytes());
+            raw.extend_from_slice(&distance.to_le_bytes());
+
+            assert!(matches!(
+                LevelCrossTable::parse_raw(&raw),
+                Err(FormatError::InvalidValue(
+                    "cross-table distance must be finite and non-negative"
+                ))
+            ));
+        }
     }
 
     #[test]
