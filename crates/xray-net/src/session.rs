@@ -572,6 +572,29 @@ mod session_timing_tests {
                 .as_ref()
                 .is_some_and(|peer| peer.last_seen.elapsed() < Duration::from_secs(1))
         );
+
+        let notice = LevelChangeNotice {
+            transition_id: 2,
+            sender_slot: 0,
+            phase: crate::protocol::LevelChangePhase::PrepareTransition,
+            source_level: "l01_escape".to_string(),
+            target_level: "l02_garbage".to_string(),
+            target_point: "start".to_string(),
+            spawn_pos: [1.0, 2.0, 3.0],
+            spawn_angles: [0.0; 3],
+            game_vertex_id: 4,
+            level_vertex_id: 5,
+        };
+        client.send_level_change_notice(&notice).unwrap();
+        assert_eq!(client.reliability.pending_reliable_count(), 1);
+        host.update().unwrap();
+        assert_eq!(host.drain_level_change_notices(), vec![notice]);
+
+        client.last_sent_heartbeat = Instant::now() - HEARTBEAT_INTERVAL;
+        client.update().unwrap();
+        host.update().unwrap();
+        client.update().unwrap();
+        assert_eq!(client.reliability.pending_reliable_count(), 0);
     }
 
     #[test]
