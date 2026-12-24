@@ -786,8 +786,8 @@ impl GeometryState {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
         let pipeline = self.pipeline.as_ref().unwrap();
-        let mesh = self.meshes.get(handle).unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let mesh = self.meshes.get(handle).ok_or_else(failure)?;
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
         let push = push_constants.unwrap_or(&default_push);
@@ -882,8 +882,8 @@ impl GeometryState {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
         let pipeline = self.pipeline.as_ref().unwrap();
-        let mesh = self.meshes.get(handle).unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let mesh = self.meshes.get(handle).ok_or_else(failure)?;
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
         let push = push_constants.unwrap_or(&default_push);
@@ -1017,7 +1017,7 @@ impl GeometryState {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
         let pipeline = self.pipeline.as_ref().unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
 
         if self.default_transform.is_none() {
             let identity: [[[f32; 4]; 4]; 1] = [[
@@ -1067,7 +1067,7 @@ impl GeometryState {
                     cmd.SetGraphicsRoot32BitConstants(2, 8, (&push as *const PushDrawConstants).cast(), 0);
                     current_transform = Some(transform_index);
                 }
-                let mesh = self.meshes.get(handle).unwrap();
+                let mesh = self.meshes.get(handle).ok_or_else(failure)?;
                 self.recording_resources.extend([mesh.vertices.clone(), mesh.indices.clone()]);
                 cmd.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
                 cmd.IASetIndexBuffer(Some(&mesh.index_view));
@@ -1094,8 +1094,8 @@ impl GeometryState {
             self.pipeline = Some(GeometryPipeline::new(device)?);
         }
         let pipeline = self.pipeline.as_ref().unwrap();
-        let mesh = self.meshes.get(handle).unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let mesh = self.meshes.get(handle).ok_or_else(failure)?;
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
         let push = push_constants.unwrap_or(&default_push);
@@ -1188,8 +1188,8 @@ impl GeometryState {
         max_depth: f32,
         forward_lighting: Option<u64>,
     ) -> WinResult<()> {
-        let mesh = self.meshes.get(handle).unwrap();
-        let camera = self.camera.as_ref().unwrap();
+        let mesh = self.meshes.get(handle).ok_or_else(failure)?;
+        let camera = self.camera.as_ref().ok_or_else(failure)?;
 
         if self.default_transform.is_none() {
             let identity: [[[f32; 4]; 4]; 1] = [[
