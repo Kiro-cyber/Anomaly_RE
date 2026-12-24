@@ -341,7 +341,9 @@ impl AlifeManager {
             self.host_actor_id = Some(entity_id);
         }
         if entity.story_id != INVALID_STORY_ID {
-            self.story_id_index.insert(entity.story_id, entity_id);
+            // Story IDs are unique savegame keys. Keep the first live owner when malformed
+            // input reuses an ID; a later entity must not silently steal another entity's lookup.
+            self.story_id_index.entry(entity.story_id).or_insert(entity_id);
         }
         if entity_id >= self.next_dynamic_id && entity_id < INVALID_OBJECT_ID {
             self.next_dynamic_id = entity_id.saturating_add(1);
@@ -867,6 +869,17 @@ mod tests {
         assert!(manager.find_by_story_id(100).is_none());
         assert_eq!(manager.find_by_story_id(200).map(|entity| entity.id), Some(42));
         assert_eq!(manager.host_actor_id, None);
+    }
+
+    #[test]
+    fn duplicate_story_id_does_not_redirect_existing_story_lookup() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(test_entity(51, 700, EntityRole::Stalker));
+        manager.insert_entity(test_entity(52, 700, EntityRole::Trader));
+
+        assert_eq!(manager.find_by_story_id(700).map(|entity| entity.id), Some(51));
+        assert!(manager.entity(51).is_some());
+        assert!(manager.entity(52).is_some());
     }
 
     #[test]
