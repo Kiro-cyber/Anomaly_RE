@@ -149,6 +149,14 @@ impl EngineRuntime {
         init_renderer: bool,
         preferences: Option<&std::path::Path>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        if !config.fixed_dt.is_finite() || config.fixed_dt <= 0.0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "EngineConfig.fixed_dt must be finite and greater than zero",
+            )
+            .into());
+        }
+
         let startup = preferences
             .and_then(|path| MenuSettings::load(path, MenuSettings::default()).ok())
             .unwrap_or_default();
