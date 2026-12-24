@@ -1354,12 +1354,25 @@ impl ServerShapeDef {
                 0 => {
                     let center = cur.read_f32_3()?;
                     let radius = cur.read_f32()?;
+                    if center.into_iter().any(|value| !value.is_finite())
+                        || !radius.is_finite()
+                        || radius < 0.0
+                    {
+                        return Err(FormatError::InvalidValue(
+                            "CSE_Shape sphere contains invalid floating-point values",
+                        ));
+                    }
                     shapes.push(Self::Sphere { center, radius });
                 }
                 1 => {
                     let mut m = [0.0f32; 12];
                     for slot in &mut m {
                         *slot = cur.read_f32()?;
+                    }
+                    if m.iter().any(|value| !value.is_finite()) {
+                        return Err(FormatError::InvalidValue(
+                            "CSE_Shape box contains a non-finite transform value",
+                        ));
                     }
                     shapes.push(Self::Box(m));
                 }
@@ -4793,6 +4806,40 @@ mod alife_environment_validation_tests {
     }
 }
 
+
+#[cfg(test)]
+mod server_shape_validation_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_shape_transforms_and_invalid_sphere_radii() {
+        let mut bytes = Vec::new();
+        ServerShapeDef::encode_cform_shapes(
+            &[ServerShapeDef::Sphere {
+                center: [f32::NAN, 0.0, 0.0],
+                radius: 1.0,
+            }],
+            &mut bytes,
+        );
+        assert!(ServerShapeDef::parse_cform_shapes(&mut ByteCursor::new(&bytes)).is_err());
+
+        bytes.clear();
+        ServerShapeDef::encode_cform_shapes(
+            &[ServerShapeDef::Sphere {
+                center: [0.0; 3],
+                radius: -1.0,
+            }],
+            &mut bytes,
+        );
+        assert!(ServerShapeDef::parse_cform_shapes(&mut ByteCursor::new(&bytes)).is_err());
+
+        bytes.clear();
+        let mut matrix = [0.0; 12];
+        matrix[4] = f32::INFINITY;
+        ServerShapeDef::encode_cform_shapes(&[ServerShapeDef::Box(matrix)], &mut bytes);
+        assert!(ServerShapeDef::parse_cform_shapes(&mut ByteCursor::new(&bytes)).is_err());
+    }
+}
 
 #[cfg(test)]
 mod physics_bone_bounds_validation_tests {
