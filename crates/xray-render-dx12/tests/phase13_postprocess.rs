@@ -152,6 +152,7 @@ fn create_solid_color_rgba8_dds(
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_fullscreen_triangle_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -276,6 +277,7 @@ fn test_postprocess_fullscreen_triangle_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_uncharted2_tonemap_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -450,6 +452,7 @@ fn test_postprocess_uncharted2_tonemap_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_radial_vignette_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -585,6 +588,7 @@ fn test_postprocess_radial_vignette_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_bloom_additive_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
@@ -716,6 +720,7 @@ fn test_postprocess_bloom_additive_hardware_readback() {
 }
 
 #[test]
+#[ignore = "requires a Windows DirectX 12 adapter and display device"]
 fn test_postprocess_aces_filmic_hardware_readback() {
     let window = Window(unsafe {
         CreateWindowExW(
