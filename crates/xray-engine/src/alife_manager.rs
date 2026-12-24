@@ -569,6 +569,9 @@ impl AlifeManager {
         pitch: f32,
         velocity: [f32; 3],
     ) {
+        if position.into_iter().chain([yaw, pitch]).chain(velocity).any(|value| !value.is_finite()) {
+            return;
+        }
         self.actor_stats.position = position;
         self.actor_stats.angles = [pitch, yaw, 0.0];
         let Some(actor_id) = self.host_actor_id else {
@@ -604,6 +607,14 @@ impl AlifeManager {
 
     /// Apply an incoming network [`EntityDelta`] to a remote peer avatar or live ALife entity.
     pub fn apply_network_delta(&mut self, delta: &EntityDelta) -> bool {
+        if delta.pos.into_iter()
+            .chain([delta.yaw, delta.pitch])
+            .chain(delta.vel)
+            .any(|value| !value.is_finite())
+            || !delta.health.is_finite()
+        {
+            return false;
+        }
         let mut applied = false;
         if let Some(avatar) = self.remote_peers.get_mut(&delta.entity_id) {
             avatar.position = delta.pos;
@@ -1018,5 +1029,65 @@ mod time_factor_runtime_tests {
         manager.time_factor = 10.0;
         manager.step(1.0 / 60.0);
         assert!(manager.game_time_ms > 0);
+    }
+}
+
+
+#[cfg(test)]
+mod transform_validation_tests {
+    use super::*;
+
+    fn actor_entity() -> LiveAlifeEntity {
+        LiveAlifeEntity {
+            id: 0,
+            parent_id: INVALID_OBJECT_ID,
+            story_id: INVALID_STORY_ID,
+            name: "actor".to_string(),
+            section: "actor".to_string(),
+            role: EntityRole::LocalHostActor,
+            kind: ScopAlifeKind::Actor,
+            position: [1.0, 2.0, 3.0],
+            angle: [0.0; 3],
+            velocity: [0.0; 3],
+            health: 1.0,
+            online: true,
+            game_vertex_id: 0,
+            level_vertex_id: 0,
+            anim_state: 0,
+            weapon_state: 0,
+            visual_name: None,
+            dirty_net_sync: false,
+            source_scop: None,
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_network_delta_without_mutating_entity() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(actor_entity());
+        let delta = EntityDelta {
+            tick: 1,
+            entity_id: 0,
+            pos: [f32::NAN, 0.0, 0.0],
+            yaw: 0.0,
+            pitch: 0.0,
+            vel: [0.0; 3],
+            anim_state: 0,
+            weapon_state: 0,
+            health: 1.0,
+        };
+
+        assert!(!manager.apply_network_delta(&delta));
+        assert_eq!(manager.entity(0).unwrap().position, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn rejects_non_finite_host_camera_transform() {
+        let mut manager = AlifeManager::default();
+        manager.insert_entity(actor_entity());
+        manager.set_host_camera_transform([f32::INFINITY, 0.0, 0.0], 0.0, 0.0, [0.0; 3]);
+
+        assert_eq!(manager.actor_stats.position, [0.0; 3]);
+        assert_eq!(manager.entity(0).unwrap().position, [1.0, 2.0, 3.0]);
     }
 }
