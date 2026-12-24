@@ -519,6 +519,36 @@ mod session_timing_tests {
         ));
         assert!(!session_timed_out(now - TIMEOUT_THRESHOLD, now));
     }
+
+    #[test]
+    fn timed_out_client_clears_connected_state() {
+        let now = Instant::now();
+        let transport = UdpTransport::bind(TransportConfig {
+            port: 0,
+            use_ipv6: false,
+            non_blocking: true,
+        })
+        .unwrap();
+        let mut client = ClientSession {
+            transport,
+            host_addr: SocketAddr::from(([127, 0, 0, 1], DEFAULT_COOP_PORT)),
+            lan_id: 1,
+            nickname: "timeout-test".to_string(),
+            state: ClientState::Connected,
+            assigned_slot: Some(1),
+            session_id: Some(7),
+            reliability: ReliabilityTracker::new(),
+            last_sent_request: now,
+            last_sent_heartbeat: now,
+            last_heard: now - TIMEOUT_THRESHOLD - Duration::from_millis(1),
+            incoming_level_notices: Vec::new(),
+        };
+
+        client.update_timeout(now);
+        assert_eq!(client.state(), ClientState::DisconnectedTimeout);
+        assert_eq!(client.assigned_slot(), None);
+        assert_eq!(client.session_id, None);
+    }
 }
 
 #[cfg(test)]
