@@ -6,7 +6,7 @@
 
 use std::mem::ManuallyDrop;
 use windows::core::{Interface, Result as WinResult, HRESULT};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_FAILED, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::{
     ID3D12Fence, ID3D12GraphicsCommandList, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_CPU_DESCRIPTOR_HANDLE,
@@ -378,8 +378,14 @@ impl Dx12Renderer {
             unsafe {
                 self.fence.SetEventOnCompletion(value, self.fence_event)?;
                 let wait_result = WaitForSingleObject(self.fence_event, INFINITE);
-                if wait_result != WAIT_OBJECT_0 {
+                if wait_result == WAIT_FAILED {
                     return Err(windows::core::Error::from_win32());
+                }
+                if wait_result != WAIT_OBJECT_0 {
+                    return Err(windows::core::Error::new(
+                        HRESULT(0x80004005u32 as i32),
+                        "unexpected result while waiting for the GPU fence event",
+                    ));
                 }
             }
         }
