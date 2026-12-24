@@ -18,6 +18,22 @@ fn valid_upload_sizes(vertex_size: usize, index_size: usize, stride: u32) -> boo
     stride != 0 && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
 }
 
+fn valid_static_mesh_ranges(
+    vertex_count: usize,
+    indices: &[u16],
+    ranges: &[StaticMeshRange],
+) -> bool {
+    ranges.iter().all(|range| {
+        !range.vertices.is_empty()
+            && range.vertices.end <= vertex_count
+            && !range.indices.is_empty()
+            && range.indices.end <= indices.len()
+            && indices[range.indices.clone()]
+                .iter()
+                .all(|&index| usize::from(index) < range.vertices.len())
+    })
+}
+
 fn valid_mesh_upload(vertex_size: usize, index_size: usize, count: u32, format: u32, stride: u32) -> bool {
     valid_upload_sizes(vertex_size, index_size, stride)
         && vertex_size != 0
@@ -566,12 +582,7 @@ impl GeometryState {
             return Err(failure());
         }
         let vertex_count = vertex_size / stride as usize;
-        if ranges.iter().any(|range| {
-            range.vertices.is_empty()
-                || range.vertices.end > vertex_count
-                || range.indices.is_empty()
-                || range.indices.end > indices.len()
-        }) {
+        if !valid_static_mesh_ranges(vertex_count, indices, ranges) {
             return Err(failure());
         }
         if ranges.is_empty() {
@@ -1329,7 +1340,7 @@ mod camera_lifetime_tests {
 
 #[cfg(test)]
 mod validation_tests {
-    use super::{valid_mesh_upload, valid_upload_sizes};
+    use super::{valid_mesh_upload, valid_static_mesh_ranges, valid_upload_sizes, StaticMeshRange};
 
     #[test]
     fn rejects_zero_stride_and_oversized_uploads() {
@@ -1344,6 +1355,10 @@ mod validation_tests {
         assert!(!valid_mesh_upload(16, 4, 3, crate::geometry_abi::INDEX_FORMAT_U16, 4));
         assert!(!valid_mesh_upload(16, 4, 2, 99, 4));
         assert!(valid_mesh_upload(16, 4, 2, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        let ranges = [StaticMeshRange { vertices: 0..3, indices: 0..3 }];
+        assert!(valid_static_mesh_ranges(3, &[0, 1, 2], &ranges));
+        assert!(!valid_static_mesh_ranges(3, &[0, 1, 3], &ranges));
+        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 0..2, indices: 0..3 }]));
         #[cfg(target_pointer_width = "64")]
         {
             assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));
