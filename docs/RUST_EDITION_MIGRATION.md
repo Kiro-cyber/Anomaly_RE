@@ -76,7 +76,8 @@ Keep these separate so each can be tested:
 3. `xray-formats`: binary asset codecs.
 4. `xray-scripting`: LuaJIT and X-Ray/Anomaly script API.
 5. `xray-engine`: gameplay behavior and runtime orchestration.
-6. `xray-render-dx12`: primary rendering backend.\n7. `xray-render-dx11`: additional rendering backend.
+6. `xray-render-dx12`: primary rendering backend.
+7. `xray-render-dx11`: additional rendering backend.
 
 ## Migration sequence and acceptance gates
 
@@ -153,7 +154,8 @@ This list is the compatibility target, not proof that any of these mods currentl
 - [x] Decisions recorded: DX12 primary + DX11 additional, LuaJIT 5.1, Anomaly 1.5.3 baseline.
 - [x] Supplied workspace structure and renderer/script gaps audited.
 - [ ] Windows baseline build/test recorded.
-- [ ] DX12 primary backend validated on Windows.\n- [ ] DX11 additional device/swap-chain backend implemented and tested.
+- [ ] DX12 primary backend validated on Windows.
+- [ ] DX11 additional device/swap-chain backend implemented and tested.
 - [ ] Renderer-neutral API extracted.
 - [ ] Engine migrated off DX12-specific types.
 - [ ] LuaJIT VM and Anomaly API implemented.
