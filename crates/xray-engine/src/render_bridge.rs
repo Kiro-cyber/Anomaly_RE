@@ -654,8 +654,22 @@ impl RenderBridge {
             }
             let mut handles = renderer.create_level_mesh_page(vertices, indices, ranges)?.into_iter();
             for &(visual, has_fastpath) in visuals {
-                let mesh_handle = handles.next().expect("one range per visual");
-                let fastpath_handle = has_fastpath.then(|| handles.next().expect("one range per fastpath"));
+                let mesh_handle = handles.next().ok_or_else(|| {
+                    windows::core::Error::new(
+                        windows::core::HRESULT(0x80004005u32 as i32),
+                        "mesh page returned fewer ranges than requested visuals",
+                    )
+                })?;
+                let fastpath_handle = if has_fastpath {
+                    Some(handles.next().ok_or_else(|| {
+                        windows::core::Error::new(
+                            windows::core::HRESULT(0x80004005u32 as i32),
+                            "mesh page returned no fastpath range for a visual",
+                        )
+                    })?)
+                } else {
+                    None
+                };
 
                 let shader = visual.shader.as_ref();
                 let ((albedo_tex, normal_tex, material_tex), surface, hemisphere_map, forward) = *world_materials
@@ -1711,7 +1725,12 @@ impl RenderBridge {
             self.csm_atlas.update_plan(plan)?;
             if let Some(cmd) = renderer.current_cmd_list.clone() {
                 self.csm_atlas.begin_atlas_pass(&cmd);
-                let plan = self.csm_atlas.plan.as_ref().unwrap();
+                let plan = self.csm_atlas.plan.as_ref().ok_or_else(|| {
+                    windows::core::Error::new(
+                        windows::core::HRESULT(0x80004005u32 as i32),
+                        "CSM atlas plan missing after update",
+                    )
+                })?;
                 let mut shadow_draws = Vec::new();
                 for (cascade_idx, slot) in plan.slots.iter().enumerate() {
                     shadow_draws.clear();
