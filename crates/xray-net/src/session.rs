@@ -227,6 +227,7 @@ impl HostSession {
             .is_some_and(|peer| session_timed_out(peer.last_seen, Instant::now()))
         {
             self.peer = None;
+            self.incoming_level_notices.clear();
         }
 
         Ok(deltas)
