@@ -210,6 +210,24 @@ mod tests {
     }
 
     #[test]
+    fn rejects_non_finite_skinned_mesh_material_color() {
+        let frame = FrameSubmit {
+            skinned_meshes: vec![xray_render_api::SkinnedMeshPacket {
+                mesh: MeshPacket {
+                    material: Some(xray_render_api::MaterialDesc {
+                        base_color: [1.0, f32::NAN, 1.0, 1.0],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(validate_frame(&frame).unwrap_err().to_string().contains("material"));
+    }
+
+    #[test]
     fn rejects_non_finite_clear_color() {
         let frame = FrameSubmit {
             clear_color: [0.0, f32::NAN, 0.0, 1.0],
