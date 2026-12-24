@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Error, HRESULT, Result as WinResult, s};
 
-use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry};
+use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, matrices_are_finite};
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
 fn failure() -> Error {
@@ -722,6 +722,9 @@ impl GeometryState {
         if matrices.is_empty() {
             self.transforms = None;
             return Ok(());
+        }
+        if !matrices_are_finite(matrices) {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
         }
         let bytes = unsafe {
             std::slice::from_raw_parts(
