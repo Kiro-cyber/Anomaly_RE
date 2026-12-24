@@ -2886,7 +2886,10 @@ impl InventoryManager {
         cam_forward: [f32; 3],
         alife: Option<&AlifeManager>,
     ) -> Option<UseTarget> {
-        let mgr = alife?;
+        let Some(mgr) = alife else {
+            self.hover_target = None;
+            return None;
+        };
         if cam_pos.iter().any(|value| !value.is_finite())
             || cam_forward.iter().any(|value| !value.is_finite())
         {
@@ -3975,6 +3978,22 @@ mod tests {
             dirty_net_sync: false,
             source_scop: None,
         }
+    }
+
+    #[test]
+    fn target_scan_clears_stale_pickup_when_alife_world_is_unavailable() {
+        let mut inventory = InventoryManager::new();
+        inventory.hover_target = Some(UseTarget::Pickup {
+            entity_id: 44,
+            section: "medkit_army".to_string(),
+            display_name: "Medkit".to_string(),
+            distance_m: 1.0,
+        });
+
+        assert!(inventory.scan_use_target([0.0; 3], [0.0, 0.0, 1.0], None).is_none());
+        assert!(inventory.hover_target.is_none());
+        assert!(!inventory.interact_with_target(None, None));
+        assert!(inventory.items.is_empty());
     }
 
     #[test]
