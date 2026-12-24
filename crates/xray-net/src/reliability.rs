@@ -71,28 +71,34 @@ impl ReliabilityTracker {
     }
 
     /// Records an incoming packet's sequence number and updates local ACK information.
-    pub fn on_packet_received(&mut self, sequence: u32) {
-        if self.received_sequences.is_empty() {
-            self.received_sequences.push_back(sequence);
-            return;
-        }
+    /// Returns true only for a new sequence inside the 64-packet receive window.
+    pub fn record_received_packet(&mut self, sequence: u32) -> bool {
+        let Some(&highest) = self.received_sequences.front() else {
+            self.received_sequences.push_front(sequence);
+            return true;
+        };
 
-        let highest = *self.received_sequences.front().unwrap();
-
-        // Sequence numbers use modular wrapping arithmetic.
+        // Sequence numbers use modular wrapping arithmetic. A signed modular
+        // difference keeps the comparison correct across u32 rollover.
         let diff = sequence.wrapping_sub(highest) as i32;
         if diff > 0 {
-            // New highest sequence number received.
             self.received_sequences.push_front(sequence);
             if self.received_sequences.len() > 64 {
                 self.received_sequences.pop_back();
             }
-        } else if diff < 0 && diff > -64 {
-            // Older sequence within window; insert if not already present.
-            if !self.received_sequences.contains(&sequence) {
-                self.received_sequences.push_back(sequence);
-            }
+            true
+        } else if diff < 0 && diff > -64 && !self.received_sequences.contains(&sequence) {
+            self.received_sequences.push_back(sequence);
+            true
+        } else {
+            // Reject duplicates and packets older than the receive window.
+            false
         }
+    }
+
+    /// Compatibility wrapper for callers that only need ACK tracking.
+    pub fn on_packet_received(&mut self, sequence: u32) {
+        let _ = self.record_received_packet(sequence);
     }
 
     /// Whether at least one incoming sequence has been observed; ACK zero is otherwise ambiguous.
@@ -214,6 +220,23 @@ mod tests {
         assert_eq!(tracker.next_sequence(), 0);
         assert_eq!(tracker.next_sequence(), 1);
         assert_eq!(tracker.next_sequence(), 2);
+    }
+
+    #[test]
+    fn receive_window_rejects_duplicate_and_stale_sequences_across_wrap() {
+        let mut tracker = ReliabilityTracker::new();
+        assert!(tracker.record_received_packet(u32::MAX - 1));
+        assert!(tracker.record_received_packet(u32::MAX));
+        assert!(tracker.record_received_packet(0));
+        assert!(!tracker.record_received_packet(u32::MAX));
+        assert!(tracker.record_received_packet(u32::MAX - 1));
+        assert_eq!(tracker.generate_ack().0, 0);
+
+        let mut stale = ReliabilityTracker::new();
+        assert!(stale.record_received_packet(100));
+        assert!(stale.record_received_packet(165));
+        assert!(!stale.record_received_packet(100));
+        assert_eq!(stale.generate_ack().0, 165);
     }
 
     #[test]
