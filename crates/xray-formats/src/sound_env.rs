@@ -1001,3 +1001,19 @@ mod tests {
         assert_eq!(meta.tags, vec![("TITLE".to_string(), "Campfire Guitar".to_string())]);
     }
 }
+
+
+#[cfg(test)]
+mod sound_geometry_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_finite_sound_occlusion_geometry() {
+        let polygon = SomPolygon {
+            verts: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, f32::INFINITY]],
+            two_sided: false,
+            occ: 0.5,
+        };
+        assert!(SoundOcclusionMesh::from_polygons(0, vec![polygon]).is_err());
+    }
+}
