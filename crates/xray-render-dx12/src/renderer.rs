@@ -338,6 +338,9 @@ impl Dx12Renderer {
         // The command list has left the recording slot. Never leave the renderer
         // falsely marked in-frame if Close/Execute/Signal fails below.
         self.in_frame = false;
+        // A failed render pass may skip ui_flush; never carry its queued widgets
+        // into the next frame after this command list is closed.
+        self.ui_canvas.clear();
 
         // Transition backbuffer from RENDER_TARGET to PRESENT
         let backbuffer = self
