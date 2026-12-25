@@ -19,7 +19,7 @@ fn failure() -> Error {
 }
 
 /// 80-byte GPU particle instance layout (5 float4s, aligned to 16 bytes)
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GpuParticleInstance {
     pub position: [f32; 3],
@@ -35,6 +35,57 @@ pub struct GpuParticleInstance {
 }
 
 const _: () = assert!(std::mem::size_of::<GpuParticleInstance>() == 80);
+
+const _: () = assert!(std::mem::align_of::<GpuParticleInstance>() == 16);
+
+pub fn valid_particle_instances(instances: &[GpuParticleInstance]) -> bool {
+    instances.iter().all(|particle| {
+        particle.position.iter().all(|value| value.is_finite())
+            && particle.rotation.is_finite()
+            && particle.size.iter().all(|value| value.is_finite() && *value >= 0.0)
+            && particle.uv_min.iter().chain(particle.uv_max.iter()).all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            && (0..2).all(|axis| particle.uv_min[axis] <= particle.uv_max[axis])
+            && particle.color.iter().all(|value| value.is_finite())
+            && particle.blend_mode <= 1
+    })
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn particle_upload_validation_rejects_invalid_geometry_color_and_blend_mode() {
+        let valid = GpuParticleInstance::default();
+        assert!(valid_particle_instances(&[valid]));
+
+        let mut invalid = valid;
+        invalid.position[1] = f32::NAN;
+        assert!(!valid_particle_instances(&[invalid]));
+
+        invalid = valid;
+        invalid.size[0] = -1.0;
+        assert!(!valid_particle_instances(&[invalid]));
+
+        invalid = valid;
+        invalid.uv_max[0] = f32::INFINITY;
+        assert!(!valid_particle_instances(&[invalid]));
+
+        invalid = valid;
+        invalid.uv_min[0] = 0.8;
+        invalid.uv_max[0] = 0.2;
+        assert!(!valid_particle_instances(&[invalid]));
+
+        invalid = valid;
+        invalid.color[3] = f32::NAN;
+        assert!(!valid_particle_instances(&[invalid]));
+
+        invalid = valid;
+        invalid.blend_mode = 2;
+        assert!(!valid_particle_instances(&[invalid]));
+    }
+}
+
 
 impl Default for GpuParticleInstance {
     fn default() -> Self {
