@@ -20,6 +20,17 @@ fn failure() -> Error {
     Error::from_hresult(HRESULT(0x80004005u32 as i32))
 }
 
+fn valid_rain_upload_data(drops: &[GpuRainDrop], active_count: usize, capacity: usize) -> bool {
+    active_count <= capacity
+        && active_count <= drops.len()
+        && drops[..active_count].iter().all(|drop| {
+            drop.position.iter().chain(drop.direction.iter()).all(|value| value.is_finite())
+                && drop.length.is_finite()
+                && drop.alpha.is_finite()
+                && drop.width.is_finite()
+        })
+}
+
 pub const DEFAULT_MAX_RAIN_DROPS: usize = 2500;
 pub const RAIN_SOURCE_RADIUS: f32 = 15.0;
 pub const RAIN_SOURCE_HEIGHT: f32 = 20.0;
@@ -478,6 +489,9 @@ impl RainManager {
     /// Upload an immutable per-submission snapshot of active raindrops.
     /// The caller must drain and retain all returned resources until their GPU fences complete.
     pub fn upload(&mut self, device: &ID3D12Device) -> WinResult<u64> {
+        if !valid_rain_upload_data(&self.drops, self.active_count as usize, self.max_capacity) {
+            return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
         let size = self.max_capacity
             .checked_mul(std::mem::size_of::<GpuRainDrop>())
             .and_then(|bytes| u64::try_from(bytes).ok())
@@ -561,6 +575,22 @@ impl RainManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rain_upload_rejects_non_finite_active_drops_and_invalid_counts() {
+        let drops = [GpuRainDrop::default(), GpuRainDrop::default()];
+        assert!(valid_rain_upload_data(&drops, 2, 2));
+        assert!(valid_rain_upload_data(&drops, 1, 2));
+        assert!(!valid_rain_upload_data(&drops, 3, 2));
+        assert!(!valid_rain_upload_data(&drops, 3, 3));
+
+        let mut invalid = drops;
+        invalid[1].position[2] = f32::INFINITY;
+        assert!(!valid_rain_upload_data(&invalid, 2, 2));
+        invalid[1] = GpuRainDrop::default();
+        invalid[1].alpha = f32::NAN;
+        assert!(!valid_rain_upload_data(&invalid, 2, 2));
+    }
 
     #[test]
     fn test_rain_structures_size_and_alignment() {
