@@ -47,6 +47,9 @@ pub struct GpuLight {
     pub attenuation: [f32; 2],
 }
 
+const _: () = assert!(std::mem::size_of::<GpuLight>() == 64);
+const _: () = assert!(std::mem::align_of::<GpuLight>() == 16);
+
 impl Default for GpuLight {
     fn default() -> Self {
         Self {
@@ -344,6 +347,13 @@ impl LightManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_light_layout_matches_the_64_byte_hlsl_structured_buffer_stride() {
+        assert_eq!(std::mem::size_of::<GpuLight>(), 64);
+        assert_eq!(std::mem::align_of::<GpuLight>(), 16);
+        assert_eq!(GpuLight::as_bytes(&[GpuLight::default()]).len(), 64);
+    }
 
     #[test]
     fn directional_dynamic_lights_are_rejected_until_gpu_shader_supports_them() {
