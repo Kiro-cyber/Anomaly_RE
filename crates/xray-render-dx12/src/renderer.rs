@@ -73,6 +73,11 @@ pub struct RenderStats {
 }
 
 /// Unified DirectX 12 Renderer instance
+fn close_frame_recording(in_frame: &mut bool, ui_canvas: &mut crate::ui_canvas::UiCanvas) {
+    *in_frame = false;
+    ui_canvas.clear();
+}
+
 pub struct Dx12Renderer {
     pub device_ctx: Dx12DeviceContext,
     pub swapchain: Option<SwapChainManager>,
@@ -323,24 +328,24 @@ impl Dx12Renderer {
 
     /// End frame: transitions backbuffer to Present, executes commands, presents swapchain, and signals fence
     pub fn end_frame(&mut self, vsync: bool) -> WinResult<()> {
-        if self.swapchain.is_none() {
-            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
-        }
-        let next_frame_index = checked_next_counter(self.frame_index)
-            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         if !self.in_frame {
             return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
         }
         let cmd = match self.current_cmd_list.take() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                close_frame_recording(&mut self.in_frame, &mut self.ui_canvas);
+                return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+            }
         };
-        // The command list has left the recording slot. Never leave the renderer
-        // falsely marked in-frame if Close/Execute/Signal fails below.
-        self.in_frame = false;
-        // A failed render pass may skip ui_flush; never carry its queued widgets
-        // into the next frame after this command list is closed.
-        self.ui_canvas.clear();
+        // Close the recording state before any fallible swapchain/counter work.
+        // An early return must not leave the renderer permanently in-frame.
+        close_frame_recording(&mut self.in_frame, &mut self.ui_canvas);
+        if self.swapchain.is_none() {
+            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+        }
+        let next_frame_index = checked_next_counter(self.frame_index)
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
 
         // Transition backbuffer from RENDER_TARGET to PRESENT
         let backbuffer = self
@@ -2395,6 +2400,16 @@ mod fence_wait_tests {
         assert!(fence_wait_succeeded(WAIT_OBJECT_0));
         assert!(!fence_wait_succeeded(WAIT_FAILED));
         assert!(!fence_wait_succeeded(WAIT_TIMEOUT));
+    }
+
+    #[test]
+    fn closing_frame_recording_clears_state_and_unflushed_ui() {
+        let mut in_frame = true;
+        let mut canvas = crate::ui_canvas::UiCanvas::new();
+        canvas.fill_rect([0.0, 0.0, 10.0, 10.0], [1.0; 4]);
+        close_frame_recording(&mut in_frame, &mut canvas);
+        assert!(!in_frame);
+        assert!(canvas.is_empty());
     }
 
     #[test]
