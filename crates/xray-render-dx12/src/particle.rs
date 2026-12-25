@@ -38,6 +38,12 @@ const _: () = assert!(std::mem::size_of::<GpuParticleInstance>() == 80);
 
 const _: () = assert!(std::mem::align_of::<GpuParticleInstance>() == 16);
 
+/// The shader computes each byte offset in a 32-bit unsigned integer.
+/// Keep the final 80-byte record address representable before dispatch.
+pub fn valid_particle_instance_count(count: usize) -> bool {
+    count <= (u32::MAX as usize / std::mem::size_of::<GpuParticleInstance>())
+}
+
 pub fn valid_particle_instances(instances: &[GpuParticleInstance]) -> bool {
     instances.iter().all(|particle| {
         particle.position.iter().all(|value| value.is_finite())
@@ -53,6 +59,13 @@ pub fn valid_particle_instances(instances: &[GpuParticleInstance]) -> bool {
 #[cfg(test)]
 mod validation_tests {
     use super::*;
+
+    #[test]
+    fn particle_instance_count_keeps_shader_byte_offsets_in_u32_range() {
+        let max = u32::MAX as usize / std::mem::size_of::<GpuParticleInstance>();
+        assert!(valid_particle_instance_count(max));
+        assert!(!valid_particle_instance_count(max + 1));
+    }
 
     #[test]
     fn particle_upload_validation_rejects_invalid_geometry_color_and_blend_mode() {
