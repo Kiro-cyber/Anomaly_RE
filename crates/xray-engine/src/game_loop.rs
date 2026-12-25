@@ -1735,7 +1735,6 @@ mod actor_spawn_sanitization_tests {
 }
 
 #[cfg(test)]
-#[cfg(test)]
 mod actor_vital_sanitization_tests {
     use super::finite_unit_interval;
 
