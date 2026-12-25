@@ -596,6 +596,9 @@ impl FrameSubmit {
                 return Err(FrameValidationError("UI text glyphs require a non-empty font atlas path"));
             }
         }
+        if self.texture_uploads.iter().any(|texture| texture.validate().is_err()) {
+            return Err(FrameValidationError("texture upload contains invalid dimensions, mip data, or byte length"));
+        }
         let mut texture_names = std::collections::HashSet::with_capacity(self.texture_uploads.len());
         for texture in &self.texture_uploads {
             texture.validate().map_err(|_| FrameValidationError("texture upload payload is invalid"))?;
@@ -974,6 +977,22 @@ mod tests {
             fn present(&mut self) -> Result<(), Self::Error> { Ok(()) }
         }
         accepts_runtime_backend(&mut Mock);
+    }
+
+    #[test]
+    fn frame_validation_rejects_malformed_texture_uploads_before_backend_dispatch() {
+        let frame = FrameSubmit {
+            texture_uploads: vec![TextureUpload {
+                name: "textures/ui/bad".into(),
+                width: 4,
+                height: 4,
+                mip_levels: 1,
+                format: TextureFormat::Rgba8,
+                pixels: vec![0; 3],
+            }],
+            ..Default::default()
+        };
+        assert!(frame.validate().unwrap_err().0.contains("texture upload"));
     }
 
     #[test]
