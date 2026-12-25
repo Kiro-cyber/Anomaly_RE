@@ -672,6 +672,11 @@ pub fn hud_projection_matrix(hud_fov_factor: f32, aspect: f32, far_plane: f32) -
 
 /// Coordinates HUD projection/FOV zoom, weapon & hand OGF skeletal transforms, firing/reload/holster
 /// state machine, ballistic penetration raycasting, wallmarks, particles, and 3D combat audio.
+#[inline]
+fn finite_non_negative_seconds(value: f32) -> f32 {
+    if value.is_finite() && value > 0.0 { value } else { 0.0 }
+}
+
 pub struct HudWeaponController {
     pub base_world_fov_deg: f32,
     pub base_hud_fov_factor: f32,
@@ -1791,7 +1796,8 @@ impl HudWeaponController {
         alife: Option<&mut AlifeManager>,
         audio: Option<&mut AudioManager>,
     ) -> Option<ShotReport> {
-        let dt = dt_sec.max(0.0);
+        let dt = finite_non_negative_seconds(dt_sec);
+        let elapsed_sec = finite_non_negative_seconds(elapsed_sec);
         self.sway_time_sec += dt;
         self.fire_cooldown_sec = (self.fire_cooldown_sec - dt).max(0.0);
         self.muzzle_flash_timer_sec = (self.muzzle_flash_timer_sec - dt).max(0.0);
@@ -2643,6 +2649,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("xray_hud_weapon_{tag}_{nonce}"));
         fs::create_dir_all(&dir).expect("create temp test dir");
         TempDirGuard(dir)
+    }
+
+    #[test]
+    fn weapon_timing_rejects_non_finite_and_negative_deltas() {
+        assert_eq!(finite_non_negative_seconds(f32::NAN), 0.0);
+        assert_eq!(finite_non_negative_seconds(f32::INFINITY), 0.0);
+        assert_eq!(finite_non_negative_seconds(f32::NEG_INFINITY), 0.0);
+        assert_eq!(finite_non_negative_seconds(-1.0), 0.0);
+        assert_eq!(finite_non_negative_seconds(0.0), 0.0);
+        assert_eq!(finite_non_negative_seconds(0.25), 0.25);
     }
 
     fn write_gamemtl_blob(materials: &[GameMaterial]) -> Vec<u8> {
