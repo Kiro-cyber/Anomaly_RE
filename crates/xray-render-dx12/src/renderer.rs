@@ -87,6 +87,7 @@ pub struct Dx12Renderer {
     pub height: u32,
     pub in_frame: bool,
     submission_failed: bool,
+    uploaded_light_count: u32,
     pub current_cmd_list: Option<ID3D12GraphicsCommandList>,
     asset_staging_bytes: Option<u64>,
     pub shadow_map: Option<crate::shadow::DirectionalShadowMap>,
@@ -160,6 +161,7 @@ impl Dx12Renderer {
             height: 0,
             in_frame: false,
             submission_failed: false,
+            uploaded_light_count: 0,
             current_cmd_list: None,
             asset_staging_bytes: None,
             shadow_map: None,
@@ -929,7 +931,11 @@ impl Dx12Renderer {
 
     /// Update dynamic light structured buffer
     pub fn update_lights(&mut self, lights: &[crate::lighting::GpuLight]) -> WinResult<()> {
-        self.geometry.update_lights(&self.device_ctx.device, lights)
+        let count = u32::try_from(lights.len())
+            .map_err(|_| windows::core::Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
+        self.geometry.update_lights(&self.device_ctx.device, lights)?;
+        self.uploaded_light_count = count;
+        Ok(())
     }
 
     /// Record a draw call with dynamic point/spot lights evaluated
@@ -953,7 +959,7 @@ impl Dx12Renderer {
         let push_constants = crate::geometry::PushDrawConstants {
             albedo_index: albedo_index.map(|i| i.0).unwrap_or(u32::MAX),
             transform_index,
-            custom_param2: num_lights,
+            custom_param2: num_lights.min(self.uploaded_light_count),
             ..Default::default()
         };
         self.geometry.draw(
@@ -1008,7 +1014,7 @@ impl Dx12Renderer {
         let push_constants = crate::geometry::PushDrawConstants {
             albedo_index: albedo_index.map(|i| i.0).unwrap_or(u32::MAX),
             transform_index,
-            custom_param2: num_lights,
+            custom_param2: num_lights.min(self.uploaded_light_count),
             custom_param3: alpha_ref.map_or(u32::MAX, u32::from),
             ..Default::default()
         };
