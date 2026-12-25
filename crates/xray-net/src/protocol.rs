@@ -213,7 +213,10 @@ impl ConnectResponse {
         if data.len() < 11 {
             return Err("connect response truncated");
         }
-        let accepted = data[0] != 0;
+        if data[0] > 1 {
+            return Err("connect response has an invalid accepted flag");
+        }
+        let accepted = data[0] == 1;
         let assigned_slot = data[1];
         let session_id = u64::from_le_bytes([
             data[2], data[3], data[4], data[5],
@@ -375,6 +378,21 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn connect_response_rejects_noncanonical_boolean_flags() {
+        let mut bytes = vec![2, 0];
+        bytes.extend_from_slice(&7u64.to_le_bytes());
+        bytes.push(60);
+        assert_eq!(
+            ConnectResponse::read_from(&bytes),
+            Err("connect response has an invalid accepted flag")
+        );
+        bytes[0] = 1;
+        assert!(ConnectResponse::read_from(&bytes).unwrap().accepted);
+        bytes[0] = 0;
+        assert!(!ConnectResponse::read_from(&bytes).unwrap().accepted);
+    }
+
     fn test_connect_response_roundtrip() {
         let resp = ConnectResponse {
             accepted: true,
