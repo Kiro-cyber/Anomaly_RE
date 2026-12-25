@@ -232,20 +232,32 @@ fn valid_shader_bytecode(bytes: &[u8]) -> bool {
     }
     let declared_size = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
     let part_count = u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize;
-    if declared_size != bytes.len()
-        || part_count == 0
-        || 32usize.checked_add(part_count.saturating_mul(4)).map_or(true, |end| end > bytes.len())
-    {
+    let Some(offset_table_size) = part_count.checked_mul(4) else { return false; };
+    let Some(table_end) = 32usize.checked_add(offset_table_size) else { return false; };
+    if declared_size != bytes.len() || part_count == 0 || table_end > bytes.len() {
         return false;
     }
-    (0..part_count).all(|index| {
+
+    let mut chunk_ranges = Vec::with_capacity(part_count);
+    for index in 0..part_count {
         let offset_pos = 32 + index * 4;
         let offset = u32::from_le_bytes(bytes[offset_pos..offset_pos + 4].try_into().unwrap()) as usize;
+        // DXBC chunks must begin after the complete offset table and may not alias
+        // the container header/table or overlap another chunk.
+        if offset < table_end || !offset.is_multiple_of(4) {
+            return false;
+        }
         let Some(header_end) = offset.checked_add(8) else { return false; };
         if header_end > bytes.len() { return false; }
         let chunk_size = u32::from_le_bytes(bytes[offset + 4..header_end].try_into().unwrap()) as usize;
-        header_end.checked_add(chunk_size).is_some_and(|end| end <= bytes.len())
-    })
+        let Some(chunk_end) = header_end.checked_add(chunk_size) else { return false; };
+        if chunk_end > bytes.len() {
+            return false;
+        }
+        chunk_ranges.push(offset..chunk_end);
+    }
+    chunk_ranges.sort_unstable_by_key(|range| range.start);
+    chunk_ranges.windows(2).all(|pair| pair[0].end <= pair[1].start)
 }
 
 /// Thread-safe in-memory and disk shader bytecode cache
@@ -356,6 +368,21 @@ mod tests {
         assert!(valid_shader_bytecode(&container));
         container[40..44].copy_from_slice(&100u32.to_le_bytes());
         assert!(!valid_shader_bytecode(&container));
+
+        // A chunk may not alias the DXBC header/offset table.
+        container[40..44].copy_from_slice(&0u32.to_le_bytes());
+        assert!(!valid_shader_bytecode(&container));
+
+        // Distinct chunk entries may not overlap one another.
+        let mut overlapping = vec![0u8; 56];
+        overlapping[..4].copy_from_slice(b"DXBC");
+        overlapping[24..28].copy_from_slice(&56u32.to_le_bytes());
+        overlapping[28..32].copy_from_slice(&2u32.to_le_bytes());
+        overlapping[32..36].copy_from_slice(&40u32.to_le_bytes());
+        overlapping[36..40].copy_from_slice(&48u32.to_le_bytes());
+        overlapping[44..48].copy_from_slice(&8u32.to_le_bytes());
+        overlapping[52..56].copy_from_slice(&0u32.to_le_bytes());
+        assert!(!valid_shader_bytecode(&overlapping));
     }
 
     #[test]
