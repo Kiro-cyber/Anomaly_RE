@@ -634,8 +634,20 @@ impl EngineWindow {
 }
 
 fn raw_menu_target((x, y): (f32, f32), (dx, dy): (f32, f32), [width, height]: [u32; 2]) -> Option<POINT> {
-    ((0.0..width as f32).contains(&x) && (0.0..height as f32).contains(&y))
-        .then_some(POINT { x: (x + dx).round() as i32, y: (y + dy).round() as i32 })
+    if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite()
+        || !(0.0..width as f32).contains(&x) || !(0.0..height as f32).contains(&y)
+    {
+        return None;
+    }
+    let target_x = x + dx;
+    let target_y = y + dy;
+    if !target_x.is_finite() || !target_y.is_finite()
+        || target_x < i32::MIN as f32 || target_x > i32::MAX as f32
+        || target_y < i32::MIN as f32 || target_y > i32::MAX as f32
+    {
+        return None;
+    }
+    Some(POINT { x: target_x.round() as i32, y: target_y.round() as i32 })
 }
 
 #[cfg(test)]
@@ -651,6 +663,9 @@ fn raw_menu_moves_one_pixel_per_count_and_can_leave_the_client() {
     assert_eq!(raw_menu_target((1020.0, 30.0), (20.0, 0.0), size), Some(POINT { x: 1040, y: 30 }));
     assert!(raw_menu_target((1040.0, 30.0), (20.0, 0.0), size).is_none());
     assert_eq!(raw_menu_target(start, (0.0, 0.0), size), Some(POINT { x: 100, y: 150 }));
+    assert_eq!(raw_menu_target(start, (f32::NAN, 0.0), size), None);
+    assert_eq!(raw_menu_target(start, (f32::INFINITY, 0.0), size), None);
+    assert_eq!(raw_menu_target(start, (f32::MAX, 0.0), size), None);
 }
 
 impl Drop for EngineWindow {
