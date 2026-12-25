@@ -45,6 +45,11 @@ fn fence_wait_succeeded(result: WAIT_EVENT) -> bool {
     result == WAIT_OBJECT_0
 }
 
+#[inline]
+fn frame_recording_allowed(in_frame: bool, staging_upload: bool, submission_failed: bool) -> bool {
+    !in_frame && !staging_upload && !submission_failed
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceState {
@@ -81,6 +86,7 @@ pub struct Dx12Renderer {
     pub width: u32,
     pub height: u32,
     pub in_frame: bool,
+    submission_failed: bool,
     pub current_cmd_list: Option<ID3D12GraphicsCommandList>,
     asset_staging_bytes: Option<u64>,
     pub shadow_map: Option<crate::shadow::DirectionalShadowMap>,
@@ -153,6 +159,7 @@ impl Dx12Renderer {
             width: 0,
             height: 0,
             in_frame: false,
+            submission_failed: false,
             current_cmd_list: None,
             asset_staging_bytes: None,
             shadow_map: None,
@@ -231,7 +238,9 @@ impl Dx12Renderer {
 
     /// Begin frame recording: resets command allocator and transitions backbuffer to RenderTarget
     pub fn begin_frame(&mut self) -> WinResult<&ID3D12GraphicsCommandList> {
-        if self.swapchain.is_none() || self.in_frame || self.asset_staging_bytes.is_some() {
+        if self.swapchain.is_none()
+            || !frame_recording_allowed(self.in_frame, self.asset_staging_bytes.is_some(), self.submission_failed)
+        {
             return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
         }
         self.swapchain
@@ -313,10 +322,16 @@ impl Dx12Renderer {
         }
         let next_frame_index = checked_next_counter(self.frame_index)
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        if !self.in_frame {
+            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+        }
         let cmd = match self.current_cmd_list.take() {
             Some(c) => c,
             None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
         };
+        // The command list has left the recording slot. Never leave the renderer
+        // falsely marked in-frame if Close/Execute/Signal fails below.
+        self.in_frame = false;
 
         // Transition backbuffer from RENDER_TARGET to PRESENT
         let backbuffer = self
@@ -339,9 +354,13 @@ impl Dx12Renderer {
         unsafe {
             cmd.ResourceBarrier(&[barrier]);
         }
-        self.submit_command_list(cmd)?;
+        if let Err(error) = self.submit_command_list(cmd) {
+            // A failed submission cannot safely reuse this frame allocator: the
+            // queue may have executed commands even when its fence Signal failed.
+            self.submission_failed = true;
+            return Err(error);
+        }
         self.frame_index = next_frame_index;
-        self.in_frame = false;
         // Submission is tracked before Present: failure must not release live buffers.
         self.swapchain
             .as_ref()
@@ -2351,5 +2370,13 @@ mod fence_wait_tests {
         assert!(fence_wait_succeeded(WAIT_OBJECT_0));
         assert!(!fence_wait_succeeded(WAIT_FAILED));
         assert!(!fence_wait_succeeded(WAIT_TIMEOUT));
+    }
+
+    #[test]
+    fn failed_submission_closes_recording_but_blocks_allocator_reuse() {
+        assert!(frame_recording_allowed(false, false, false));
+        assert!(!frame_recording_allowed(true, false, false));
+        assert!(!frame_recording_allowed(false, true, false));
+        assert!(!frame_recording_allowed(false, false, true));
     }
 }
