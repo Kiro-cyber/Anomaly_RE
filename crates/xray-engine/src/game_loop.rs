@@ -1745,6 +1745,28 @@ mod actor_vital_sanitization_tests {
         assert_eq!(finite_unit_interval(-1.0, 0.5), 0.0);
         assert_eq!(finite_unit_interval(2.0, 0.5), 1.0);
     }
+
+    #[test]
+    fn attach_alife_sanitizes_authoritative_and_inventory_actor_vitals() {
+        let mut runtime = super::EngineRuntime::new(super::EngineConfig::default(), false).unwrap();
+        let mut alife = super::AlifeManager::default();
+        alife.actor_stats.health = f32::NAN;
+        alife.actor_stats.stamina = f32::INFINITY;
+        alife.actor_stats.bleeding = -1.0;
+        alife.actor_stats.radiation = 2.0;
+
+        runtime.attach_alife(alife);
+
+        let expected = (1.0, 1.0, 0.0, 1.0);
+        let inventory = &runtime.inventory.actor_stats;
+        let authoritative = &runtime.alife.as_ref().unwrap().actor_stats;
+        for stats in [inventory, authoritative] {
+            assert_eq!(stats.health, expected.0);
+            assert_eq!(stats.stamina, expected.1);
+            assert_eq!(stats.bleeding, expected.2);
+            assert_eq!(stats.radiation, expected.3);
+        }
+    }
 }
 
 mod render_frame_recovery_tests {
