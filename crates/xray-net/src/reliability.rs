@@ -64,10 +64,14 @@ impl ReliabilityTracker {
     }
 
     /// Registers a packet queued as reliable so it can be tracked for ACKs and resends.
-    pub fn queue_reliable(&mut self, sequence: u32, payload: Vec<u8>) -> bool {
-        // Keep the bound inside the mutation API as well as at network call
-        // sites: tests, future transports, and external callers must not be
-        // able to bypass the per-peer memory limit.
+    /// Registers a reliable packet while preserving the original unit-returning API.
+    /// Over-limit requests are rejected without growing the queue.
+    pub fn queue_reliable(&mut self, sequence: u32, payload: Vec<u8>) {
+        let _ = self.try_queue_reliable(sequence, payload);
+    }
+
+    /// Fallible variant for transports that need to observe queue saturation.
+    pub fn try_queue_reliable(&mut self, sequence: u32, payload: Vec<u8>) -> bool {
         if !self.can_queue_reliable() {
             return false;
         }
@@ -289,7 +293,7 @@ mod tests {
         assert!(tracker.collect_resends().is_empty());
         assert!(tracker.is_exhausted());
         assert_eq!(tracker.pending_reliable_count(), 0);
-        assert!(!tracker.queue_reliable(2, vec![4, 5, 6]));
+        assert!(!tracker.try_queue_reliable(2, vec![4, 5, 6]));
         assert_eq!(tracker.pending_reliable_count(), 0);
     }
 
@@ -298,11 +302,11 @@ mod tests {
         let mut tracker = ReliabilityTracker::new();
         for sequence in 0..MAX_PENDING_RELIABLE {
             assert!(tracker.can_queue_reliable());
-            assert!(tracker.queue_reliable(sequence as u32, vec![0; 1400]));
+            assert!(tracker.try_queue_reliable(sequence as u32, vec![0; 1400]));
         }
         assert_eq!(tracker.pending_reliable_count(), MAX_PENDING_RELIABLE);
         assert!(!tracker.can_queue_reliable());
-        assert!(!tracker.queue_reliable(u32::MAX, vec![1; 1400]));
+        assert!(!tracker.try_queue_reliable(u32::MAX, vec![1; 1400]));
         assert_eq!(tracker.pending_reliable_count(), MAX_PENDING_RELIABLE);
     }
 
