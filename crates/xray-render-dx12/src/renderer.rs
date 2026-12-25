@@ -41,7 +41,10 @@ fn checked_next_counter(value: u64) -> Option<u64> {
 
 #[inline]
 fn normalized_dimensions(width: u32, height: u32) -> (u32, u32) {
-    (width.max(1), height.max(1))
+    // D3D12 scissor rectangles use signed 32-bit coordinates. Keep the
+    // renderer dimensions representable before ui_flush casts them to i32.
+    let max_dimension = i32::MAX as u32;
+    (width.clamp(1, max_dimension), height.clamp(1, max_dimension))
 }
 
 #[inline]
@@ -2327,6 +2330,7 @@ mod tests {
         assert_eq!(normalized_dimensions(0, 0), (1, 1));
         assert_eq!(normalized_dimensions(1920, 0), (1920, 1));
         assert_eq!(normalized_dimensions(1280, 720), (1280, 720));
+        assert_eq!(normalized_dimensions(u32::MAX, u32::MAX), (i32::MAX as u32, i32::MAX as u32));
     }
 
     #[test]
