@@ -29,7 +29,10 @@ fn valid_render_viewport(viewport: [u32; 4]) -> bool {
 }
 
 fn valid_upload_sizes(vertex_size: usize, index_size: usize, stride: u32) -> bool {
-    stride != 0 && vertex_size <= u32::MAX as usize && index_size <= u32::MAX as usize
+    stride != 0
+        && vertex_size <= u32::MAX as usize
+        && index_size <= u32::MAX as usize
+        && vertex_size.is_multiple_of(stride as usize)
 }
 
 fn valid_static_mesh_ranges(
@@ -1463,6 +1466,7 @@ mod validation_tests {
     fn rejects_zero_stride_and_oversized_uploads() {
         assert!(!valid_upload_sizes(128, 64, 0));
         assert!(valid_upload_sizes(128, 64, 32));
+        assert!(!valid_upload_sizes(129, 64, 32));
         assert!(valid_upload_sizes(0, 64, 32));
         assert!(valid_upload_sizes(128, 0, 32));
         assert!(!valid_mesh_upload(0, 2, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
