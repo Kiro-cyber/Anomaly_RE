@@ -149,6 +149,10 @@ pub(crate) struct UploadBuffer(pub(crate) ID3D12Resource);
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
+fn bounded_light_count(requested: u32, available: u32) -> u32 {
+    if requested == u32::MAX { requested } else { requested.min(available) }
+}
+
 pub struct PushDrawConstants {
     pub albedo_index: u32,
     pub normal_index: u32,
@@ -630,6 +634,7 @@ pub(crate) struct GeometryState {
     transforms: Option<UploadBuffer>,
     default_transform: Option<UploadBuffer>,
     lights: Option<UploadBuffer>,
+    lights_count: u32,
     default_lights: Option<UploadBuffer>,
     pipeline: Option<GeometryPipeline>,
     recording_resources: Vec<ID3D12Resource>,
@@ -846,13 +851,18 @@ impl GeometryState {
     ) -> WinResult<()> {
         if lights.is_empty() {
             self.lights = None;
+            self.lights_count = 0;
             return Ok(());
         }
         if !lights.iter().all(crate::lighting::GpuLight::is_valid) {
             return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
         }
+        let count = u32::try_from(lights.len())
+            .map_err(|_| Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
         let bytes = crate::lighting::GpuLight::as_bytes(lights);
-        self.lights = Some(UploadBuffer::new(device, bytes)?);
+        let buffer = UploadBuffer::new(device, bytes)?;
+        self.lights = Some(buffer);
+        self.lights_count = count;
         Ok(())
     }
 
@@ -893,7 +903,9 @@ impl GeometryState {
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
-        let push = push_constants.unwrap_or(&default_push);
+        let mut bounded_push = *push_constants.unwrap_or(&default_push);
+        bounded_push.custom_param2 = bounded_light_count(bounded_push.custom_param2, self.lights_count);
+        let push = &bounded_push;
 
         if self.default_transform.is_none() {
             let identity: [[[f32; 4]; 4]; 1] = [[
@@ -992,7 +1004,9 @@ impl GeometryState {
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
-        let push = push_constants.unwrap_or(&default_push);
+        let mut bounded_push = *push_constants.unwrap_or(&default_push);
+        bounded_push.custom_param2 = bounded_light_count(bounded_push.custom_param2, self.lights_count);
+        let push = &bounded_push;
 
         if self.default_transform.is_none() {
             let identity: [[[f32; 4]; 4]; 1] = [[
@@ -1210,7 +1224,9 @@ impl GeometryState {
         let camera = self.camera.as_ref().ok_or_else(failure)?;
         let srv_heap = bindless_heap.unwrap_or(&pipeline.srv_heap);
         let default_push = PushDrawConstants::default();
-        let push = push_constants.unwrap_or(&default_push);
+        let mut bounded_push = *push_constants.unwrap_or(&default_push);
+        bounded_push.custom_param2 = bounded_light_count(bounded_push.custom_param2, self.lights_count);
+        let push = &bounded_push;
 
         if self.default_transform.is_none() {
             let identity: [[[f32; 4]; 4]; 1] = [[
@@ -1508,3 +1524,19 @@ mod validation_tests {
     }
 }
 
+
+
+#[cfg(test)]
+mod light_buffer_bounds_tests {
+    use super::bounded_light_count;
+    #[test]
+    fn draw_light_count_never_exceeds_uploaded_buffer() {
+        assert_eq!(bounded_light_count(32, 3), 3);
+        assert_eq!(bounded_light_count(2, 3), 2);
+        assert_eq!(bounded_light_count(0, 3), 0);
+    }
+    #[test]
+    fn disabled_dynamic_lighting_sentinel_is_preserved() {
+        assert_eq!(bounded_light_count(u32::MAX, 0), u32::MAX);
+    }
+}
