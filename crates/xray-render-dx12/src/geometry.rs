@@ -45,6 +45,7 @@ fn valid_static_mesh_ranges(
             && range.vertices.start <= range.vertices.end
             && range.vertices.end <= vertex_count
             && !range.indices.is_empty()
+            && range.indices.len().is_multiple_of(3)
             && range.indices.start <= range.indices.end
             && range.indices.end <= indices.len()
             && indices[range.indices.clone()]
@@ -64,6 +65,7 @@ fn valid_mesh_upload(vertex_size: usize, index_size: usize, count: u32, format: 
         && index_size != 0
         && vertex_size % stride as usize == 0
         && count != 0
+        && count.is_multiple_of(3)
         && index_size % index_stride == 0
         && count as usize <= index_size / index_stride
 }
@@ -90,6 +92,22 @@ mod upload_validation_tests {
 
     use super::*;
     use crate::geometry_abi::{INDEX_FORMAT_U16, INDEX_FORMAT_U32};
+
+    #[test]
+    fn triangle_list_uploads_reject_incomplete_primitives() {
+        let vertices = vec![0u8; 4 * 44];
+        let indices = [0u16, 1, 2, 3];
+        let index_bytes = unsafe {
+            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), std::mem::size_of_val(&indices))
+        };
+        assert!(valid_mesh_upload_data(&vertices, index_bytes, 3, INDEX_FORMAT_U16, 44));
+        assert!(!valid_mesh_upload_data(&vertices, index_bytes, 4, INDEX_FORMAT_U16, 44));
+
+        let valid = StaticMeshRange { vertices: 0..3, indices: 0..3 };
+        let incomplete = StaticMeshRange { vertices: 0..4, indices: 0..4 };
+        assert!(valid_static_mesh_ranges(4, &indices, &[valid]));
+        assert!(!valid_static_mesh_ranges(4, &indices, &[incomplete]));
+    }
 
     #[test]
     fn typed_hud_vertices_and_indices_are_validated_by_their_actual_stride() {
