@@ -484,6 +484,15 @@ mod tests {
     use super::UiCanvas;
 
     #[test]
+    fn clearing_ui_canvas_discards_unflushed_frame_widgets() {
+        let mut canvas = UiCanvas::new();
+        canvas.fill_rect([1.0, 2.0, 3.0, 4.0], [1.0; 4]);
+        assert_eq!(canvas.len(), 1);
+        canvas.clear();
+        assert!(canvas.is_empty());
+    }
+
+    #[test]
     fn immediate_ui_rejects_overflowing_edges_and_out_of_range_uvs() {
         let mut canvas = UiCanvas::new();
         canvas.fill_rect([f32::MAX, 0.0, f32::MAX, 1.0], [1.0; 4]);
