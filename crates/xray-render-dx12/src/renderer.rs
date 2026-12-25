@@ -31,6 +31,10 @@ use crate::texture::{GpuTexture, TextureRegistry};
 
 const ASSET_STAGING_BUDGET: u64 = 32 * 1024 * 1024;
 
+fn bounded_dynamic_light_count(requested: u32, uploaded: u32) -> u32 {
+    requested.min(uploaded)
+}
+
 fn checked_next_counter(value: u64) -> Option<u64> {
     value.checked_add(1)
 }
@@ -959,7 +963,7 @@ impl Dx12Renderer {
         let push_constants = crate::geometry::PushDrawConstants {
             albedo_index: albedo_index.map(|i| i.0).unwrap_or(u32::MAX),
             transform_index,
-            custom_param2: num_lights.min(self.uploaded_light_count),
+            custom_param2: bounded_dynamic_light_count(num_lights, self.uploaded_light_count),
             ..Default::default()
         };
         self.geometry.draw(
@@ -1014,7 +1018,7 @@ impl Dx12Renderer {
         let push_constants = crate::geometry::PushDrawConstants {
             albedo_index: albedo_index.map(|i| i.0).unwrap_or(u32::MAX),
             transform_index,
-            custom_param2: num_lights.min(self.uploaded_light_count),
+            custom_param2: bounded_dynamic_light_count(num_lights, self.uploaded_light_count),
             custom_param3: alpha_ref.map_or(u32::MAX, u32::from),
             ..Default::default()
         };
@@ -2299,6 +2303,13 @@ impl Drop for Dx12Renderer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dynamic_light_draw_count_is_bounded_by_uploaded_buffer() {
+        assert_eq!(super::bounded_dynamic_light_count(32, 3), 3);
+        assert_eq!(super::bounded_dynamic_light_count(2, 3), 2);
+        assert_eq!(super::bounded_dynamic_light_count(u32::MAX, 0), 0);
+    }
+
     use super::*;
 
     #[test]
