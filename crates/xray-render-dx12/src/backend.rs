@@ -235,52 +235,71 @@ impl RendererBackend for Dx12Backend {
         let skinned_packets = frame.skinned_meshes.iter()
             .map(|packet| packet.skin_cpu().map_err(|error| Dx12BackendError(error.to_string())))
             .collect::<Result<Vec<_>, _>>()?;
-        let packets = frame.static_meshes.iter()
-            .chain(frame.dynamic_meshes.iter())
-            .chain(skinned_packets.iter());
-        let mut transforms = Vec::new();
-        let mut draws = Vec::new();
-        for packet in packets {
-            let (vertices, indices, world) = packet_to_gpu_mesh(packet)?;
-            let key = mesh_cache_key(packet);
-            let handle = if let Some(handle) = self.mesh_cache.get(&key).copied() { handle }
-            else {
-                let handle = self.renderer.create_mesh_u32(&vertices, &indices)?;
-                self.mesh_cache.insert(key, handle);
-                handle
-            };
-            let transform_index = u32::try_from(transforms.len())
-                .map_err(|_| Dx12BackendError("too many mesh transforms in one frame".into()))?;
-            transforms.push(world);
-            let material = if let Some(material) = packet.material.as_ref() {
-                let albedo = material.diffuse_vpath.as_deref().map(|path| {
-                    self.renderer.get_texture(path)
-                        .map(|texture| texture.descriptor_index)
-                        .ok_or_else(|| Dx12BackendError(format!("material '{}' diffuse texture '{}' is not loaded", material.name, path)))
-                }).transpose()?;
-                let normal = material.bump_vpath.as_deref().map(|path| {
-                    self.renderer.get_texture(path)
-                        .map(|texture| texture.descriptor_index)
-                        .ok_or_else(|| Dx12BackendError(format!("material '{}' bump texture '{}' is not loaded", material.name, path)))
-                }).transpose()?;
-                Some((albedo, normal, material.base_color))
-            } else {
-                None
-            };
-            draws.push((handle, transform_index, material));
-        }
-        if !transforms.is_empty() {
-            self.renderer.update_transforms(&transforms)?;
-            for (handle, transform_index, material) in draws {
-                if let Some((albedo, normal, base_color)) = material {
-                    self.renderer.draw_textured_material_mesh_with_transform(
-                        handle, albedo, normal, None, transform_index, base_color,
-                    )?;
+        // Static geometry is immutable and benefits from persistent caching. Dynamic
+        // and CPU-skinned geometry can change every frame, so retain it only through
+        // this submission instead of leaking a new cached GPU mesh for every pose.
+        let packets = frame.static_meshes.iter().map(|packet| (packet, true))
+            .chain(frame.dynamic_meshes.iter().map(|packet| (packet, false)))
+            .chain(skinned_packets.iter().map(|packet| (packet, false)));
+        let mut transient_meshes = Vec::new();
+        let mesh_result: Result<(), Dx12BackendError> = (|| {
+            let mut transforms = Vec::new();
+            let mut draws = Vec::new();
+            for (packet, cache_static) in packets {
+                let (vertices, indices, world) = packet_to_gpu_mesh(packet)?;
+                let handle = if cache_static {
+                    let key = mesh_cache_key(packet);
+                    if let Some(handle) = self.mesh_cache.get(&key).copied() {
+                        handle
+                    } else {
+                        let handle = self.renderer.create_mesh_u32(&vertices, &indices)?;
+                        self.mesh_cache.insert(key, handle);
+                        handle
+                    }
                 } else {
-                    self.renderer.draw_mesh_with_transform(handle, transform_index)?;
+                    let handle = self.renderer.create_mesh_u32(&vertices, &indices)?;
+                    transient_meshes.push(handle);
+                    handle
+                };
+                let transform_index = u32::try_from(transforms.len())
+                    .map_err(|_| Dx12BackendError("too many mesh transforms in one frame".into()))?;
+                transforms.push(world);
+                let material = if let Some(material) = packet.material.as_ref() {
+                    let albedo = material.diffuse_vpath.as_deref().map(|path| {
+                        self.renderer.get_texture(path)
+                            .map(|texture| texture.descriptor_index)
+                            .ok_or_else(|| Dx12BackendError(format!("material '{}' diffuse texture '{}' is not loaded", material.name, path)))
+                    }).transpose()?;
+                    let normal = material.bump_vpath.as_deref().map(|path| {
+                        self.renderer.get_texture(path)
+                            .map(|texture| texture.descriptor_index)
+                            .ok_or_else(|| Dx12BackendError(format!("material '{}' bump texture '{}' is not loaded", material.name, path)))
+                    }).transpose()?;
+                    Some((albedo, normal, material.base_color))
+                } else {
+                    None
+                };
+                draws.push((handle, transform_index, material));
+            }
+            if !transforms.is_empty() {
+                self.renderer.update_transforms(&transforms)?;
+                for (handle, transform_index, material) in draws {
+                    if let Some((albedo, normal, base_color)) = material {
+                        self.renderer.draw_textured_material_mesh_with_transform(
+                            handle, albedo, normal, None, transform_index, base_color,
+                        )?;
+                    } else {
+                        self.renderer.draw_mesh_with_transform(handle, transform_index)?;
+                    }
                 }
             }
+            Ok(())
+        })();
+        // destroy_mesh defers resource release until the submission fence completes.
+        for handle in transient_meshes {
+            self.renderer.destroy_mesh(handle);
         }
+        mesh_result?;
 
         // World-space particle billboards use the renderer's native instanced pipeline.
         let mut particles = Vec::with_capacity(frame.particles.len());
@@ -477,6 +496,21 @@ mod tests {
         assert_eq!(constants.view_proj, camera.view_projection);
         assert_eq!(constants.cam_pos, [4.0, 5.0, 6.0, 1.0]); assert!(constants.is_finite());
     }
+    #[test]
+    fn mesh_cache_key_ignores_per_instance_world_transform() {
+        let mut first = MeshPacket {
+            name: "shared-static".into(),
+            vertices_xyz: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        };
+        let mut second = first.clone();
+        second.world[3][0] = 128.0;
+        assert_eq!(mesh_cache_key(&first), mesh_cache_key(&second));
+        first.uvs.push([0.0, 0.0]);
+        assert_ne!(mesh_cache_key(&first), mesh_cache_key(&second));
+    }
+
     #[test]
     fn mesh_cache_key_distinguishes_normal_and_uv_attribute_streams() {
         let vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
