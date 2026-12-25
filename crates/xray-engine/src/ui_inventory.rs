@@ -2294,6 +2294,20 @@ impl InventoryManager {
         self.items.iter().filter(move |item| item.equipped_slot.is_none() && item.grid_pos == Some(cell))
     }
 
+fn stack_picker_dimensions(w: f32, h: f32, tile_width: f32, tile_height: f32) -> Option<(usize, usize)> {
+    if ![w, h, tile_width, tile_height].iter().all(|value| value.is_finite())
+        || w <= 0.0 || h <= 0.0 || tile_width <= 0.0 || tile_height <= 0.0
+    {
+        return None;
+    }
+    let columns = (w / tile_width).floor();
+    let rows = (h / tile_height).floor();
+    if !columns.is_finite() || !rows.is_finite() || columns < 1.0 || rows < 1.0 {
+        return None;
+    }
+    Some((columns as usize, rows as usize))
+}
+
     fn picker_cells(&self, layout: &InventoryLayout) -> Option<StackPickerCells<'_>> {
         let (cell, scroll) = self.stack_picker?;
         let rect = layout.picker_rect?;
@@ -2310,11 +2324,14 @@ impl InventoryManager {
         let (width, height) = members[0].grid_size;
         let tile_width = (f32::from(width.max(1)) * layout.cell_size).min(w);
         let tile_height = (f32::from(height.max(1)) * layout.cell_size).min(h);
-        let columns = (w / tile_width).floor() as usize;
-        let visible_rows = (h / tile_height).floor() as usize;
+        let Some((columns, visible_rows)) = stack_picker_dimensions(w, h, tile_width, tile_height) else {
+            return None;
+        };
         let max_scroll = members.len().div_ceil(columns).saturating_sub(visible_rows);
-        let cells = members.into_iter().skip(scroll.min(max_scroll) * columns)
-            .take(visible_rows * columns).enumerate().map(|(index, item)| {
+        let start = scroll.min(max_scroll).saturating_mul(columns);
+        let visible_capacity = visible_rows.saturating_mul(columns);
+        let cells = members.into_iter().skip(start)
+            .take(visible_capacity).enumerate().map(|(index, item)| {
                 let left = x + (index % columns) as f32 * tile_width;
                 let top = y + (index / columns) as f32 * tile_height;
                 ([left, top, tile_width, tile_height], item)
@@ -3213,7 +3230,7 @@ impl InventoryManager {
                 if wheel != 0.0 {
                     let max_scroll = picker.max_scroll;
                     if let Some((_, scroll)) = &mut self.stack_picker {
-                        *scroll = if wheel > 0.0 { scroll.saturating_sub(1) } else { (*scroll + 1).min(max_scroll) };
+                        *scroll = if wheel > 0.0 { scroll.saturating_sub(1) } else { scroll.saturating_add(1).min(max_scroll) };
                     }
                     return;
                 }
@@ -4025,6 +4042,16 @@ mod tests {
             dirty_net_sync: false,
             source_scop: None,
         }
+    }
+
+    #[test]
+    fn stack_picker_rejects_zero_non_finite_and_sub_tile_viewports() {
+        assert_eq!(stack_picker_dimensions(100.0, 80.0, 20.0, 20.0), Some((5, 4)));
+        assert_eq!(stack_picker_dimensions(0.0, 80.0, 20.0, 20.0), None);
+        assert_eq!(stack_picker_dimensions(100.0, 0.0, 20.0, 20.0), None);
+        assert_eq!(stack_picker_dimensions(100.0, 80.0, 0.0, 20.0), None);
+        assert_eq!(stack_picker_dimensions(100.0, 80.0, 20.0, f32::NAN), None);
+        assert_eq!(stack_picker_dimensions(10.0, 80.0, 20.0, 20.0), None);
     }
 
     #[test]
