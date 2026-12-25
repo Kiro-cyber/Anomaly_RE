@@ -741,7 +741,7 @@ impl EngineRuntime {
     }
 
     /// Attach an ALife simulation manager and synchronize camera, physics, inventory & weather initial state.
-    pub fn attach_alife(&mut self, alife: AlifeManager) {
+    pub fn attach_alife(&mut self, mut alife: AlifeManager) {
         // Hydrate inventory from ALife entities
         self.inventory
             .hydrate_from_alife(&alife, self.item_grid_index.as_deref());
@@ -750,13 +750,13 @@ impl EngineRuntime {
             self.hud_weapon.active_slot = native.active_slot;
         }
 
+        // Sanitize the authoritative ALife copy before cloning it into inventory:
+        // both systems consume actor vitals before the first simulation tick.
+        alife.actor_stats.health = finite_unit_interval(alife.actor_stats.health, 1.0);
+        alife.actor_stats.stamina = finite_unit_interval(alife.actor_stats.stamina, 1.0);
+        alife.actor_stats.bleeding = finite_unit_interval(alife.actor_stats.bleeding, 0.0);
+        alife.actor_stats.radiation = finite_unit_interval(alife.actor_stats.radiation, 0.0);
         self.inventory.actor_stats = alife.actor_stats.clone();
-        // Sanitize restored ALife vitals immediately; attach_alife can be called
-        // before the first simulation tick, so frame-step validation is too late.
-        self.inventory.actor_stats.health = finite_unit_interval(self.inventory.actor_stats.health, 1.0);
-        self.inventory.actor_stats.stamina = finite_unit_interval(self.inventory.actor_stats.stamina, 1.0);
-        self.inventory.actor_stats.bleeding = finite_unit_interval(self.inventory.actor_stats.bleeding, 0.0);
-        self.inventory.actor_stats.radiation = finite_unit_interval(self.inventory.actor_stats.radiation, 0.0);
         if self.backpack_animations && let Some(vfs) = &self.vfs {
             self.hud_weapon.preload_backpack_sounds(
                 vfs, self.inventory.actor_stats.community_index, &mut self.audio,
