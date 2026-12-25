@@ -64,13 +64,20 @@ impl ReliabilityTracker {
     }
 
     /// Registers a packet queued as reliable so it can be tracked for ACKs and resends.
-    pub fn queue_reliable(&mut self, sequence: u32, payload: Vec<u8>) {
+    pub fn queue_reliable(&mut self, sequence: u32, payload: Vec<u8>) -> bool {
+        // Keep the bound inside the mutation API as well as at network call
+        // sites: tests, future transports, and external callers must not be
+        // able to bypass the per-peer memory limit.
+        if !self.can_queue_reliable() {
+            return false;
+        }
         self.pending_reliable.push_back(PendingPacket {
             sequence,
             payload,
             sent_at: Instant::now(),
             resend_count: 0,
         });
+        true
     }
 
     /// Records an incoming packet's sequence number and updates local ACK information.
@@ -289,10 +296,12 @@ mod tests {
         let mut tracker = ReliabilityTracker::new();
         for sequence in 0..MAX_PENDING_RELIABLE {
             assert!(tracker.can_queue_reliable());
-            tracker.queue_reliable(sequence as u32, vec![0; 1400]);
+            assert!(tracker.queue_reliable(sequence as u32, vec![0; 1400]));
         }
         assert_eq!(tracker.pending_reliable_count(), MAX_PENDING_RELIABLE);
         assert!(!tracker.can_queue_reliable());
+        assert!(!tracker.queue_reliable(u32::MAX, vec![1; 1400]));
+        assert_eq!(tracker.pending_reliable_count(), MAX_PENDING_RELIABLE);
     }
 
     #[test]
