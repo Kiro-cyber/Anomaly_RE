@@ -38,6 +38,12 @@ fn finish_render_frame(
 }
 
 
+fn finite_unit_interval(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value.clamp(0.0, 1.0) }
+    else if fallback.is_finite() { fallback.clamp(0.0, 1.0) }
+    else { 0.0 }
+}
+
 fn finite_actor_spawn_state(position: [f32; 3], angles: [f32; 2], fallback_position: [f32; 3], fallback_angles: [f32; 2]) -> ([f32; 3], [f32; 2]) {
     let position = if position.iter().all(|value| value.is_finite()) { position }
         else if fallback_position.iter().all(|value| value.is_finite()) { fallback_position }
@@ -1198,8 +1204,8 @@ impl EngineRuntime {
             if step_out.completed {
                 self.camera_eye_height = self.physics.active_eye_height();
                 if let Some(mgr) = self.alife.as_ref() {
-                    self.hud.health = mgr.actor_stats.health.clamp(0.0, 1.0);
-                    self.hud.stamina = mgr.actor_stats.stamina.clamp(0.0, 1.0);
+                    self.hud.health = finite_unit_interval(mgr.actor_stats.health, self.inventory.actor_stats.health);
+                    self.hud.stamina = finite_unit_interval(mgr.actor_stats.stamina, self.inventory.actor_stats.stamina);
                 }
                 self.sync_cursor();
             }
@@ -1309,6 +1315,12 @@ impl EngineRuntime {
         let crouch_held = self.hud_weapon.backpack_crouch()
             .unwrap_or((!modal_open || inventory_was_transitioning) && self.input.is_action_down(Action::Crouch));
         let moving_intent = intent[0].abs() > 0.01 || intent[1].abs() > 0.01;
+        // Save/network/script state can be externally mutated; normalize actor vitals before
+        // they participate in movement, damage, HUD, or ALife synchronization.
+        self.inventory.actor_stats.health = finite_unit_interval(self.inventory.actor_stats.health, 1.0);
+        self.inventory.actor_stats.stamina = finite_unit_interval(self.inventory.actor_stats.stamina, 1.0);
+        self.inventory.actor_stats.bleeding = finite_unit_interval(self.inventory.actor_stats.bleeding, 0.0);
+        self.inventory.actor_stats.radiation = finite_unit_interval(self.inventory.actor_stats.radiation, 0.0);
         let sprinting = !modal_open
             && self.input.is_action_down(Action::Sprint)
             && !crouch_held
@@ -1401,7 +1413,7 @@ impl EngineRuntime {
                     physics.velocity,
                 );
                 if let Some(actor) = mgr.host_actor() {
-                    hud.health = actor.health.clamp(0.0, 1.0);
+                    hud.health = finite_unit_interval(actor.health, self.inventory.actor_stats.health);
                 }
                 mgr.step(f_dt);
                 if let Some(session) = net.as_mut() {
@@ -1717,6 +1729,19 @@ mod actor_spawn_sanitization_tests {
 }
 
 #[cfg(test)]
+#[cfg(test)]
+mod actor_vital_sanitization_tests {
+    use super::finite_unit_interval;
+
+    #[test]
+    fn invalid_actor_vitals_use_safe_fallbacks() {
+        assert_eq!(finite_unit_interval(f32::NAN, 0.75), 0.75);
+        assert_eq!(finite_unit_interval(f32::INFINITY, f32::NAN), 0.0);
+        assert_eq!(finite_unit_interval(-1.0, 0.5), 0.0);
+        assert_eq!(finite_unit_interval(2.0, 0.5), 1.0);
+    }
+}
+
 mod render_frame_recovery_tests {
     use super::finish_render_frame;
     use std::sync::atomic::{AtomicBool, Ordering};
