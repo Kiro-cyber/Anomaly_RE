@@ -289,6 +289,8 @@ mod tests {
         assert!(tracker.collect_resends().is_empty());
         assert!(tracker.is_exhausted());
         assert_eq!(tracker.pending_reliable_count(), 0);
+        assert!(!tracker.queue_reliable(2, vec![4, 5, 6]));
+        assert_eq!(tracker.pending_reliable_count(), 0);
     }
 
     #[test]
