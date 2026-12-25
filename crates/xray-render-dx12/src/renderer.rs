@@ -1985,6 +1985,9 @@ impl Dx12Renderer {
         if instances.is_empty() {
             return Ok(());
         }
+        if !crate::particle::valid_particle_instances(instances) {
+            return Err(windows::core::Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+        }
         if self.particle_renderer.is_none() {
             self.particle_renderer = Some(crate::particle::ParticleSystemRenderer::new(&self.device_ctx.device)?);
         }
