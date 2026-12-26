@@ -1646,7 +1646,7 @@ mod validation_tests {
             3,
             &[0, 1, 2],
             &[StaticMeshRange {
-                vertices: 2..1,
+                vertices: std::ops::Range { start: 2, end: 1 },
                 indices: 0..1
             }]
         ));
@@ -1655,7 +1655,7 @@ mod validation_tests {
             &[0, 1, 2],
             &[StaticMeshRange {
                 vertices: 0..1,
-                indices: 2..1
+                indices: std::ops::Range { start: 2, end: 1 }
             }]
         ));
         #[cfg(target_pointer_width = "64")]
