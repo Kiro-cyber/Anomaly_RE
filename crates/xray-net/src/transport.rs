@@ -1,8 +1,8 @@
 //! Non-blocking UDP transport layer supporting dual-stack IPv6 and IPv4.
 
+use crate::protocol::{HEADER_SIZE, MAX_PACKET_SIZE, PacketHeader};
 use std::io::{self, ErrorKind};
 use std::net::{SocketAddr, UdpSocket};
-use crate::protocol::{PacketHeader, HEADER_SIZE, MAX_PACKET_SIZE};
 
 /// Configuration for the UDP transport socket.
 #[derive(Debug, Clone)]
@@ -51,7 +51,10 @@ impl UdpTransport {
     /// Sends a raw byte payload to the target peer address.
     pub fn send_to(&self, data: &[u8], target: SocketAddr) -> io::Result<usize> {
         if data.len() > MAX_PACKET_SIZE {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "UDP packet exceeds maximum size"));
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "UDP packet exceeds maximum size",
+            ));
         }
         self.socket.send_to(data, target)
     }
@@ -95,8 +98,8 @@ mod tests {
 
     #[test]
     fn send_to_rejects_datagrams_larger_than_receive_limit() {
-        let transport = UdpTransport::bind(TransportConfig::default())
-            .expect("failed to bind UDP transport");
+        let transport =
+            UdpTransport::bind(TransportConfig::default()).expect("failed to bind UDP transport");
         let target: SocketAddr = "[::1]:9".parse().unwrap();
         let oversized = vec![0u8; MAX_PACKET_SIZE + 1];
         let error = transport.send_to(&oversized, target).unwrap_err();
@@ -110,7 +113,8 @@ mod tests {
             port: 0,
             use_ipv6: true,
             non_blocking: true,
-        }).expect("failed to bind host IPv6 socket");
+        })
+        .expect("failed to bind host IPv6 socket");
 
         let host_addr = host.local_addr().unwrap();
 
@@ -119,16 +123,11 @@ mod tests {
             port: 0,
             use_ipv6: true,
             non_blocking: true,
-        }).expect("failed to bind client IPv6 socket");
+        })
+        .expect("failed to bind client IPv6 socket");
 
         // Construct packet
-        let header = PacketHeader::new(
-            crate::protocol::PacketType::Heartbeat,
-            0,
-            1,
-            0,
-            0,
-        );
+        let header = PacketHeader::new(crate::protocol::PacketType::Heartbeat, 0, 1, 0, 0);
         let mut msg = Vec::new();
         header.write_to(&mut msg);
         msg.extend_from_slice(&[42, 42, 42, 42]);

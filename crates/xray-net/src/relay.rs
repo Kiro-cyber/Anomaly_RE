@@ -21,10 +21,7 @@ struct RelaySession {
     last_seen: Instant,
 }
 
-fn relay_session_available(
-    sessions: &HashMap<u64, RelaySession>,
-    session_id: u64,
-) -> bool {
+fn relay_session_available(sessions: &HashMap<u64, RelaySession>, session_id: u64) -> bool {
     sessions.contains_key(&session_id) || sessions.len() < MAX_RELAY_SESSIONS
 }
 
@@ -88,8 +85,7 @@ impl RelayHeader {
             return Err("invalid relay magic");
         }
         let session_id = u64::from_le_bytes([
-            data[4], data[5], data[6], data[7],
-            data[8], data[9], data[10], data[11],
+            data[4], data[5], data[6], data[7], data[8], data[9], data[10], data[11],
         ]);
         let source_slot = data[12];
         let target_slot = data[13];
@@ -136,10 +132,16 @@ impl RelayClient {
     /// Envelopes and transmits a game payload to the target slot via relay.
     pub fn send_relayed(&self, target_slot: u8, payload: &[u8]) -> io::Result<usize> {
         if payload.len() > MAX_RELAY_PAYLOAD || payload.len() > u16::MAX as usize {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "relay payload exceeds maximum size"));
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "relay payload exceeds maximum size",
+            ));
         }
         if target_slot == self.local_slot {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "relay target must differ from source"));
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "relay target must differ from source",
+            ));
         }
         let header = RelayHeader::new(
             self.session_id,
@@ -170,7 +172,10 @@ impl RelayClient {
                         return Ok(None);
                     }
                     let end = RELAY_HEADER_SIZE + header.payload_len as usize;
-                    return Ok(Some((header.source_slot, &self.recv_buf[RELAY_HEADER_SIZE..end])));
+                    return Ok(Some((
+                        header.source_slot,
+                        &self.recv_buf[RELAY_HEADER_SIZE..end],
+                    )));
                 }
                 Ok(None)
             }
@@ -233,15 +238,14 @@ impl RelayServer {
                         }
                         // A session slot is bound to its first endpoint; reject
                         // attempts to replace that endpoint with a spoofed sender.
-                        let session = self.sessions.entry(header.session_id).or_insert_with(|| RelaySession {
-                            slots: HashMap::new(),
-                            last_seen: now,
+                        let session = self.sessions.entry(header.session_id).or_insert_with(|| {
+                            RelaySession {
+                                slots: HashMap::new(),
+                                last_seen: now,
+                            }
                         });
-                        if !register_relay_slot(
-                            &mut session.slots,
-                            header.source_slot,
-                            sender_addr,
-                        ) {
+                        if !register_relay_slot(&mut session.slots, header.source_slot, sender_addr)
+                        {
                             continue;
                         }
                         session.last_seen = now;
@@ -289,23 +293,32 @@ mod tests {
     fn relay_session_capacity_is_bounded() {
         let mut sessions = HashMap::new();
         for session_id in 0..MAX_RELAY_SESSIONS as u64 {
-            sessions.insert(session_id, RelaySession {
-                slots: HashMap::new(),
-                last_seen: Instant::now(),
-            });
+            sessions.insert(
+                session_id,
+                RelaySession {
+                    slots: HashMap::new(),
+                    last_seen: Instant::now(),
+                },
+            );
         }
         assert_eq!(sessions.len(), MAX_RELAY_SESSIONS);
         assert!(relay_session_available(&sessions, 0));
-        assert!(!relay_session_available(&sessions, MAX_RELAY_SESSIONS as u64));
+        assert!(!relay_session_available(
+            &sessions,
+            MAX_RELAY_SESSIONS as u64
+        ));
     }
 
     #[test]
     fn expired_relay_sessions_release_capacity() {
         let mut sessions = HashMap::new();
-        sessions.insert(1, RelaySession {
-            slots: HashMap::new(),
-            last_seen: Instant::now() - RELAY_SESSION_IDLE_TIMEOUT - Duration::from_secs(1),
-        });
+        sessions.insert(
+            1,
+            RelaySession {
+                slots: HashMap::new(),
+                last_seen: Instant::now() - RELAY_SESSION_IDLE_TIMEOUT - Duration::from_secs(1),
+            },
+        );
         let now = Instant::now();
         sessions.retain(|_, session| {
             now.saturating_duration_since(session.last_seen) <= RELAY_SESSION_IDLE_TIMEOUT
@@ -321,7 +334,10 @@ mod tests {
         header.write_to(&mut datagram);
         datagram.extend_from_slice(b"data");
         assert!(valid_relay_datagram(&datagram, &header));
-        assert!(!valid_relay_datagram(&datagram[..datagram.len() - 1], &header));
+        assert!(!valid_relay_datagram(
+            &datagram[..datagram.len() - 1],
+            &header
+        ));
 
         let oversized = RelayHeader::new(1, 0, 1, (MAX_RELAY_PAYLOAD + 1) as u16);
         let mut oversized_datagram = Vec::new();
@@ -355,16 +371,22 @@ mod tests {
         let session_id = 0x9999_8888_7777_6666;
 
         // Player 1 (Host, slot 0)
-        let mut client1 = RelayClient::connect(relay_addr, session_id, 0).expect("failed to create client1");
+        let mut client1 =
+            RelayClient::connect(relay_addr, session_id, 0).expect("failed to create client1");
         // Player 2 (Falcon, slot 1)
-        let client2 = RelayClient::connect(relay_addr, session_id, 1).expect("failed to create client2");
+        let client2 =
+            RelayClient::connect(relay_addr, session_id, 1).expect("failed to create client2");
 
         // Client 1 sends ping to register slot 0 with relay
-        client1.send_relayed(1, b"reg0").expect("failed send client1");
+        client1
+            .send_relayed(1, b"reg0")
+            .expect("failed send client1");
         relay.forward_pending().expect("forward failed");
 
         // Client 2 sends payload to slot 0
-        client2.send_relayed(0, b"stalker_coop_payload").expect("failed send client2");
+        client2
+            .send_relayed(0, b"stalker_coop_payload")
+            .expect("failed send client2");
         let forwarded = relay.forward_pending().expect("forward failed");
         assert!(forwarded >= 1, "relay should forward payload");
 

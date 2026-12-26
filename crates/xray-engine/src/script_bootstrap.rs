@@ -35,7 +35,6 @@ pub fn bootstrap_scripts(vfs: &VirtualFileSystem) -> ScriptHost {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,9 +50,21 @@ mod tests {
         let scripts = root.join("gamedata").join("scripts");
         std::fs::create_dir_all(&scripts).unwrap();
         std::fs::write(scripts.join("_g.script"), b"function game_start() end").unwrap();
-        std::fs::write(scripts.join("xr_logic.script"), b"function logic_update() end").unwrap();
-        std::fs::write(scripts.join("custom.script"), b"function custom_update() end").unwrap();
-        std::fs::write(scripts.join("custom_extension.scriptx"), b"function extension_update() end").unwrap();
+        std::fs::write(
+            scripts.join("xr_logic.script"),
+            b"function logic_update() end",
+        )
+        .unwrap();
+        std::fs::write(
+            scripts.join("custom.script"),
+            b"function custom_update() end",
+        )
+        .unwrap();
+        std::fs::write(
+            scripts.join("custom_extension.scriptx"),
+            b"function extension_update() end",
+        )
+        .unwrap();
 
         let vfs = VirtualFileSystem::mount_game_root(&root).expect("mount temporary game root");
         let host = try_bootstrap_scripts(&vfs).expect("script preload should succeed");

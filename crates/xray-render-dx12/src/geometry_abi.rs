@@ -50,7 +50,9 @@ pub struct CameraConstants {
 impl CameraConstants {
     /// Reject non-finite values before they enter GPU constant buffers.
     pub fn is_finite(&self) -> bool {
-        self.view.iter().flatten()
+        self.view
+            .iter()
+            .flatten()
             .chain(self.proj.iter().flatten())
             .chain(self.view_proj.iter().flatten())
             .chain(self.cam_pos.iter())
@@ -76,20 +78,23 @@ const _: () = assert!(std::mem::align_of::<CameraConstants>() == 256);
 /// Validate a tightly packed vertex record whose attributes are 32-bit floats.
 pub fn float_components_are_finite(vertices: &[u8]) -> bool {
     vertices.len().is_multiple_of(std::mem::size_of::<f32>())
-        && vertices.chunks_exact(4).all(|bytes| {
-            f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]).is_finite()
-        })
+        && vertices
+            .chunks_exact(4)
+            .all(|bytes| f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]).is_finite())
 }
 
 /// Validate the canonical 44-byte XRayVertex wire layout.
 pub fn vertices_are_finite(vertices: &[u8]) -> bool {
-    vertices.len().is_multiple_of(VERTEX_STRIDE as usize)
-        && float_components_are_finite(vertices)
+    vertices.len().is_multiple_of(VERTEX_STRIDE as usize) && float_components_are_finite(vertices)
 }
 
 /// Reject non-finite elements before uploading transform matrices to the GPU.
 pub fn matrices_are_finite(matrices: &[[[f32; 4]; 4]]) -> bool {
-    matrices.iter().flatten().flatten().all(|value| value.is_finite())
+    matrices
+        .iter()
+        .flatten()
+        .flatten()
+        .all(|value| value.is_finite())
 }
 
 /// Sizes fit both Rust slices and D3D12's UINT-sized buffer views.
@@ -145,7 +150,7 @@ impl<T> Default for MeshRegistry<T> {
 }
 
 fn allocate_mesh_handle(next: &AtomicU64) -> Option<MeshHandle> {
-    next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+    next.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
         current.checked_add(1)
     })
     .ok()

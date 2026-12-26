@@ -16,21 +16,21 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use xray_engine::game_loop::{EngineConfig, EngineRuntime, NetworkSession};
-use xray_engine::input::{EngineInput, MouseButton};
+use xray_engine::input::EngineInput;
 use xray_engine::level_transition::TransitionState;
 use xray_engine::ui_inventory::EquipmentSlot;
 use xray_engine::window::{WindowConfig, WindowEvent};
-use xray_engine::world_loader::{LevelLoadConfig, WorldLoader};
+use xray_engine::world_loader::LevelLoadConfig;
+use xray_formats::cform::{CFORM_CURRENT_VERSION, CformTriangle};
 use xray_formats::chunk::ChunkWriter;
-use xray_formats::cform::{CformTriangle, CFORM_CURRENT_VERSION};
-use xray_formats::level::{d3d_decl_type, d3d_decl_usage, level_chunks, VertexElement9};
+use xray_formats::level::{VertexElement9, d3d_decl_type, d3d_decl_usage, level_chunks};
 use xray_formats::savegames::{SavedGameTask, SavedTaskScriptHelper};
 use xray_formats::scoc::{ScocFile, ScocInventoryItem, ScocPeerState};
 use xray_formats::scop::{ScopGraphAndQuests, ScopStoryQuest};
 use xray_formats::spawns::{
-    alife_object_flags, m_spawn_flags, AlifeLevelChangerState, AlifeObjectState,
-    AlifeSpaceRestrictorState, LevelSpawnData, ServerShapeDef, SpawnPacket, INVALID_OBJECT_ID,
-    INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, SPAWN_VERSION,
+    AlifeLevelChangerState, AlifeObjectState, AlifeSpaceRestrictorState, INVALID_OBJECT_ID,
+    INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, LevelSpawnData, SPAWN_VERSION, ServerShapeDef,
+    SpawnPacket, alife_object_flags, m_spawn_flags,
 };
 use xray_net::{ClientSession, ClientState, HostSession};
 use xray_vfs::VirtualFileSystem;
@@ -100,7 +100,14 @@ fn build_cform_plane_bytes(y_height: f32) -> Vec<u8> {
     out.extend_from_slice(&CFORM_CURRENT_VERSION.to_le_bytes());
     out.extend_from_slice(&(verts.len() as u32).to_le_bytes());
     out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
-    for f in [-200.0f32, y_height - 1.0, -200.0, 200.0, y_height + 1.0, 200.0] {
+    for f in [
+        -200.0f32,
+        y_height - 1.0,
+        -200.0,
+        200.0,
+        y_height + 1.0,
+        200.0,
+    ] {
         out.extend_from_slice(&f.to_le_bytes());
     }
     for v in &verts {
@@ -179,11 +186,7 @@ fn build_level_changer_spawn_packet(
     }
 }
 
-fn write_level_dir(
-    level_dir: &Path,
-    ground_y: f32,
-    spawns: Vec<SpawnPacket>,
-) {
+fn write_level_dir(level_dir: &Path, ground_y: f32, spawns: Vec<SpawnPacket>) {
     fs::create_dir_all(level_dir).unwrap();
 
     let mut vb = Vec::new();
@@ -236,7 +239,11 @@ fn write_level_dir(
     lvl_w.write_chunk(level_chunks::FSL_VISUALS, &ChunkWriter::new().into_bytes());
     fs::write(level_dir.join("level"), lvl_w.into_bytes()).unwrap();
 
-    fs::write(level_dir.join("level.cform"), build_cform_plane_bytes(ground_y)).unwrap();
+    fs::write(
+        level_dir.join("level.cform"),
+        build_cform_plane_bytes(ground_y),
+    )
+    .unwrap();
     let spawn_data = LevelSpawnData { spawns };
     fs::write(level_dir.join("level.spawn"), spawn_data.to_bytes()).unwrap();
 }
@@ -260,7 +267,11 @@ fn build_multi_level_vfs(root: &Path) -> Arc<VirtualFileSystem> {
         [-80.0, 3.65, -140.0],
         [0.0, 1.25, 0.0],
     );
-    write_level_dir(&root.join("levels").join("l01_escape"), 0.0, vec![esc_to_gar]);
+    write_level_dir(
+        &root.join("levels").join("l01_escape"),
+        0.0,
+        vec![esc_to_gar],
+    );
 
     // Level 2: Garbage (`y = 2.0`), return changer at [-100.0, 2.9, -180.0] -> `l01_escape`
     let gar_to_esc = build_level_changer_spawn_packet(
@@ -273,7 +284,11 @@ fn build_multi_level_vfs(root: &Path) -> Arc<VirtualFileSystem> {
         [0.0, 1.65, 0.0],
         [0.0, 0.0, 0.0],
     );
-    write_level_dir(&root.join("levels").join("l02_garbage"), 2.0, vec![gar_to_esc]);
+    write_level_dir(
+        &root.join("levels").join("l02_garbage"),
+        2.0,
+        vec![gar_to_esc],
+    );
 
     fs::write(
         cfg_dir.join("game_levels.ltx"),
@@ -363,8 +378,12 @@ fn test_coop_level_transition_loading_screen_and_state_sync() {
     )
     .unwrap();
 
-    host_rt.attach_vfs(Arc::clone(&vfs));
-    client_rt.attach_vfs(Arc::clone(&vfs));
+    host_rt
+        .attach_vfs(Arc::clone(&vfs))
+        .expect("attach host vfs");
+    client_rt
+        .attach_vfs(Arc::clone(&vfs))
+        .expect("attach client vfs");
     host_rt.attach_network(NetworkSession::Host(host_net));
     client_rt.attach_network(NetworkSession::Client(client_net));
 
@@ -410,7 +429,10 @@ fn test_coop_level_transition_loading_screen_and_state_sync() {
 
     // Verify `level_changer` was automatically extracted from `l01_escape/level.spawn`
     assert_eq!(host_rt.level_transition.changers.len(), 1);
-    assert_eq!(host_rt.level_transition.changers[0].target_level, "l02_garbage");
+    assert_eq!(
+        host_rt.level_transition.changers[0].target_level,
+        "l02_garbage"
+    );
 
     // Populate persisted Host inventory (.scoc), active quest (.scop), & connected peer avatar
     let mut host_peer_state = ScocPeerState::default();
@@ -473,23 +495,29 @@ fn test_coop_level_transition_loading_screen_and_state_sync() {
         .expect("stepping inside level_changer must open TravelPrompt");
     assert_eq!(prompt.target_level, "l02_garbage");
     assert_eq!(prompt.target_title, "Garbage");
-    assert!(!host_rt.input.is_cursor_locked(), "prompt must unlock cursor");
+    assert!(
+        !host_rt.input.is_cursor_locked(),
+        "prompt must unlock cursor"
+    );
     assert_eq!(host_rt.level_transition.state, TransitionState::Idle);
 
     // 4. Press `[E]` on Host to confirm travel -> both Host & Client synchronously advance through
     //    `SavingPlayerState -> UnloadLevel -> LoadAssets -> Ready -> Idle`
-    host_rt
-        .window
-        .push_synthetic_event(WindowEvent::KeyDown { vk: EngineInput::VK_KEY_E });
+    host_rt.window.push_synthetic_event(WindowEvent::KeyDown {
+        vk: EngineInput::VK_KEY_E,
+    });
     host_rt.step_frame().unwrap();
-    host_rt
-        .window
-        .push_synthetic_event(WindowEvent::KeyUp { vk: EngineInput::VK_KEY_E });
+    host_rt.window.push_synthetic_event(WindowEvent::KeyUp {
+        vk: EngineInput::VK_KEY_E,
+    });
 
     let mut host_seen_states = Vec::new();
     let mut client_seen_states = Vec::new();
     host_seen_states.push(host_rt.level_transition.state);
-    assert_eq!(host_rt.level_transition.state, TransitionState::SavingPlayerState);
+    assert_eq!(
+        host_rt.level_transition.state,
+        TransitionState::SavingPlayerState
+    );
 
     for _ in 0..40 {
         client_rt.step_frame().unwrap();
@@ -559,8 +587,7 @@ fn test_coop_level_transition_loading_screen_and_state_sync() {
     );
     assert_eq!(host_rt.level_transition.changers.len(), 1);
     assert_eq!(
-        host_rt.level_transition.changers[0].target_level,
-        "l01_escape",
+        host_rt.level_transition.changers[0].target_level, "l01_escape",
         "Garbage's return changer to Cordon should be discovered automatically"
     );
     assert!(
@@ -576,7 +603,8 @@ fn test_coop_level_transition_loading_screen_and_state_sync() {
         "equipped weapon and medkit uses must survive .scoc carry-over"
     );
     assert_eq!(
-        host_rt.hud_weapon.active_weapon().section, "wpn_vintorez",
+        host_rt.hud_weapon.active_weapon().section,
+        "wpn_vintorez",
         "HudWeaponController must remain synced after destination load"
     );
     assert_eq!(
@@ -594,6 +622,4 @@ fn test_coop_level_transition_loading_screen_and_state_sync() {
         1,
         "co-op peer avatar must remain attached across transition"
     );
-
-
 }

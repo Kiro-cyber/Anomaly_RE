@@ -46,7 +46,9 @@ impl CapsuleConfig {
             self.jump_impulse,
             self.max_slope_deg,
             self.ground_snap_dist,
-        ].iter().all(|value| value.is_finite())
+        ]
+        .iter()
+        .all(|value| value.is_finite())
             && self.height > 0.0
             && self.crouch_height > 0.0
             && self.crouch_height <= self.height
@@ -169,9 +171,7 @@ impl StalkerController {
     /// Reposition feet so that `eye_position()` matches `eye_pos` (e.g., on spawn or `.scop` load).
     #[inline]
     pub fn sync_from_eye(&mut self, eye_pos: [f32; 3]) {
-        if eye_pos.iter().any(|value| !value.is_finite())
-            || !self.config.is_valid()
-        {
+        if eye_pos.iter().any(|value| !value.is_finite()) || !self.config.is_valid() {
             return;
         }
         let feet_y = eye_pos[1] - self.active_eye_height();
@@ -268,10 +268,7 @@ impl StalkerController {
         // Normalize wish direction safely
         let wish_scale = world_wish_xz[0].abs().max(world_wish_xz[1].abs());
         let wish_xz = if wish_scale > 1.0 {
-            let scaled = [
-                world_wish_xz[0] / wish_scale,
-                world_wish_xz[1] / wish_scale,
-            ];
+            let scaled = [world_wish_xz[0] / wish_scale, world_wish_xz[1] / wish_scale];
             let scaled_len = scaled[0].hypot(scaled[1]).max(1.0e-6);
             [scaled[0] / scaled_len, scaled[1] / scaled_len]
         } else {
@@ -462,7 +459,11 @@ impl StalkerController {
             }
             if let Some(ceiling_feet_y) = check_ceiling_hit(
                 bvh,
-                [self.feet_position[0], self.feet_position[1], self.feet_position[2]],
+                [
+                    self.feet_position[0],
+                    self.feet_position[1],
+                    self.feet_position[2],
+                ],
                 next_y,
                 height,
                 radius,
@@ -543,7 +544,11 @@ fn resolve_capsule_horizontal(
     radius: f32,
     min_floor_ny: f32,
 ) -> ([f32; 3], bool, [f32; 2]) {
-    let mut pos = [start_feet[0] + disp_xz[0], start_feet[1], start_feet[2] + disp_xz[1]];
+    let mut pos = [
+        start_feet[0] + disp_xz[0],
+        start_feet[1],
+        start_feet[2] + disp_xz[1],
+    ];
     let mut hit_wall = false;
     let mut accum_nx = 0.0f32;
     let mut accum_nz = 0.0f32;
@@ -564,8 +569,14 @@ fn resolve_capsule_horizontal(
             let tri_n = triangle_unit_normal(p0, p1, p2);
             let is_steep_wall = tri_n[1].abs() < min_floor_ny;
 
-            let (s, q, dist_sq) =
-                closest_capsule_segment_to_triangle(pos, pos[1] + y_low, pos[1] + y_high, p0, p1, p2);
+            let (s, q, dist_sq) = closest_capsule_segment_to_triangle(
+                pos,
+                pos[1] + y_low,
+                pos[1] + y_high,
+                p0,
+                p1,
+                p2,
+            );
 
             if dist_sq >= radius * radius {
                 continue;
@@ -879,7 +890,12 @@ mod tests {
         });
     }
 
-    fn push_box(verts: &mut Vec<[f32; 3]>, tris: &mut Vec<CformTriangle>, min: [f32; 3], max: [f32; 3]) {
+    fn push_box(
+        verts: &mut Vec<[f32; 3]>,
+        tris: &mut Vec<CformTriangle>,
+        min: [f32; 3],
+        max: [f32; 3],
+    ) {
         // Top
         push_quad(
             verts,
@@ -954,7 +970,12 @@ mod tests {
         controller.step([f32::MAX, f32::MAX], 5.0, false, false, 1.0 / 60.0, None);
         assert!(controller.velocity.iter().all(|value| value.is_finite()));
         assert!(controller.velocity[0] > 3.0 && controller.velocity[2] > 3.0);
-        assert!(controller.feet_position.iter().all(|value| value.is_finite()));
+        assert!(
+            controller
+                .feet_position
+                .iter()
+                .all(|value| value.is_finite())
+        );
 
         let stable_position = controller.feet_position;
         controller.sync_from_eye([f32::NAN, 1.0, 0.0]);

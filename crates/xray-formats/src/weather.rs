@@ -16,13 +16,13 @@ use xray_core::ltx_loader::OwnedLtxDocument;
 
 use crate::chunk::FormatError;
 use crate::details::{DetailMesh, DetailMeshVertexOut};
-use crate::lanims::{unpack_argb_f32, LightAnimItem, LightAnimLibrary};
+use crate::lanims::{LightAnimItem, LightAnimLibrary, unpack_argb_f32};
 use crate::ogf::{
-    matrix_mul_43, matrix_mul_44, matrix_rotate_y, matrix_set_xyzi_translate,
-    matrix_transform_point, matrix_transform_projected, XRayMatrix, XRAY_IDENTITY_MATRIX,
+    XRAY_IDENTITY_MATRIX, XRayMatrix, matrix_mul_43, matrix_mul_44, matrix_rotate_y,
+    matrix_set_xyzi_translate, matrix_transform_point, matrix_transform_projected,
 };
 use crate::particle_sim::ParticleRng;
-use crate::shaders_xr::{env_mod_flags, EnvModAccum, LevelEnvModifiers};
+use crate::shaders_xr::{EnvModAccum, LevelEnvModifiers, env_mod_flags};
 use crate::skinning::{matrix_transform_dir, normalize_vec3};
 use crate::thm::texture_stem_to_dds_vpath;
 
@@ -90,14 +90,16 @@ pub const SKYBOX_HBOX_TEXCOORDS: [[f32; 3]; SKYBOX_HBOX_VERTEX_COUNT] = [
 
 /// 60 indices (`20 * 3`) matching `hbox_faces` (`dxEnvironmentRender.cpp:37-59`).
 pub const SKYBOX_HBOX_INDICES: [u16; SKYBOX_HBOX_INDEX_COUNT] = [
-    0, 2, 3, 3, 1, 0, 4, 5, 7, 7, 6, 4, 0, 1, 9, 9, 8, 0, 8, 9, 5, 5, 4, 8, 1, 3, 10, 10, 9, 1,
-    9, 10, 7, 7, 5, 9, 3, 2, 11, 11, 10, 3, 10, 11, 6, 6, 7, 10, 2, 0, 8, 8, 11, 2, 11, 8, 4, 4,
-    6, 11,
+    0, 2, 3, 3, 1, 0, 4, 5, 7, 7, 6, 4, 0, 1, 9, 9, 8, 0, 8, 9, 5, 5, 4, 8, 1, 3, 10, 10, 9, 1, 9,
+    10, 7, 7, 5, 9, 3, 2, 11, 11, 10, 3, 10, 11, 6, 6, 7, 10, 2, 0, 8, 8, 11, 2, 11, 8, 4, 4, 6,
+    11,
 ];
 
 /// Construct the interleaved 12-vertex / 60-index skybox half-box mesh.
-pub fn skybox_hbox_mesh() -> ([SkyboxVertex; SKYBOX_HBOX_VERTEX_COUNT], [u16; SKYBOX_HBOX_INDEX_COUNT])
-{
+pub fn skybox_hbox_mesh() -> (
+    [SkyboxVertex; SKYBOX_HBOX_VERTEX_COUNT],
+    [u16; SKYBOX_HBOX_INDEX_COUNT],
+) {
     let mut verts = [SkyboxVertex {
         pos: [0.0; 3],
         texcoord: [0.0; 3],
@@ -213,26 +215,26 @@ pub const CLOUDS_HEMI_POSITIONS: [[f32; 3]; CLOUDS_HEMI_VERTEX_COUNT] = [
 
 /// 480 triangle indices (`160 * 3`) for cloud dome rendering (`hemi_2v` in `xrHemisphere.cpp:180-342`).
 pub const CLOUDS_HEMI_INDICES: [u16; CLOUDS_HEMI_INDEX_COUNT] = [
-    0, 1, 2, 3, 4, 0, 4, 1, 0, 4, 5, 1, 1, 6, 2, 5, 7, 1, 7, 6, 1, 7, 8, 6, 6, 9, 2, 8, 10, 6,
-    10, 9, 6, 10, 11, 9, 9, 12, 2, 11, 13, 9, 13, 12, 9, 13, 14, 12, 12, 0, 2, 14, 15, 12, 15, 0,
-    12, 15, 3, 0, 16, 17, 18, 5, 4, 16, 4, 17, 16, 4, 3, 17, 19, 20, 21, 8, 7, 19, 7, 20, 19, 7,
-    5, 20, 22, 23, 24, 11, 10, 22, 10, 23, 22, 10, 8, 23, 25, 26, 27, 14, 13, 25, 13, 26, 25, 13,
-    11, 26, 28, 29, 30, 3, 15, 28, 15, 29, 28, 15, 14, 29, 28, 31, 3, 30, 32, 28, 32, 31, 28, 32,
-    33, 31, 31, 17, 3, 33, 34, 31, 34, 17, 31, 34, 18, 17, 16, 35, 5, 18, 36, 16, 36, 35, 16, 36,
-    37, 35, 35, 20, 5, 37, 38, 35, 38, 20, 35, 38, 21, 20, 19, 39, 8, 21, 40, 19, 40, 39, 19, 40,
-    41, 39, 39, 23, 8, 41, 42, 39, 42, 23, 39, 42, 24, 23, 22, 43, 11, 24, 44, 22, 44, 43, 22, 44,
-    45, 43, 43, 26, 11, 45, 46, 43, 46, 26, 43, 46, 27, 26, 25, 47, 14, 27, 48, 25, 48, 47, 25, 48,
-    49, 47, 47, 29, 14, 49, 50, 47, 50, 29, 47, 50, 30, 29, 51, 52, 53, 18, 34, 51, 34, 52, 51, 34,
-    33, 52, 54, 55, 56, 37, 36, 54, 36, 55, 54, 36, 18, 55, 57, 58, 59, 21, 38, 57, 38, 58, 57, 38,
-    37, 58, 60, 61, 62, 41, 40, 60, 40, 61, 60, 40, 21, 61, 63, 64, 65, 24, 42, 63, 42, 64, 63, 42,
-    41, 64, 66, 67, 68, 45, 44, 66, 44, 67, 66, 44, 24, 67, 69, 70, 71, 27, 46, 69, 46, 70, 69, 46,
-    45, 70, 72, 73, 74, 49, 48, 72, 48, 73, 72, 48, 27, 73, 75, 76, 77, 30, 50, 75, 50, 76, 75, 50,
-    49, 76, 78, 79, 80, 33, 32, 78, 32, 79, 78, 32, 30, 79, 78, 52, 33, 80, 81, 78, 81, 52, 78, 81,
-    53, 52, 51, 55, 18, 53, 82, 51, 82, 55, 51, 82, 56, 55, 54, 58, 37, 56, 83, 54, 83, 58, 54, 83,
-    59, 58, 57, 61, 21, 59, 84, 57, 84, 61, 57, 84, 62, 61, 60, 64, 41, 62, 85, 60, 85, 64, 60, 85,
-    65, 64, 63, 67, 24, 65, 86, 63, 86, 67, 63, 86, 68, 67, 66, 70, 45, 68, 87, 66, 87, 70, 66, 87,
-    71, 70, 69, 73, 27, 71, 88, 69, 88, 73, 69, 88, 74, 73, 72, 76, 49, 74, 89, 72, 89, 76, 72, 89,
-    77, 76, 75, 79, 30, 77, 90, 75, 90, 79, 75, 90, 80, 79,
+    0, 1, 2, 3, 4, 0, 4, 1, 0, 4, 5, 1, 1, 6, 2, 5, 7, 1, 7, 6, 1, 7, 8, 6, 6, 9, 2, 8, 10, 6, 10,
+    9, 6, 10, 11, 9, 9, 12, 2, 11, 13, 9, 13, 12, 9, 13, 14, 12, 12, 0, 2, 14, 15, 12, 15, 0, 12,
+    15, 3, 0, 16, 17, 18, 5, 4, 16, 4, 17, 16, 4, 3, 17, 19, 20, 21, 8, 7, 19, 7, 20, 19, 7, 5, 20,
+    22, 23, 24, 11, 10, 22, 10, 23, 22, 10, 8, 23, 25, 26, 27, 14, 13, 25, 13, 26, 25, 13, 11, 26,
+    28, 29, 30, 3, 15, 28, 15, 29, 28, 15, 14, 29, 28, 31, 3, 30, 32, 28, 32, 31, 28, 32, 33, 31,
+    31, 17, 3, 33, 34, 31, 34, 17, 31, 34, 18, 17, 16, 35, 5, 18, 36, 16, 36, 35, 16, 36, 37, 35,
+    35, 20, 5, 37, 38, 35, 38, 20, 35, 38, 21, 20, 19, 39, 8, 21, 40, 19, 40, 39, 19, 40, 41, 39,
+    39, 23, 8, 41, 42, 39, 42, 23, 39, 42, 24, 23, 22, 43, 11, 24, 44, 22, 44, 43, 22, 44, 45, 43,
+    43, 26, 11, 45, 46, 43, 46, 26, 43, 46, 27, 26, 25, 47, 14, 27, 48, 25, 48, 47, 25, 48, 49, 47,
+    47, 29, 14, 49, 50, 47, 50, 29, 47, 50, 30, 29, 51, 52, 53, 18, 34, 51, 34, 52, 51, 34, 33, 52,
+    54, 55, 56, 37, 36, 54, 36, 55, 54, 36, 18, 55, 57, 58, 59, 21, 38, 57, 38, 58, 57, 38, 37, 58,
+    60, 61, 62, 41, 40, 60, 40, 61, 60, 40, 21, 61, 63, 64, 65, 24, 42, 63, 42, 64, 63, 42, 41, 64,
+    66, 67, 68, 45, 44, 66, 44, 67, 66, 44, 24, 67, 69, 70, 71, 27, 46, 69, 46, 70, 69, 46, 45, 70,
+    72, 73, 74, 49, 48, 72, 48, 73, 72, 48, 27, 73, 75, 76, 77, 30, 50, 75, 50, 76, 75, 50, 49, 76,
+    78, 79, 80, 33, 32, 78, 32, 79, 78, 32, 30, 79, 78, 52, 33, 80, 81, 78, 81, 52, 78, 81, 53, 52,
+    51, 55, 18, 53, 82, 51, 82, 55, 51, 82, 56, 55, 54, 58, 37, 56, 83, 54, 83, 58, 54, 83, 59, 58,
+    57, 61, 21, 59, 84, 57, 84, 61, 57, 84, 62, 61, 60, 64, 41, 62, 85, 60, 85, 64, 60, 85, 65, 64,
+    63, 67, 24, 65, 86, 63, 86, 67, 63, 86, 68, 67, 66, 70, 45, 68, 87, 66, 87, 70, 66, 87, 71, 70,
+    69, 73, 27, 71, 88, 69, 88, 73, 69, 88, 74, 73, 72, 76, 49, 74, 89, 72, 89, 76, 72, 89, 77, 76,
+    75, 79, 30, 77, 90, 75, 90, 79, 75, 90, 80, 79,
 ];
 
 /// Rain emitter & streak geometry constants (`Rain.cpp:20-35`, `dxRainRender.cpp:7-22`).
@@ -516,7 +518,8 @@ impl EnvGlobalParams {
             delta_longitude_rad: read_finite(
                 "delta_longitude",
                 def.delta_longitude_rad.to_degrees(),
-            ).to_radians(),
+            )
+            .to_radians(),
             min_dist_factor: read_finite("min_dist_factor", def.min_dist_factor).min(0.95),
             tilt_rad: read_finite("tilt", def.tilt_rad.to_degrees()).to_radians(),
             second_probability: second_probability.clamp(0.0, 1.0),
@@ -552,7 +555,9 @@ impl SunPositionsConfig {
             } else if doc.sections.contains_key(&key_alt) {
                 key_alt
             } else {
-                return Err(FormatError::InvalidValue("missing hourly sun_positions section"));
+                return Err(FormatError::InvalidValue(
+                    "missing hourly sun_positions section",
+                ));
             };
             let alt = doc.read_f32(&active_key, "sun_altitude", 0.0);
             let lon = doc.read_f32(&active_key, "sun_longitude", 0.0);
@@ -569,14 +574,22 @@ impl SunPositionsConfig {
     /// Evaluate normalized X-Ray sun vector (`setHP(deg2rad(alt), deg2rad(long))`) at `game_time_sec`.
     /// Matches `CEnvironment::calculate_config_sun_dir` (`Environment.cpp:702-736`).
     pub fn sun_dir_at_time(&self, game_time_sec: f32) -> [f32; 3] {
-        let gt = normalize_time(if game_time_sec.is_finite() { game_time_sec } else { 0.0 });
+        let gt = normalize_time(if game_time_sec.is_finite() {
+            game_time_sec
+        } else {
+            0.0
+        });
         let current_time = gt / (DAY_LENGTH / 24.0);
         let weather_time = (current_time.floor() as usize).min(23);
         let s_weight = current_time - (weather_time as f32);
 
         let [s_alt, s_long] = self.hourly_alt_long_deg[weather_time];
         let (real_alt, real_long) = if s_weight > 0.0 {
-            let next_hour = if weather_time == 23 { 0 } else { weather_time + 1 };
+            let next_hour = if weather_time == 23 {
+                0
+            } else {
+                weather_time + 1
+            };
             let [s_alt2, s_long2] = self.hourly_alt_long_deg[next_hour];
             (
                 s_alt + (s_alt2 - s_alt) * s_weight,
@@ -603,8 +616,7 @@ pub fn dir_from_hp(h: f32, p: f32) -> [f32; 3] {
 /// Returns `(sun_dir, sun_color_blend)`.
 pub fn calculate_dynamic_sun_dir(game_time_sec: f32) -> ([f32; 3], f32) {
     let g = ((360.0 / 365.25) * (180.0 + game_time_sec / DAY_LENGTH)).to_radians();
-    let d_deg = 0.396372 - 22.91327 * g.cos() + 4.02543 * g.sin()
-        - 0.387205 * (2.0 * g).cos()
+    let d_deg = 0.396372 - 22.91327 * g.cos() + 4.02543 * g.sin() - 0.387205 * (2.0 * g).cos()
         + 0.051967 * (2.0 * g).sin()
         - 0.154527 * (3.0 * g).cos()
         + 0.084798 * (3.0 * g).sin();
@@ -657,11 +669,7 @@ pub fn calculate_dynamic_sun_dir(game_time_sec: f32) -> ([f32; 3], f32) {
 pub fn normalize_time(tm: f32) -> f32 {
     if tm < 0.0 {
         let wrapped = tm.rem_euclid(DAY_LENGTH);
-        if wrapped == 0.0 {
-            0.0
-        } else {
-            wrapped
-        }
+        if wrapped == 0.0 { 0.0 } else { wrapped }
     } else if tm > DAY_LENGTH {
         tm % DAY_LENGTH
     } else {
@@ -735,7 +743,9 @@ fn parse_f32_array<const N: usize>(raw: Option<&str>, default: [f32; N]) -> [f32
     }
     let mut values = default;
     for (index, part) in parts.iter().enumerate() {
-        let Ok(value) = part.parse::<f32>() else { return default };
+        let Ok(value) = part.parse::<f32>() else {
+            return default;
+        };
         if !value.is_finite() {
             return default;
         }
@@ -791,7 +801,9 @@ pub struct EnvSoundChannelDef {
 impl EnvSoundChannelDef {
     pub fn from_ltx(doc: &OwnedLtxDocument, section: &str) -> Result<Self, FormatError> {
         let mut min_distance = doc.read_f32(section, "min_distance", 1.0).max(0.0);
-        let mut max_distance = doc.read_f32(section, "max_distance", min_distance + 1.0).max(0.0);
+        let mut max_distance = doc
+            .read_f32(section, "max_distance", min_distance + 1.0)
+            .max(0.0);
         if max_distance < min_distance {
             std::mem::swap(&mut min_distance, &mut max_distance);
         }
@@ -811,7 +823,9 @@ impl EnvSoundChannelDef {
         let period = [p0, p1, p2, p3];
         let sounds = parse_csv_strings(doc.read_str(section, "sounds"));
         if sounds.is_empty() {
-            return Err(FormatError::InvalidValue("empty env sound channel sounds list"));
+            return Err(FormatError::InvalidValue(
+                "empty env sound channel sounds list",
+            ));
         }
         Ok(Self {
             name: section.to_string(),
@@ -840,14 +854,18 @@ pub struct EnvAmbientEffectDef {
 
 impl EnvAmbientEffectDef {
     pub fn from_ltx(doc: &OwnedLtxDocument, section: &str) -> Result<Self, FormatError> {
-        let life_time_ms = (doc.read_f32(section, "life_time", 1.0) * 1000.0).floor().max(0.0) as u32;
+        let life_time_ms = (doc.read_f32(section, "life_time", 1.0) * 1000.0)
+            .floor()
+            .max(0.0) as u32;
         let particles = doc
             .read_str(section, "particles")
             .unwrap_or("")
             .trim()
             .to_string();
         if particles.is_empty() {
-            return Err(FormatError::InvalidValue("missing env ambient effect particles"));
+            return Err(FormatError::InvalidValue(
+                "missing env ambient effect particles",
+            ));
         }
         let offset = parse_f32_3(doc.read_str(section, "offset"), [0.0; 3]);
         let wind_gust_factor = doc.read_f32(section, "wind_gust_factor", 0.0);
@@ -860,7 +878,9 @@ impl EnvAmbientEffectDef {
         let (wind_blast_strength, wind_blast_direction, wind_blast_in_time, wind_blast_out_time) =
             if doc.read_str(section, "wind_blast_strength").is_some() {
                 let strength = doc.read_f32(section, "wind_blast_strength", 0.0);
-                let lon = doc.read_f32(section, "wind_blast_longitude", 0.0).to_radians();
+                let lon = doc
+                    .read_f32(section, "wind_blast_longitude", 0.0)
+                    .to_radians();
                 let dir = dir_from_hp(lon, 0.0);
                 let in_t = doc.read_f32(section, "wind_blast_in_time", 0.0);
                 let out_t = doc.read_f32(section, "wind_blast_out_time", 0.0);
@@ -897,13 +917,17 @@ pub struct EnvAmbientDef {
 impl EnvAmbientDef {
     pub fn from_ltx(doc: &OwnedLtxDocument, section: &str) -> Result<Self, FormatError> {
         let sound_channels = parse_csv_strings(doc.read_str(section, "sound_channels"));
-        let min_effect_period_ms =
-            (doc.read_f32(section, "min_effect_period", 1.0) * 1000.0).floor().max(0.0) as u32;
-        let max_effect_period_ms =
-            (doc.read_f32(section, "max_effect_period", 1.0) * 1000.0).floor().max(0.0) as u32;
+        let min_effect_period_ms = (doc.read_f32(section, "min_effect_period", 1.0) * 1000.0)
+            .floor()
+            .max(0.0) as u32;
+        let max_effect_period_ms = (doc.read_f32(section, "max_effect_period", 1.0) * 1000.0)
+            .floor()
+            .max(0.0) as u32;
         let effects = parse_csv_strings(doc.read_str(section, "effects"));
         if sound_channels.is_empty() && effects.is_empty() {
-            return Err(FormatError::InvalidValue("empty env ambient channels and effects"));
+            return Err(FormatError::InvalidValue(
+                "empty env ambient channels and effects",
+            ));
         }
         Ok(Self {
             name: section.to_string(),
@@ -952,8 +976,14 @@ impl LensFlareDef {
             (
                 doc.read_f32(section, "sun_radius", 0.1),
                 doc.read_bool(section, "sun_ignore_color", false),
-                doc.read_str(section, "sun_texture").unwrap_or("").trim().to_string(),
-                doc.read_str(section, "sun_shader").unwrap_or("").trim().to_string(),
+                doc.read_str(section, "sun_texture")
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                doc.read_str(section, "sun_shader")
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
             )
         } else {
             (0.0, false, String::new(), String::new())
@@ -962,7 +992,11 @@ impl LensFlareDef {
         let has_flares = doc.read_bool(section, "flares", false);
         let mut flares = Vec::new();
         if has_flares {
-            let shader = doc.read_str(section, "flare_shader").unwrap_or("").trim().to_string();
+            let shader = doc
+                .read_str(section, "flare_shader")
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let textures = parse_csv_strings(doc.read_str(section, "flare_textures"));
             let radii: Vec<f32> = parse_finite_csv_f32(doc.read_str(section, "flare_radius"));
             let opacities: Vec<f32> = parse_finite_csv_f32(doc.read_str(section, "flare_opacity"));
@@ -999,8 +1033,10 @@ impl LensFlareDef {
         };
 
         let eps_s = 1e-5_f32;
-        let blend_rise_speed = 1.0 / (doc.read_f32(section, "blend_rise_time", 1.0).max(0.0) + eps_s);
-        let blend_down_speed = 1.0 / (doc.read_f32(section, "blend_down_time", 1.0).max(0.0) + eps_s);
+        let blend_rise_speed =
+            1.0 / (doc.read_f32(section, "blend_rise_time", 1.0).max(0.0) + eps_s);
+        let blend_down_speed =
+            1.0 / (doc.read_f32(section, "blend_down_time", 1.0).max(0.0) + eps_s);
 
         Self {
             name: section.to_string(),
@@ -1076,7 +1112,11 @@ impl ThunderboltDescDef {
             name: section.to_string(),
             gradient_top,
             gradient_center,
-            color_anim: doc.read_str(section, "color_anim").unwrap_or("").trim().to_string(),
+            color_anim: doc
+                .read_str(section, "color_anim")
+                .unwrap_or("")
+                .trim()
+                .to_string(),
             lightning_model: doc
                 .read_str(section, "lightning_model")
                 .unwrap_or("")
@@ -1239,10 +1279,26 @@ impl EnvDescriptor {
             .unwrap_or("")
             .trim()
             .to_string();
+        // Scalar fields must reject explicit non-numeric / non-finite tokens instead
+        // of silently inheriting `read_f32`'s fallback default.
+        let strict_f32 = |key: &str, fallback: f32| -> Result<f32, FormatError> {
+            let Some(raw) = doc.read_str(identifier, key) else {
+                return Ok(fallback);
+            };
+            let value = raw.trim().parse::<f32>().map_err(|_| {
+                FormatError::InvalidValue("weather descriptor contains a non-numeric value")
+            })?;
+            if !value.is_finite() {
+                return Err(FormatError::InvalidValue(
+                    "weather descriptor contains a non-finite value",
+                ));
+            }
+            Ok(value)
+        };
         let (bolt_period, bolt_duration) = if !thunderbolt_collection_id.is_empty() {
             (
-                doc.read_f32(identifier, "thunderbolt_period", 0.0),
-                doc.read_f32(identifier, "thunderbolt_duration", 0.0),
+                strict_f32("thunderbolt_period", 0.0)?,
+                strict_f32("thunderbolt_duration", 0.0)?,
             )
         } else {
             (0.0, 0.0)
@@ -1257,37 +1313,37 @@ impl EnvDescriptor {
             clouds_texture,
             clouds_color,
             sky_color: parse_f32_3(doc.read_str(identifier, "sky_color"), [1.0; 3]),
-            sky_rotation: doc.read_f32(identifier, "sky_rotation", 0.0).to_radians(),
-            far_plane: doc.read_f32(identifier, "far_plane", 400.0),
+            sky_rotation: strict_f32("sky_rotation", 0.0)?.to_radians(),
+            far_plane: strict_f32("far_plane", 400.0)?,
             fog_color: parse_f32_3(doc.read_str(identifier, "fog_color"), [1.0; 3]),
-            fog_density: doc.read_f32(identifier, "fog_density", 0.0),
-            fog_distance: doc.read_f32(identifier, "fog_distance", 400.0),
-            rain_density: doc.read_f32(identifier, "rain_density", 0.0).clamp(0.0, 1.0),
+            fog_density: strict_f32("fog_density", 0.0)?,
+            fog_distance: strict_f32("fog_distance", 400.0)?,
+            rain_density: strict_f32("rain_density", 0.0)?.clamp(0.0, 1.0),
             rain_color: parse_f32_3(doc.read_str(identifier, "rain_color"), [0.0; 3]),
             bolt_period,
             bolt_duration,
-            wind_velocity: doc.read_f32(identifier, "wind_velocity", 0.0),
-            wind_direction: doc.read_f32(identifier, "wind_direction", 0.0).to_radians(),
-            volumetric_intensity_factor: doc.read_f32(
-                identifier,
-                "volumetric_intensity_factor",
-                1.0,
-            ),
-            volumetric_distance_factor: doc.read_f32(identifier, "volumetric_distance_factor", 1.0),
+            wind_velocity: strict_f32("wind_velocity", 0.0)?,
+            wind_direction: strict_f32("wind_direction", 0.0)?.to_radians(),
+            volumetric_intensity_factor: strict_f32("volumetric_intensity_factor", 1.0)?,
+            volumetric_distance_factor: strict_f32("volumetric_distance_factor", 1.0)?,
             ambient_color: parse_f32_3(doc.read_str(identifier, "ambient_color"), [0.0; 3]),
             hemi_color: parse_f32_4(doc.read_str(identifier, "hemisphere_color"), [1.0; 4]),
             sun_color: parse_f32_3(doc.read_str(identifier, "sun_color"), [1.0; 3]),
             sun_dir: [0.0, -1.0, 0.0],
-            sun_shafts_intensity: doc.read_f32(identifier, "sun_shafts_intensity", 0.0),
-            water_intensity: doc.read_f32(identifier, "water_intensity", 1.0),
-            hemi_vibrance: doc.read_f32(identifier, "hemi_vibrance", 1.0),
-            hemi_contrast: doc.read_f32(identifier, "hemi_contrast", 1.0),
-            wet_surfaces: doc.read_f32(identifier, "wet_surface_factor", 0.0),
-            tree_amplitude_intensity: doc.read_f32(identifier, "tree_amplitude_intensity", 0.01),
-            bloom_threshold: doc.read_f32(identifier, "bloom_threshold", 3.5),
-            bloom_exposure: doc.read_f32(identifier, "bloom_exposure", 3.0),
-            bloom_sky_intensity: doc.read_f32(identifier, "bloom_sky_intensity", 0.6),
-            sun_id: doc.read_str(identifier, "sun").unwrap_or("").trim().to_string(),
+            sun_shafts_intensity: strict_f32("sun_shafts_intensity", 0.0)?,
+            water_intensity: strict_f32("water_intensity", 1.0)?,
+            hemi_vibrance: strict_f32("hemi_vibrance", 1.0)?,
+            hemi_contrast: strict_f32("hemi_contrast", 1.0)?,
+            wet_surfaces: strict_f32("wet_surface_factor", 0.0)?,
+            tree_amplitude_intensity: strict_f32("tree_amplitude_intensity", 0.01)?,
+            bloom_threshold: strict_f32("bloom_threshold", 3.5)?,
+            bloom_exposure: strict_f32("bloom_exposure", 3.0)?,
+            bloom_sky_intensity: strict_f32("bloom_sky_intensity", 0.6)?,
+            sun_id: doc
+                .read_str(identifier, "sun")
+                .unwrap_or("")
+                .trim()
+                .to_string(),
             thunderbolt_collection_id,
             env_ambient_id: doc
                 .read_str(identifier, "ambient")
@@ -1319,7 +1375,9 @@ impl EnvDescriptor {
             descriptor.bloom_exposure,
             descriptor.bloom_sky_intensity,
         ];
-        let colors = descriptor.clouds_color.iter()
+        let mut colors = descriptor
+            .clouds_color
+            .iter()
             .chain(descriptor.sky_color.iter())
             .chain(descriptor.fog_color.iter())
             .chain(descriptor.rain_color.iter())
@@ -1327,8 +1385,7 @@ impl EnvDescriptor {
             .chain(descriptor.hemi_color.iter())
             .chain(descriptor.sun_color.iter())
             .chain(descriptor.sun_dir.iter());
-        if numeric.iter().any(|value| !value.is_finite())
-            || colors.any(|value| !value.is_finite())
+        if numeric.iter().any(|value| !value.is_finite()) || colors.any(|value| !value.is_finite())
         {
             return Err(FormatError::InvalidValue(
                 "weather descriptor contains a non-finite value",
@@ -1599,8 +1656,7 @@ impl ScopeEyeLerpState {
         } else {
             let t = interp.clamp(0.0, 1.0);
             for i in 0..3 {
-                self.eye_position_lerp[i] =
-                    self.eye_position_lerp[i] * (1.0 - t) + cam_pos[i] * t;
+                self.eye_position_lerp[i] = self.eye_position_lerp[i] * (1.0 - t) + cam_pos[i] * t;
                 self.eye_direction_lerp[i] =
                     self.eye_direction_lerp[i] * (1.0 - t) + cam_dir[i] * t;
             }
@@ -2149,8 +2205,10 @@ impl MixedEnvironment {
     #[inline]
     pub fn sky_dds_vpaths(&self) -> (Option<String>, Option<String>) {
         (
-            (!self.sky_texture_a.is_empty()).then(|| texture_stem_to_dds_vpath(&self.sky_texture_a)),
-            (!self.sky_texture_b.is_empty()).then(|| texture_stem_to_dds_vpath(&self.sky_texture_b)),
+            (!self.sky_texture_a.is_empty())
+                .then(|| texture_stem_to_dds_vpath(&self.sky_texture_a)),
+            (!self.sky_texture_b.is_empty())
+                .then(|| texture_stem_to_dds_vpath(&self.sky_texture_b)),
         )
     }
 
@@ -2314,8 +2372,11 @@ pub fn lerp_descriptors(
         b.volumetric_intensity_factor,
         f,
     );
-    let volumetric_distance_factor =
-        lerp_f32(a.volumetric_distance_factor, b.volumetric_distance_factor, f);
+    let volumetric_distance_factor = lerp_f32(
+        a.volumetric_distance_factor,
+        b.volumetric_distance_factor,
+        f,
+    );
     let tree_amplitude_intensity =
         lerp_f32(a.tree_amplitude_intensity, b.tree_amplitude_intensity, f);
     let bloom_threshold = lerp_f32(a.bloom_threshold, b.bloom_threshold, f);
@@ -2430,7 +2491,9 @@ impl WeatherCycle {
             match EnvDescriptor::from_ltx(doc, sec) {
                 Ok(desc) => descriptors.push(desc),
                 Err(err) => {
-                    eprintln!("[weather] skipping invalid descriptor section '{sec}' in '{name}': {err}");
+                    eprintln!(
+                        "[weather] skipping invalid descriptor section '{sec}' in '{name}': {err}"
+                    );
                 }
             }
         }
@@ -2444,15 +2507,15 @@ impl WeatherCycle {
     /// Find bracketing descriptors `(prev, next, weight)` for `game_time_sec` (`CEnvironment::SelectEnvs`).
     pub fn select_at(&self, game_time_sec: f32) -> Option<(&EnvDescriptor, &EnvDescriptor, f32)> {
         if self.descriptors.len() < 2 {
-            return self
-                .descriptors
-                .first()
-                .map(|d| (d, d, 0.0));
+            return self.descriptors.first().map(|d| (d, d, 0.0));
         }
         let gt = normalize_time(game_time_sec);
         let idx = self.descriptors.partition_point(|d| d.exec_time < gt);
         let (e0, e1) = if idx == self.descriptors.len() || idx == 0 {
-            (&self.descriptors[self.descriptors.len() - 1], &self.descriptors[0])
+            (
+                &self.descriptors[self.descriptors.len() - 1],
+                &self.descriptors[0],
+            )
         } else {
             (&self.descriptors[idx - 1], &self.descriptors[idx])
         };
@@ -2873,17 +2936,22 @@ impl RainEffectState {
             camera_pos[1] + camera_dir[1] * 5.0,
             camera_pos[2] + camera_dir[2] * 5.0,
         ];
-        let angle =
-            rng_range(&mut self.rng, -self.config.drop_angle_rad, self.config.drop_angle_rad)
-                * (1.5 - wind_vel);
+        let angle = rng_range(
+            &mut self.rng,
+            -self.config.drop_angle_rad,
+            self.config.drop_angle_rad,
+        ) * (1.5 - wind_vel);
         let dir = random_dir_cone(&mut self.rng, rain_axis, angle);
         let pos = [
             rain_offset[0] + final_view[0] + rx,
             self.config.source_offset + camera_pos[1],
             rain_offset[1] + final_view[2] + rz,
         ];
-        let speed = rng_range(&mut self.rng, self.config.drop_speed_min, self.config.drop_speed_max)
-            * self.config.drop_speed_scale
+        let speed = rng_range(
+            &mut self.rng,
+            self.config.drop_speed_min,
+            self.config.drop_speed_max,
+        ) * self.config.drop_speed_scale
             * (wind_vel * 1.5).clamp(0.5, 1.0);
 
         let mut item = RainDropItem {
@@ -2936,8 +3004,8 @@ impl RainEffectState {
         wind_velocity: f32,
         hemi_luminance: f32,
     ) {
-        let wind_vel = (wind_velocity * 0.001).clamp(0.0, 1.0)
-            * if rain_density > 0.0 { 1.0 } else { 0.0 };
+        let wind_vel =
+            (wind_velocity * 0.001).clamp(0.0, 1.0) * if rain_density > 0.0 { 1.0 } else { 0.0 };
         let factor = rain_density * 0.5 + wind_vel * 0.5;
         let t = dt_sec.clamp(0.001, 1.0);
         let hemi = hemi_luminance.max(0.0);
@@ -3522,9 +3590,17 @@ impl ThunderboltEffectState {
                 ];
 
                 let dev = [
-                    rng_range(&mut self.rng, -global_params.tilt_rad, global_params.tilt_rad),
+                    rng_range(
+                        &mut self.rng,
+                        -global_params.tilt_rad,
+                        global_params.tilt_rad,
+                    ),
                     rng_range(&mut self.rng, 0.0, std::f32::consts::TAU),
-                    rng_range(&mut self.rng, -global_params.tilt_rad, global_params.tilt_rad),
+                    rng_range(
+                        &mut self.rng,
+                        -global_params.tilt_rad,
+                        global_params.tilt_rad,
+                    ),
                 ];
                 let mut xf = matrix_set_xyzi_translate(dev, [0.0, 0.0, 0.0]);
                 let light_dir = matrix_transform_dir(&xf, [0.0, -1.0, 0.0]);
@@ -3597,7 +3673,10 @@ impl ThunderboltEffectState {
             };
 
             let flash_rgb = if let Some(lib) = light_anims {
-                if let Some(anim) = lib.find_item(&desc.color_anim).or_else(|| lib.find_item_ci(&desc.color_anim)) {
+                if let Some(anim) = lib
+                    .find_item(&desc.color_anim)
+                    .or_else(|| lib.find_item_ci(&desc.color_anim))
+                {
                     let mut normalized_anim = LightAnimItem {
                         fps: anim.frame_count.max(1) as f32,
                         ..anim.clone()
@@ -3923,7 +4002,12 @@ impl LensFlareState {
         }
         f_vis_result *= 1.0 / (LENS_FLARE_MAX_RAYS as f32);
 
-        blend_lerp(&mut self.f_blend, f_vis_result, LENS_FLARE_BLEND_DEC_SPEED, dt);
+        blend_lerp(
+            &mut self.f_blend,
+            f_vis_result,
+            LENS_FLARE_BLEND_DEC_SPEED,
+            dt,
+        );
         self.f_blend = self.f_blend.clamp(0.0, 1.0);
 
         if desc.has_gradient {
@@ -4255,7 +4339,11 @@ fog_color = 0.25
 
         assert_eq!(CLOUDS_HEMI_POSITIONS.len(), CLOUDS_HEMI_VERTEX_COUNT);
         assert_eq!(CLOUDS_HEMI_INDICES.len(), CLOUDS_HEMI_INDEX_COUNT);
-        assert!(CLOUDS_HEMI_INDICES.iter().all(|&i| (i as usize) < CLOUDS_HEMI_VERTEX_COUNT));
+        assert!(
+            CLOUDS_HEMI_INDICES
+                .iter()
+                .all(|&i| (i as usize) < CLOUDS_HEMI_VERTEX_COUNT)
+        );
         for p in &CLOUDS_HEMI_POSITIONS {
             let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
             assert!((len - 1.0).abs() < 1e-4);
@@ -4502,7 +4590,10 @@ wind_direction = 45.0
         );
         assert_eq!(uni.screen_res, [1920.0, 1080.0, 1.0 / 1920.0, 1.0 / 1080.0]);
         assert!((uni.ogse_c_screen[2] - 1.0).abs() < 1e-5);
-        assert_eq!(uni.near_far_plane, [DEFAULT_VIEWPORT_NEAR, env.far_plane, 0.0, 0.0]);
+        assert_eq!(
+            uni.near_far_plane,
+            [DEFAULT_VIEWPORT_NEAR, env.far_plane, 0.0, 0.0]
+        );
         assert!((uni.rain_params[1] - dried).abs() < 1e-6);
         assert_eq!(uni.timers_game[3], 3.0);
         let fog_at_near = uni.fog_plane[0] * 0.0
@@ -4636,12 +4727,8 @@ sun = sun_clear
         // Lens flare looking straight toward the sun (-sun_dir = +0.5Y, +Z normalized)
         mixed.sun_dir = normalize_vec3([0.0, -0.2, -1.0]);
         let mut lf = LensFlareState::new();
-        let proj = crate::camera::matrix_build_projection(
-            std::f32::consts::FRAC_PI_2,
-            1.0,
-            0.2,
-            500.0,
-        );
+        let proj =
+            crate::camera::matrix_build_projection(std::f32::consts::FRAC_PI_2, 1.0, 0.2, 500.0);
         let view = crate::camera::matrix_build_camera_dir(
             [0.0, 2.0, 0.0],
             [0.0, 0.2, 1.0],
@@ -4756,12 +4843,14 @@ sun = sun_clear
 
         let mut cmap = ColorMapCacheState::new();
         assert_eq!(cmap.set_textures("fx\\cmap_day", ""), [true, false]);
-        assert_eq!(cmap.set_textures("fx\\cmap_day", "fx\\cmap_night"), [false, true]);
+        assert_eq!(
+            cmap.set_textures("fx\\cmap_day", "fx\\cmap_night"),
+            [false, true]
+        );
         assert_eq!(cmap.set_textures("", "fx\\cmap_night"), [true, false]);
         assert_eq!(cmap.slot_names(), ["", "fx\\cmap_night"]);
     }
 }
-
 
 #[cfg(test)]
 mod environment_global_numeric_tests {

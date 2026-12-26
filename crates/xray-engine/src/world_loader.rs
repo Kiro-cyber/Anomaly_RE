@@ -18,12 +18,15 @@ use xray_formats::cform::{CformModel, RaycastHit};
 use xray_formats::chunk::FormatError;
 use xray_formats::details::LevelDetails;
 use xray_formats::gamemtl::GameMaterialLibrary;
-use xray_formats::hom::{frustum_planes, ClipFrustum, OccRasterizer, HomMesh};
+use xray_formats::hom::{ClipFrustum, HomMesh, OccRasterizer, frustum_planes};
 use xray_formats::level::{
     LevelData, LevelGeometry, LevelShaderRef, PortalTraversalOptions, PortalTraversalResult,
     ResolvedLevelMesh, d3d_decl_type, d3d_decl_usage,
 };
-use xray_formats::ogf::{matrix_invert_43, matrix_mul_44, matrix_transform_point, OgfBBox, OgfBSphere, OgfModel, OgfTextureLink, OgfVisualType, XRayMatrix};
+use xray_formats::ogf::{
+    OgfBBox, OgfBSphere, OgfModel, OgfTextureLink, OgfVisualType, XRayMatrix, matrix_invert_43,
+    matrix_mul_44, matrix_transform_point,
+};
 use xray_formats::scop::ScopWeatherState;
 use xray_formats::shaders_xr::{LevelEnvModifiers, LevelFogVolumes, LevelStaticParticles};
 use xray_formats::skinning::matrix_transform_dir;
@@ -31,27 +34,35 @@ use xray_formats::sound_env::{LevelStaticSounds, SoundOcclusionMesh};
 use xray_formats::spawns::{LevelGameData, LevelSpawnData, RPointType};
 use xray_formats::thm::ResolvedTextureLinks;
 use xray_formats::vfs_bridge::{
-    load_cform_from_vfs, load_details_from_vfs, load_env_mods_from_vfs, load_fog_volumes_from_vfs,
-    load_gamemtl_from_vfs, load_hom_from_vfs, load_level_ai_from_vfs, load_level_from_vfs,
-    load_level_game_from_vfs, load_level_gct_from_vfs, load_level_geometry_from_vfs,
-    load_level_spawn_from_vfs, load_ogf_from_vfs, load_ps_static_from_vfs, load_som_from_vfs,
-    load_static_sounds_from_vfs, load_weather_library_from_vfs, resolve_ogf_texture_links,
-    AssetLoadError,
+    AssetLoadError, load_cform_from_vfs, load_details_from_vfs, load_env_mods_from_vfs,
+    load_fog_volumes_from_vfs, load_gamemtl_from_vfs, load_hom_from_vfs, load_level_ai_from_vfs,
+    load_level_from_vfs, load_level_game_from_vfs, load_level_gct_from_vfs,
+    load_level_geometry_from_vfs, load_level_spawn_from_vfs, load_ogf_from_vfs,
+    load_ps_static_from_vfs, load_som_from_vfs, load_static_sounds_from_vfs,
+    load_weather_library_from_vfs, resolve_ogf_texture_links,
 };
 use xray_formats::weather::{
-    normalize_time, EnvBoost, EnvGlobalParams, MixedEnvironment, RainEffectState, RainFrameOutput,
-    ThunderboltEffectState, ThunderboltFrameOutput, WeatherLibrary, WetnessState, WindAnimState,
-    DEFAULT_WETNESS_MULTIPLIERS,
+    DEFAULT_WETNESS_MULTIPLIERS, EnvBoost, EnvGlobalParams, MixedEnvironment, RainEffectState,
+    RainFrameOutput, ThunderboltEffectState, ThunderboltFrameOutput, WeatherLibrary, WetnessState,
+    WindAnimState, normalize_time,
 };
-use xray_vfs::{normalize_virtual_path, VfsError, VirtualFileSystem};
+use xray_vfs::{VfsError, VirtualFileSystem, normalize_virtual_path};
 
 /// Error produced while streaming level geometry, visuals, or environment assets from VFS.
 #[derive(Debug)]
 pub enum WorldLoadError {
     Asset(AssetLoadError),
-    MissingRequiredFile { level_dir: String, file: &'static str },
-    InvalidMesh { visual_index: usize, reason: FormatError },
-    DynamicModelCacheInvariant { vpath: String },
+    MissingRequiredFile {
+        level_dir: String,
+        file: &'static str,
+    },
+    InvalidMesh {
+        visual_index: usize,
+        reason: FormatError,
+    },
+    DynamicModelCacheInvariant {
+        vpath: String,
+    },
 }
 
 impl fmt::Display for WorldLoadError {
@@ -61,11 +72,20 @@ impl fmt::Display for WorldLoadError {
             Self::MissingRequiredFile { level_dir, file } => {
                 write!(f, "missing required level file '{file}' in '{level_dir}'")
             }
-            Self::InvalidMesh { visual_index, reason } => {
-                write!(f, "failed to resolve level visual {visual_index}: {reason:?}")
+            Self::InvalidMesh {
+                visual_index,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "failed to resolve level visual {visual_index}: {reason:?}"
+                )
             }
             Self::DynamicModelCacheInvariant { vpath } => {
-                write!(f, "dynamic model cache insertion was not observable for '{vpath}'")
+                write!(
+                    f,
+                    "dynamic model cache insertion was not observable for '{vpath}'"
+                )
             }
         }
     }
@@ -300,7 +320,10 @@ impl WorldWeatherState {
                 camera_dir,
                 None,
                 mixed.hemi_color[1].max(0.0),
-                |orig, dir, max_dist| bvh.raycast_nearest(orig, dir, max_dist, true).map(|h| h.range),
+                |orig, dir, max_dist| {
+                    bvh.raycast_nearest(orig, dir, max_dist, true)
+                        .map(|h| h.range)
+                },
             );
             let tb_frame = self.thunderbolt.step_with_raycast(
                 dt,
@@ -311,7 +334,10 @@ impl WorldWeatherState {
                 camera_pos,
                 [1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0],
-                |orig, dir, max_dist| bvh.raycast_nearest(orig, dir, max_dist, true).map(|h| h.range),
+                |orig, dir, max_dist| {
+                    bvh.raycast_nearest(orig, dir, max_dist, true)
+                        .map(|h| h.range)
+                },
             );
             (rain_frame, tb_frame)
         } else {
@@ -398,9 +424,7 @@ impl LoadedWorld {
         if !self.dynamic_models.contains_key(&canonical_key) {
             let model = load_ogf_from_vfs(vfs, &canonical_key)?;
             let mut texture_links = Vec::new();
-            if resolve_textures
-                && let Some(link) = extract_ogf_texture_link(&model)
-            {
+            if resolve_textures && let Some(link) = extract_ogf_texture_link(&model) {
                 texture_links.push(resolve_ogf_texture_links(vfs, &link)?);
             }
             self.dynamic_models.insert(
@@ -412,11 +436,11 @@ impl LoadedWorld {
                 },
             );
         }
-        self.dynamic_models
-            .get(&canonical_key)
-            .ok_or_else(|| WorldLoadError::DynamicModelCacheInvariant {
+        self.dynamic_models.get(&canonical_key).ok_or_else(|| {
+            WorldLoadError::DynamicModelCacheInvariant {
                 vpath: canonical_key,
-            })
+            }
+        })
     }
 
     /// Discard heavy CPU-side vertex and index buffers after uploading to GPU,
@@ -460,11 +484,18 @@ impl LoadedWorld {
                 p.section.eq_ignore_ascii_case("actor")
                     || p.name_replace.to_ascii_lowercase().starts_with("actor")
             }) {
-                return Some((actor_pkt.position, [actor_pkt.angle[0], actor_pkt.angle[1], actor_pkt.angle[2]]));
+                return Some((
+                    actor_pkt.position,
+                    [actor_pkt.angle[0], actor_pkt.angle[1], actor_pkt.angle[2]],
+                ));
             }
         }
         if let Some(game) = &self.level_game {
-            if let Some(rp) = game.rpoints.iter().find(|r| matches!(r.point_type, RPointType::ActorSpawn)) {
+            if let Some(rp) = game
+                .rpoints
+                .iter()
+                .find(|r| matches!(r.point_type, RPointType::ActorSpawn))
+            {
                 return Some((rp.pos, [rp.rot[0], rp.rot[1], rp.rot[2]]));
             }
         }
@@ -497,7 +528,14 @@ impl LoadedWorld {
             ([0.0, 1.8, 0.0], [0.0, 0.0, 0.0])
         } else if let Some(cf) = &self.cform {
             let aabb = &cf.header.aabb;
-            ([(aabb.min[0] + aabb.max[0]) * 0.5, 1.8, (aabb.min[2] + aabb.max[2]) * 0.5], [0.0, 0.0, 0.0])
+            (
+                [
+                    (aabb.min[0] + aabb.max[0]) * 0.5,
+                    1.8,
+                    (aabb.min[2] + aabb.max[2]) * 0.5,
+                ],
+                [0.0, 0.0, 0.0],
+            )
         } else {
             ([0.0, 1.8, 0.0], [0.0, 0.0, 0.0])
         };
@@ -632,7 +670,8 @@ impl WorldLoader {
                 return Err(WorldLoadError::MissingRequiredFile {
                     level_dir: config.level_dir.clone(),
                     file: "level",
-                }.into());
+                }
+                .into());
             }
             Err(e) => return Err(WorldLoadError::Asset(e).into()),
         };
@@ -690,7 +729,9 @@ impl WorldLoader {
                 load_optional(|| load_static_sounds_from_vfs(vfs, &config.level_dir))?,
             )
         } else {
-            (None, None, None, None, None, None, None, None, None, None, None, None)
+            (
+                None, None, None, None, None, None, None, None, None, None, None, None,
+            )
         };
 
         stage(LoadStage::Visuals)?;
@@ -794,12 +835,15 @@ fn resolve_level_visuals(
             None => None,
         };
         if let Some(tree) = &visual.tree_def {
-            let buffer_id = visual.gcontainer.map(|gc| gc.vb_id)
+            let buffer_id = visual
+                .gcontainer
+                .map(|gc| gc.vb_id)
                 .or_else(|| visual.vcontainer.map(|vc| vc.id));
             place_tree_mesh(&mut mesh, &tree.xform, geom, buffer_id);
-            if let (Some(fp), Some(gx), Some(gc)) = (&mut fastpath, level_geomx, visual.fastpath_gcontainer) {
+            if let (Some(fp), Some(gx), Some(gc)) =
+                (&mut fastpath, level_geomx, visual.fastpath_gcontainer)
+            {
                 place_tree_mesh(fp, &tree.xform, gx, Some(gc.vb_id));
-
             }
         }
 
@@ -810,11 +854,16 @@ fn resolve_level_visuals(
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     let mut links = Vec::with_capacity(shader_ref.textures.len());
                     for texture in &shader_ref.textures {
-                        let mut resolved = resolve_ogf_texture_links(vfs, &OgfTextureLink {
-                            shader: shader_ref.shader.clone(),
-                            texture: texture.clone(),
-                        })?;
-                        if let Some(path) = resolve_level_texture_vpath(vfs, level_dir, &resolved.diffuse_name) {
+                        let mut resolved = resolve_ogf_texture_links(
+                            vfs,
+                            &OgfTextureLink {
+                                shader: shader_ref.shader.clone(),
+                                texture: texture.clone(),
+                            },
+                        )?;
+                        if let Some(path) =
+                            resolve_level_texture_vpath(vfs, level_dir, &resolved.diffuse_name)
+                        {
                             resolved.diffuse_dds = path;
                         }
                         links.push(resolved);
@@ -870,15 +919,20 @@ fn mesh_bounds(mesh: &ResolvedLevelMesh) -> Option<(OgfBBox, OgfBSphere)> {
 
     // Use f64 for the midpoint and radius so widely separated finite f32 vertices
     // cannot overflow during bounds construction.
-    let center = std::array::from_fn(|axis| {
-        ((f64::from(min[axis]) + f64::from(max[axis])) * 0.5) as f32
-    });
-    let radius_sq = mesh.vertices.iter().map(|vertex| {
-        (0..3).map(|axis| {
-            let delta = f64::from(vertex.position[axis]) - f64::from(center[axis]);
-            delta * delta
-        }).sum::<f64>()
-    }).fold(0.0_f64, f64::max);
+    let center =
+        std::array::from_fn(|axis| ((f64::from(min[axis]) + f64::from(max[axis])) * 0.5) as f32);
+    let radius_sq = mesh
+        .vertices
+        .iter()
+        .map(|vertex| {
+            (0..3)
+                .map(|axis| {
+                    let delta = f64::from(vertex.position[axis]) - f64::from(center[axis]);
+                    delta * delta
+                })
+                .sum::<f64>()
+        })
+        .fold(0.0_f64, f64::max);
     let radius = radius_sq.sqrt().min(f64::from(f32::MAX)) as f32;
 
     Some((OgfBBox { min, max }, OgfBSphere { center, radius }))
@@ -890,11 +944,18 @@ fn place_tree_mesh(
     geometry: &LevelGeometry,
     buffer_id: Option<u32>,
 ) {
-    let packed_uv = buffer_id.and_then(|id| geometry.vertex_buffers.get(id as usize))
-        .is_some_and(|buffer| buffer.declarator.elements.iter().any(|element| {
-            element.usage == d3d_decl_usage::TEXCOORD && element.usage_index == 0
-                && matches!(element.decl_type, d3d_decl_type::SHORT2 | d3d_decl_type::SHORT4)
-        }));
+    let packed_uv = buffer_id
+        .and_then(|id| geometry.vertex_buffers.get(id as usize))
+        .is_some_and(|buffer| {
+            buffer.declarator.elements.iter().any(|element| {
+                element.usage == d3d_decl_usage::TEXCOORD
+                    && element.usage_index == 0
+                    && matches!(
+                        element.decl_type,
+                        d3d_decl_type::SHORT2 | d3d_decl_type::SHORT4
+                    )
+            })
+        });
     let normals = matrix_invert_43(xform).map(|inv| matrix_transpose_44(&inv));
     for vertex in &mut mesh.vertices {
         vertex.position = matrix_transform_point(xform, vertex.position);
@@ -961,7 +1022,6 @@ fn extract_ogf_texture_link(model: &OgfModel) -> Option<OgfTextureLink> {
     None
 }
 
-
 #[cfg(test)]
 mod tree_bounds_tests {
     use super::mesh_bounds;
@@ -973,9 +1033,18 @@ mod tree_bounds_tests {
         let mesh = ResolvedLevelMesh {
             shader: None,
             vertices: vec![
-                StaticVertex { position: [98.0, 19.0, -4.0], ..Default::default() },
-                StaticVertex { position: [102.0, 19.0, -4.0], ..Default::default() },
-                StaticVertex { position: [100.0, 23.0, 0.0], ..Default::default() },
+                StaticVertex {
+                    position: [98.0, 19.0, -4.0],
+                    ..Default::default()
+                },
+                StaticVertex {
+                    position: [102.0, 19.0, -4.0],
+                    ..Default::default()
+                },
+                StaticVertex {
+                    position: [100.0, 23.0, 0.0],
+                    ..Default::default()
+                },
             ],
             indices: vec![0, 1, 2],
         };
@@ -992,8 +1061,14 @@ mod tree_bounds_tests {
         let mesh = ResolvedLevelMesh {
             shader: None,
             vertices: vec![
-                StaticVertex { position: [0.0, 0.0, 0.0], ..Default::default() },
-                StaticVertex { position: [f32::INFINITY, 1.0, 1.0], ..Default::default() },
+                StaticVertex {
+                    position: [0.0, 0.0, 0.0],
+                    ..Default::default()
+                },
+                StaticVertex {
+                    position: [f32::INFINITY, 1.0, 1.0],
+                    ..Default::default()
+                },
             ],
             indices: vec![],
         };

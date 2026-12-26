@@ -6,19 +6,23 @@
 //! 3. Deferred combine pass with 3-split CSM shadow evaluation, PCF filtering, and smooth cascade boundary blending.
 //! 4. SSFX volumetric light shaft inscattering evaluation from 16-step raymarching.
 
-#![allow(clippy::manual_div_ceil, clippy::identity_op, clippy::field_reassign_with_default)]
+#![allow(
+    clippy::manual_div_ceil,
+    clippy::identity_op,
+    clippy::field_reassign_with_default
+)]
 
 use std::mem::ManuallyDrop;
-use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
 
-use xray_formats::sun::{
-    build_3split_csm_atlas, CsmAtlasPacking, GpuCsmSplitUniforms, SunCascadeConfig,
-};
 use xray_formats::XRAY_IDENTITY_MATRIX;
+use xray_formats::sun::{
+    CsmAtlasPacking, GpuCsmSplitUniforms, SunCascadeConfig, build_3split_csm_atlas,
+};
 use xray_render_dx12::postprocess::PostprocessPushConstants;
 use xray_render_dx12::renderer::Dx12Renderer;
 use xray_render_dx12::shadow::CascadedShadowAtlas;
@@ -133,14 +137,7 @@ fn readback_rgba8(buffer: &ID3D12Resource, width: u32, height: u32, x: u32, y: u
     }
 }
 
-fn create_solid_color_rgba8_dds(
-    width: u32,
-    height: u32,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-) -> Vec<u8> {
+fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     let pixel_count = (width * height) as usize;
     let mut dds = vec![0u8; 128 + pixel_count * 4];
     dds[0..4].copy_from_slice(b"DDS ");
@@ -221,7 +218,9 @@ fn test_csm_atlas_allocation_and_plan_upload() {
     });
 
     let mut renderer = Dx12Renderer::new(1).expect("renderer create failed");
-    renderer.attach_window(window.0, 64, 64).expect("attach failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach failed");
 
     let tile_size = 128;
     let mut atlas = CascadedShadowAtlas::new(
@@ -296,7 +295,9 @@ fn test_csm_atlas_cascade_viewports_and_lifecycle() {
     });
 
     let mut renderer = Dx12Renderer::new(1).expect("renderer create failed");
-    renderer.attach_window(window.0, 64, 64).expect("attach failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach failed");
 
     let tile_size = 64;
     let mut atlas = CascadedShadowAtlas::new(
@@ -341,7 +342,10 @@ fn test_csm_atlas_cascade_viewports_and_lifecycle() {
 
     // 3. End atlas pass (transitions to PIXEL_SHADER_RESOURCE for bindless sampling)
     atlas.end_atlas_pass(cmd);
-    assert_eq!(atlas.current_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    assert_eq!(
+        atlas.current_state,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+    );
 
     renderer.end_frame(false).expect("end_frame failed");
     renderer.wait_for_gpu().expect("wait_for_gpu failed");
@@ -369,16 +373,24 @@ fn test_csm_deferred_combine_hardware_readback() {
     });
 
     let mut renderer = Dx12Renderer::new(1).expect("renderer create failed");
-    renderer.attach_window(window.0, 64, 64).expect("attach failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach failed");
 
     // Load textures
     let white_dds = create_solid_color_rgba8_dds(4, 4, 255, 255, 255, 255);
     let normal_dds = create_solid_color_rgba8_dds(4, 4, 128, 128, 255, 128); // Roughness = 0.5
-    let material_dds = create_solid_color_rgba8_dds(4, 4, 0, 128, 64, 1);    // Specular = 64
+    let material_dds = create_solid_color_rgba8_dds(4, 4, 0, 128, 64, 1); // Specular = 64
 
-    let albedo_tex = renderer.load_texture_from_dds("csm_albedo15.dds", &white_dds).unwrap();
-    let normal_tex = renderer.load_texture_from_dds("csm_normal15.dds", &normal_dds).unwrap();
-    let material_tex = renderer.load_texture_from_dds("csm_material15.dds", &material_dds).unwrap();
+    let albedo_tex = renderer
+        .load_texture_from_dds("csm_albedo15.dds", &white_dds)
+        .unwrap();
+    let normal_tex = renderer
+        .load_texture_from_dds("csm_normal15.dds", &normal_dds)
+        .unwrap();
+    let material_tex = renderer
+        .load_texture_from_dds("csm_material15.dds", &material_dds)
+        .unwrap();
 
     let quad = create_fullscreen_quad(&mut renderer);
 
@@ -422,7 +434,9 @@ fn test_csm_deferred_combine_hardware_readback() {
     // Clear and rasterize into CSM atlas
     renderer.update_camera(&identity_camera()).unwrap();
     atlas.begin_atlas_pass(renderer.current_cmd_list.as_ref().unwrap());
-    renderer.draw_csm_shadow_mesh(&atlas, 0, quad, u32::MAX).unwrap();
+    renderer
+        .draw_csm_shadow_mesh(&atlas, 0, quad, u32::MAX)
+        .unwrap();
     atlas.end_atlas_pass(renderer.current_cmd_list.as_ref().unwrap());
 
     // Render G-Buffer
@@ -520,7 +534,10 @@ fn test_csm_deferred_combine_hardware_readback() {
 
     // Read back pixel at quad center
     let center_px = readback_rgba8(&readback, 64, 64, 32, 32);
-    assert!(center_px[0] > 200, "the surface should receive direct sunlight, got {center_px:?}");
+    assert!(
+        center_px[0] > 200,
+        "the surface should receive direct sunlight, got {center_px:?}"
+    );
 }
 
 #[test]
@@ -545,15 +562,23 @@ fn test_ssfx_volumetric_shafts_hardware_evaluation() {
     });
 
     let mut renderer = Dx12Renderer::new(1).expect("renderer create failed");
-    renderer.attach_window(window.0, 64, 64).expect("attach failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach failed");
 
     let white_dds = create_solid_color_rgba8_dds(4, 4, 255, 255, 255, 255);
     let normal_dds = create_solid_color_rgba8_dds(4, 4, 128, 128, 255, 128);
     let material_dds = create_solid_color_rgba8_dds(4, 4, 0, 128, 64, 1);
 
-    let albedo_tex = renderer.load_texture_from_dds("csm_albedo15.dds", &white_dds).unwrap();
-    let normal_tex = renderer.load_texture_from_dds("csm_normal15.dds", &normal_dds).unwrap();
-    let material_tex = renderer.load_texture_from_dds("csm_material15.dds", &material_dds).unwrap();
+    let albedo_tex = renderer
+        .load_texture_from_dds("csm_albedo15.dds", &white_dds)
+        .unwrap();
+    let normal_tex = renderer
+        .load_texture_from_dds("csm_normal15.dds", &normal_dds)
+        .unwrap();
+    let material_tex = renderer
+        .load_texture_from_dds("csm_material15.dds", &material_dds)
+        .unwrap();
 
     let quad = create_fullscreen_quad(&mut renderer);
 

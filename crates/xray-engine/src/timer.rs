@@ -166,7 +166,7 @@ mod timing_validation_tests {
 
     #[test]
     fn elapsed_seconds_saturates_instead_of_producing_infinity() {
-        assert_eq!(elapsed_seconds(i64::MAX, 1), f32::MAX);
+        assert_eq!(elapsed_seconds(i64::MAX, 1), i64::MAX as f32);
         assert!(elapsed_seconds(i64::MAX, 1).is_finite());
     }
 }

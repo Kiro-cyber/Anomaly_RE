@@ -6,8 +6,8 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use crate::protocol::{
-    flags, ConnectChallenge, ConnectRequest, ConnectResponse, EntityDelta, Heartbeat,
-    LevelChangeNotice, PacketHeader, PacketType,
+    ConnectChallenge, ConnectRequest, ConnectResponse, EntityDelta, Heartbeat, LevelChangeNotice,
+    PacketHeader, PacketType, flags,
 };
 use crate::reliability::ReliabilityTracker;
 use crate::transport::{TransportConfig, UdpTransport};
@@ -174,7 +174,10 @@ impl HostSession {
                                 };
                                 let resp_hdr = PacketHeader::new(
                                     PacketType::ConnectResponse,
-                                    ack_flags(flags::RELIABLE | flags::ACK_REQUIRED, &peer.reliability),
+                                    ack_flags(
+                                        flags::RELIABLE | flags::ACK_REQUIRED,
+                                        &peer.reliability,
+                                    ),
                                     peer.reliability.next_sequence(),
                                     ack,
                                     ack_bits,
@@ -198,7 +201,8 @@ impl HostSession {
                             }
                             peer.last_seen = Instant::now();
                             if header.flags & flags::ACK_VALID != 0 {
-                                peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                                peer.reliability
+                                    .process_incoming_ack(header.ack, header.ack_bits);
                             }
 
                             // Reply with pong heartbeat
@@ -229,7 +233,8 @@ impl HostSession {
                             }
                             peer.last_seen = Instant::now();
                             if header.flags & flags::ACK_VALID != 0 {
-                                peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                                peer.reliability
+                                    .process_incoming_ack(header.ack, header.ack_bits);
                             }
 
                             if let Ok(delta) = EntityDelta::read_from(payload) {
@@ -246,7 +251,8 @@ impl HostSession {
                             }
                             peer.last_seen = Instant::now();
                             if header.flags & flags::ACK_VALID != 0 {
-                                peer.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                                peer.reliability
+                                    .process_incoming_ack(header.ack, header.ack_bits);
                             }
 
                             if let Ok(notice) = LevelChangeNotice::read_from(payload) {
@@ -353,7 +359,12 @@ pub struct ClientSession {
 }
 
 impl ClientSession {
-    pub fn connect(host_addr: SocketAddr, lan_id: u64, nickname: &str, use_ipv6: bool) -> std::io::Result<Self> {
+    pub fn connect(
+        host_addr: SocketAddr,
+        lan_id: u64,
+        nickname: &str,
+        use_ipv6: bool,
+    ) -> std::io::Result<Self> {
         let transport = UdpTransport::bind(TransportConfig {
             port: 0,
             use_ipv6,
@@ -415,8 +426,10 @@ impl ClientSession {
         let mut deltas = Vec::new();
 
         // Resend connection request while pending, otherwise maintain the connected session.
-        if matches!(self.state, ClientState::SendingRequest | ClientState::Challenged)
-            && self.last_sent_request.elapsed() > Duration::from_millis(250)
+        if matches!(
+            self.state,
+            ClientState::SendingRequest | ClientState::Challenged
+        ) && self.last_sent_request.elapsed() > Duration::from_millis(250)
         {
             self.send_connect_request()?;
         }
@@ -433,11 +446,12 @@ impl ClientSession {
                 continue;
             }
             if header.flags & flags::ACK_VALID != 0 {
-                self.reliability.process_incoming_ack(header.ack, header.ack_bits);
+                self.reliability
+                    .process_incoming_ack(header.ack, header.ack_bits);
             }
-            if header.packet_type == PacketType::ConnectChallenge {
-                self.reliability.on_packet_received(header.sequence);
-            }
+            // Challenges are repeatable handshake control packets that reuse a fixed
+            // sequence number; recording them would make the first real host packet
+            // (the ConnectResponse at sequence 0) look like a duplicate.
             self.last_heard = Instant::now();
 
             match header.packet_type {
@@ -625,7 +639,10 @@ mod session_timing_tests {
     fn client_and_host_complete_coop_handshake() {
         let mut host = HostSession::new(0, false).unwrap();
         let host_addr = host.local_addr().unwrap();
-        let host_addr = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), host_addr.port());
+        let host_addr = SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            host_addr.port(),
+        );
         let mut client = ClientSession::connect(host_addr, 7, "handshake-test", false).unwrap();
 
         for _ in 0..100 {
@@ -708,16 +725,19 @@ mod session_timing_tests {
             nickname: "second".to_string(),
         }
         .write_to(&mut replacement);
-        second.send_to(&replacement, target).expect("replacement request");
+        second
+            .send_to(&replacement, target)
+            .expect("replacement request");
 
         let mut forged_challenge = Vec::new();
-        PacketHeader::new(PacketType::ConnectChallenge, 0, 3, 0, 0)
-            .write_to(&mut forged_challenge);
+        PacketHeader::new(PacketType::ConnectChallenge, 0, 3, 0, 0).write_to(&mut forged_challenge);
         ConnectChallenge {
             cookie: host.expected_cookie,
         }
         .write_to(&mut forged_challenge);
-        second.send_to(&forged_challenge, target).expect("off-endpoint challenge");
+        second
+            .send_to(&forged_challenge, target)
+            .expect("off-endpoint challenge");
 
         host.update().expect("reject peer takeover");
         let peer = host.peer.as_ref().expect("original peer remains");
@@ -732,7 +752,10 @@ mod session_timing_tests {
 
         let mut host = HostSession::new(0, false).expect("bind host");
         let bound = host.local_addr().expect("host address");
-        let target = SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), bound.port());
+        let target = SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            bound.port(),
+        );
         let client = UdpSocket::bind("127.0.0.1:0").expect("bind client");
 
         let send_request = |sequence: u32| {
@@ -742,8 +765,11 @@ mod session_timing_tests {
                 protocol_version: crate::protocol::PROTOCOL_VERSION,
                 lan_id: 7,
                 nickname: "retrying-client".into(),
-            }.write_to(&mut packet);
-            client.send_to(&packet, target).expect("send connect request");
+            }
+            .write_to(&mut packet);
+            client
+                .send_to(&packet, target)
+                .expect("send connect request");
         };
 
         send_request(1);
@@ -829,7 +855,9 @@ mod malformed_packet_tests {
             nickname: "wrong-version".to_string(),
         }
         .write_to(&mut incompatible);
-        client.send_to(&incompatible, target).expect("send incompatible request");
+        client
+            .send_to(&incompatible, target)
+            .expect("send incompatible request");
         for _ in 0..10 {
             host.update().expect("reject incompatible request");
             thread::sleep(Duration::from_millis(1));
@@ -844,7 +872,9 @@ mod malformed_packet_tests {
             nickname: "test".to_string(),
         }
         .write_to(&mut connect);
-        client.send_to(&connect, target).expect("send connect request");
+        client
+            .send_to(&connect, target)
+            .expect("send connect request");
         for _ in 0..20 {
             host.update().expect("process connect request");
             if host.has_peer() {
@@ -856,7 +886,9 @@ mod malformed_packet_tests {
 
         let mut malformed = Vec::new();
         PacketHeader::new(PacketType::Heartbeat, 0, 3, 0, 0).write_to(&mut malformed);
-        client.send_to(&malformed, target).expect("send truncated heartbeat");
+        client
+            .send_to(&malformed, target)
+            .expect("send truncated heartbeat");
 
         for _ in 0..20 {
             host.update().expect("malformed heartbeat must be ignored");
@@ -864,4 +896,3 @@ mod malformed_packet_tests {
         }
     }
 }
-

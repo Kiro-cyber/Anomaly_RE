@@ -5,24 +5,25 @@
 //! bindless descriptor management, transient memory aliasing, and pipeline caching.
 
 use std::mem::ManuallyDrop;
-use windows::core::{Interface, Result as WinResult, HRESULT};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HWND, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0,
+};
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::{
-    ID3D12Fence, ID3D12GraphicsCommandList, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_CPU_DESCRIPTOR_HANDLE,
-    D3D12_FENCE_FLAG_NONE, D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_0,
-    D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_BARRIER_FLAG_NONE,
-    D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+    D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_FENCE_FLAG_NONE,
+    D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_0, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+    D3D12_RESOURCE_BARRIER_FLAG_NONE, D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
     D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET,
-    D3D12_RESOURCE_TRANSITION_BARRIER, D3D12_VIEWPORT,
+    D3D12_RESOURCE_TRANSITION_BARRIER, D3D12_VIEWPORT, ID3D12Fence, ID3D12GraphicsCommandList,
 };
-use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+use windows::core::{HRESULT, Interface, Result as WinResult};
 
 use crate::allocators::MultiThreadedCommandManager;
 use crate::bindless::{BindlessIndexAllocator, DescriptorIndex};
-use crate::device::Dx12DeviceContext;
 use crate::details::{GpuDetailBatch, GpuDetailInstance, GpuDetailMesh, GpuDetailVertex};
+use crate::device::Dx12DeviceContext;
 use crate::geometry::{GeometryState, UploadBuffer};
 use crate::heaps::TransientHeapManager;
 use crate::pipeline::PipelineManager;
@@ -44,7 +45,10 @@ fn normalized_dimensions(width: u32, height: u32) -> (u32, u32) {
     // D3D12 scissor rectangles use signed 32-bit coordinates. Keep the
     // renderer dimensions representable before ui_flush casts them to i32.
     let max_dimension = i32::MAX as u32;
-    (width.clamp(1, max_dimension), height.clamp(1, max_dimension))
+    (
+        width.clamp(1, max_dimension),
+        height.clamp(1, max_dimension),
+    )
 }
 
 #[inline]
@@ -131,7 +135,8 @@ impl Dx12Renderer {
             D3D12_COMMAND_LIST_TYPE_DIRECT,
         )?;
         let pipeline_mgr = PipelineManager::new(&device_ctx.device)?;
-        let bindless_allocator = BindlessIndexAllocator::new(crate::bindless::RENDERER_BINDLESS_CAPACITY);
+        let bindless_allocator =
+            BindlessIndexAllocator::new(crate::bindless::RENDERER_BINDLESS_CAPACITY);
         let transient_heap = TransientHeapManager::new(&device_ctx.device, 128 * 1024 * 1024)?; // 128 MB
 
         let bindless_heap: windows::Win32::Graphics::Direct3D12::ID3D12DescriptorHeap = unsafe {
@@ -150,9 +155,8 @@ impl Dx12Renderer {
             )
         };
 
-        let fence: ID3D12Fence = unsafe {
-            device_ctx.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?
-        };
+        let fence: ID3D12Fence =
+            unsafe { device_ctx.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)? };
         let fence_event = unsafe { CreateEventW(None, false, false, None)? };
 
         Ok(Self {
@@ -201,9 +205,17 @@ impl Dx12Renderer {
         self.attach_window_with_frame_latency(hwnd, width, height, false)
     }
 
-    pub fn attach_window_with_frame_latency(&mut self, hwnd: HWND, width: u32, height: u32, waitable: bool) -> WinResult<()> {
+    pub fn attach_window_with_frame_latency(
+        &mut self,
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        waitable: bool,
+    ) -> WinResult<()> {
         if self.in_frame {
-            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+            return Err(windows::core::Error::from_hresult(HRESULT(
+                0x80004005u32 as i32,
+            )));
         }
         let (width, height) = normalized_dimensions(width, height);
         self.wait_for_gpu()?;
@@ -238,7 +250,9 @@ impl Dx12Renderer {
     /// Resize swapchain backbuffers upon window dimension change
     pub fn resize(&mut self, width: u32, height: u32) -> WinResult<()> {
         if self.in_frame {
-            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+            return Err(windows::core::Error::from_hresult(HRESULT(
+                0x80004005u32 as i32,
+            )));
         }
         let (width, height) = normalized_dimensions(width, height);
         self.wait_for_gpu()?;
@@ -253,9 +267,15 @@ impl Dx12Renderer {
     /// Begin frame recording: resets command allocator and transitions backbuffer to RenderTarget
     pub fn begin_frame(&mut self) -> WinResult<&ID3D12GraphicsCommandList> {
         if self.swapchain.is_none()
-            || !frame_recording_allowed(self.in_frame, self.asset_staging_bytes.is_some(), self.submission_failed)
+            || !frame_recording_allowed(
+                self.in_frame,
+                self.asset_staging_bytes.is_some(),
+                self.submission_failed,
+            )
         {
-            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+            return Err(windows::core::Error::from_hresult(HRESULT(
+                0x80004005u32 as i32,
+            )));
         }
         self.swapchain
             .as_ref()
@@ -332,20 +352,26 @@ impl Dx12Renderer {
     /// End frame: transitions backbuffer to Present, executes commands, presents swapchain, and signals fence
     pub fn end_frame(&mut self, vsync: bool) -> WinResult<()> {
         if !self.in_frame {
-            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+            return Err(windows::core::Error::from_hresult(HRESULT(
+                0x80004005u32 as i32,
+            )));
         }
         let cmd = match self.current_cmd_list.take() {
             Some(c) => c,
             None => {
                 close_frame_recording(&mut self.in_frame, &mut self.ui_canvas);
-                return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
             }
         };
         // Close the recording state before any fallible swapchain/counter work.
         // An early return must not leave the renderer permanently in-frame.
         close_frame_recording(&mut self.in_frame, &mut self.ui_canvas);
         if self.swapchain.is_none() {
-            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+            return Err(windows::core::Error::from_hresult(HRESULT(
+                0x80004005u32 as i32,
+            )));
         }
         let next_frame_index = checked_next_counter(self.frame_index)
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
@@ -405,7 +431,8 @@ impl Dx12Renderer {
                 .direct_queue
                 .Signal(&self.fence, next_fence_value)?;
         }
-        self.command_mgr.worker(0)
+        self.command_mgr
+            .worker(0)
             .ok_or(windows::Win32::Foundation::E_FAIL)?
             .tag_submission_fence(self.frame_index, self.fence_value);
         self.geometry.tag_submission(self.fence_value);
@@ -462,11 +489,15 @@ impl Dx12Renderer {
     }
 
     fn acquire_command_list(&mut self) -> WinResult<ID3D12GraphicsCommandList> {
-        let required_fence = self.command_mgr.worker(0)
+        let required_fence = self
+            .command_mgr
+            .worker(0)
             .ok_or(windows::Win32::Foundation::E_FAIL)?
             .required_fence(self.frame_index);
         let completed = self.wait_for_fence(required_fence)?;
-        let allocator = self.command_mgr.worker(0)
+        let allocator = self
+            .command_mgr
+            .worker(0)
             .ok_or(windows::Win32::Foundation::E_FAIL)?
             .begin_frame(self.frame_index, completed)
             .map_err(|_| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
@@ -491,7 +522,10 @@ impl Dx12Renderer {
     }
 
     fn asset_command_list(&mut self) -> WinResult<ID3D12GraphicsCommandList> {
-        if self.asset_staging_bytes.is_some_and(|bytes| bytes >= ASSET_STAGING_BUDGET) {
+        if self
+            .asset_staging_bytes
+            .is_some_and(|bytes| bytes >= ASSET_STAGING_BUDGET)
+        {
             self.flush_asset_uploads()?;
             self.asset_staging_bytes = Some(0);
         }
@@ -519,7 +553,11 @@ impl Dx12Renderer {
 
     /// Upload a DDS texture into GPU VRAM (default heap) and register into the bindless descriptor heap.
     /// Automatically deduplicates repeated texture requests across sub-meshes and materials.
-    pub fn load_texture_from_dds(&mut self, name: &str, bytes: &[u8]) -> WinResult<DescriptorIndex> {
+    pub fn load_texture_from_dds(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+    ) -> WinResult<DescriptorIndex> {
         if let Some(existing) = self.get_texture(name) {
             return Ok(existing.descriptor_index);
         }
@@ -551,19 +589,21 @@ impl Dx12Renderer {
             .allocate()
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
 
-        let (texture_res, staging) = match crate::texture::upload_dds_texture(&self.device_ctx.device, &cmd, dds) {
-            Ok(buffers) => buffers,
-            Err(err) => {
-                self.bindless_allocator.free_immediate(descriptor_index);
-                return Err(err);
-            }
-        };
+        let (texture_res, staging) =
+            match crate::texture::upload_dds_texture(&self.device_ctx.device, &cmd, dds) {
+                Ok(buffers) => buffers,
+                Err(err) => {
+                    self.bindless_allocator.free_immediate(descriptor_index);
+                    return Err(err);
+                }
+            };
         self.add_asset_staging_bytes(unsafe { staging.GetDesc() }.Width);
         self.geometry.track_resource(staging);
 
         let heap_start = unsafe { self.bindless_heap.GetCPUDescriptorHandleForHeapStart() };
         let cpu_handle = windows::Win32::Graphics::Direct3D12::D3D12_CPU_DESCRIPTOR_HANDLE {
-            ptr: heap_start.ptr + (descriptor_index.0 as usize) * (self.srv_descriptor_size as usize),
+            ptr: heap_start.ptr
+                + (descriptor_index.0 as usize) * (self.srv_descriptor_size as usize),
         };
 
         crate::texture::register_srv(
@@ -597,9 +637,17 @@ impl Dx12Renderer {
         ranges: &[crate::geometry::StaticMeshRange],
     ) -> WinResult<Vec<crate::geometry_abi::MeshHandle>> {
         let bytes = unsafe {
-            std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), std::mem::size_of_val(vertices))
+            std::slice::from_raw_parts(
+                vertices.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(vertices),
+            )
         };
-        self.upload_static_mesh_page(bytes, std::mem::size_of::<crate::geometry_abi::XRayVertex>() as u32, indices, ranges)
+        self.upload_static_mesh_page(
+            bytes,
+            std::mem::size_of::<crate::geometry_abi::XRayVertex>() as u32,
+            indices,
+            ranges,
+        )
     }
 
     pub fn create_level_mesh_page(
@@ -609,9 +657,17 @@ impl Dx12Renderer {
         ranges: &[crate::geometry::StaticMeshRange],
     ) -> WinResult<Vec<crate::geometry_abi::MeshHandle>> {
         let bytes = unsafe {
-            std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), std::mem::size_of_val(vertices))
+            std::slice::from_raw_parts(
+                vertices.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(vertices),
+            )
         };
-        self.upload_static_mesh_page(bytes, std::mem::size_of::<crate::geometry_abi::LevelVertex>() as u32, indices, ranges)
+        self.upload_static_mesh_page(
+            bytes,
+            std::mem::size_of::<crate::geometry_abi::LevelVertex>() as u32,
+            indices,
+            ranges,
+        )
     }
 
     fn upload_static_mesh_page(
@@ -624,7 +680,12 @@ impl Dx12Renderer {
         self.with_asset_uploads(|renderer| {
             let cmd = renderer.asset_command_list()?;
             let handles = renderer.geometry.create_static_mesh_page(
-                &renderer.device_ctx.device, &cmd, vertices, stride, indices, ranges,
+                &renderer.device_ctx.device,
+                &cmd,
+                vertices,
+                stride,
+                indices,
+                ranges,
             )?;
             renderer.add_asset_staging_bytes(
                 (std::mem::size_of_val(vertices) + std::mem::size_of_val(indices)) as u64,
@@ -727,22 +788,28 @@ impl Dx12Renderer {
     }
 
     /// Update GPU instance or bone transform palette matrices
-    pub fn update_transforms(
-        &mut self,
-        matrices: &[[[f32; 4]; 4]],
-    ) -> WinResult<()> {
-        self.geometry.update_transforms(&self.device_ctx.device, matrices)
+    pub fn update_transforms(&mut self, matrices: &[[[f32; 4]; 4]]) -> WinResult<()> {
+        self.geometry
+            .update_transforms(&self.device_ctx.device, matrices)
     }
 
     /// Record a mesh draw call onto the active frame command list
     pub fn draw_mesh(&mut self, handle: crate::geometry_abi::MeshHandle) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -765,8 +832,14 @@ impl Dx12Renderer {
         handle: crate::geometry_abi::MeshHandle,
         transform_index: u32,
     ) -> WinResult<()> {
-        let cmd = self.current_cmd_list.as_ref().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
-        let sc = self.swapchain.as_ref().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let cmd = self
+            .current_cmd_list
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let sc = self
+            .swapchain
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let push_constants = crate::geometry::PushDrawConstants {
             transform_index,
             ..Default::default()
@@ -792,11 +865,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -826,11 +907,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -862,11 +951,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -899,9 +996,13 @@ impl Dx12Renderer {
         transform_index: u32,
         base_color: [f32; 4],
     ) -> WinResult<()> {
-        let cmd = self.current_cmd_list.as_ref()
+        let cmd = self
+            .current_cmd_list
+            .as_ref()
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
-        let sc = self.swapchain.as_ref()
+        let sc = self
+            .swapchain
+            .as_ref()
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let push_constants = crate::geometry::PushDrawConstants {
             albedo_index: albedo_index.map(|i| i.0).unwrap_or(u32::MAX),
@@ -912,8 +1013,15 @@ impl Dx12Renderer {
             ..Default::default()
         };
         self.geometry.draw(
-            &self.device_ctx.device, cmd, sc.current_rtv_handle(), Some(sc.dsv_handle()),
-            self.width, self.height, handle, Some(&self.bindless_heap), Some(&push_constants),
+            &self.device_ctx.device,
+            cmd,
+            sc.current_rtv_handle(),
+            Some(sc.dsv_handle()),
+            self.width,
+            self.height,
+            handle,
+            Some(&self.bindless_heap),
+            Some(&push_constants),
         )
     }
 
@@ -948,7 +1056,8 @@ impl Dx12Renderer {
     pub fn update_lights(&mut self, lights: &[crate::lighting::GpuLight]) -> WinResult<()> {
         let count = u32::try_from(lights.len())
             .map_err(|_| windows::core::Error::from_hresult(HRESULT(0x80070057u32 as i32)))?;
-        self.geometry.update_lights(&self.device_ctx.device, lights)?;
+        self.geometry
+            .update_lights(&self.device_ctx.device, lights)?;
         self.uploaded_light_count = count;
         Ok(())
     }
@@ -963,11 +1072,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -999,7 +1116,12 @@ impl Dx12Renderer {
         num_lights: u32,
     ) -> WinResult<()> {
         self.draw_hud_mesh_with_material(
-            handle, albedo_index, transform_index, num_lights, crate::geometry::HudBlend::Opaque, None,
+            handle,
+            albedo_index,
+            transform_index,
+            num_lights,
+            crate::geometry::HudBlend::Opaque,
+            None,
         )
     }
 
@@ -1018,11 +1140,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -1072,24 +1202,43 @@ impl Dx12Renderer {
         self.draw_sky_target(push, true)
     }
 
-    fn draw_sky_target(&mut self, push: &crate::sky::SkyPushConstants, scene: bool) -> WinResult<()> {
+    fn draw_sky_target(
+        &mut self,
+        push: &crate::sky::SkyPushConstants,
+        scene: bool,
+    ) -> WinResult<()> {
         if self.sky_renderer.is_none() {
             self.sky_renderer = Some(crate::sky::SkyRenderer::new(&self.device_ctx.device)?);
         }
-        let sky = self.sky_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let sky = self
+            .sky_renderer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let camera_va = self
             .geometry
             .camera_gpu_va()
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
-        let targets = self.gbuffer.as_ref().and_then(|gbuffer| gbuffer.targets.as_ref()).filter(|_| scene);
+        let targets = self
+            .gbuffer
+            .as_ref()
+            .and_then(|gbuffer| gbuffer.targets.as_ref())
+            .filter(|_| scene);
         let mut push = *push;
         push.padding[0] = f32::from(targets.is_some());
         if let Some(targets) = targets {
@@ -1117,16 +1266,28 @@ impl Dx12Renderer {
     /// Record a draw call rendering the dual-layer scrolling clouds dome
     pub fn draw_clouds(&mut self, push: &crate::clouds::CloudsPushConstants) -> WinResult<()> {
         if self.clouds_renderer.is_none() {
-            self.clouds_renderer = Some(crate::clouds::CloudRenderer::new(&self.device_ctx.device)?);
+            self.clouds_renderer =
+                Some(crate::clouds::CloudRenderer::new(&self.device_ctx.device)?);
         }
-        let clouds = self.clouds_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let clouds = self
+            .clouds_renderer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let camera_va = self
             .geometry
@@ -1158,7 +1319,9 @@ impl Dx12Renderer {
         dt: f32,
     ) {
         if self.rain_manager.is_none() {
-            self.rain_manager = Some(crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS));
+            self.rain_manager = Some(crate::rain::RainManager::new(
+                crate::rain::DEFAULT_MAX_RAIN_DROPS,
+            ));
         }
         let rain_mgr = self.rain_manager.get_or_insert_with(|| {
             crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS)
@@ -1169,9 +1332,13 @@ impl Dx12Renderer {
     /// Access mutable reference to rain manager
     pub fn rain_manager_mut(&mut self) -> &mut crate::rain::RainManager {
         if self.rain_manager.is_none() {
-            self.rain_manager = Some(crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS));
+            self.rain_manager = Some(crate::rain::RainManager::new(
+                crate::rain::DEFAULT_MAX_RAIN_DROPS,
+            ));
         }
-        self.rain_manager.get_or_insert_with(|| crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS))
+        self.rain_manager.get_or_insert_with(|| {
+            crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS)
+        })
     }
 
     /// Record a draw call rendering instanced rain streaks
@@ -1180,28 +1347,48 @@ impl Dx12Renderer {
             self.rain_renderer = Some(crate::rain::RainRenderer::new(&self.device_ctx.device)?);
         }
         if self.rain_manager.is_none() {
-            self.rain_manager = Some(crate::rain::RainManager::new(crate::rain::DEFAULT_MAX_RAIN_DROPS));
+            self.rain_manager = Some(crate::rain::RainManager::new(
+                crate::rain::DEFAULT_MAX_RAIN_DROPS,
+            ));
         }
-        let num_drops = self.rain_manager.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?.active_count();
+        let num_drops = self
+            .rain_manager
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?
+            .active_count();
         if num_drops == 0 {
             return Ok(());
         }
         let (raindrops_va, rain_uploads) = {
-            let manager = self.rain_manager.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
+            let manager = self
+                .rain_manager
+                .as_mut()
+                .ok_or(windows::Win32::Foundation::E_FAIL)?;
             let va = manager.upload(&self.device_ctx.device)?;
             (va, manager.take_upload_resources())
         };
         for resource in rain_uploads {
             self.geometry.track_resource(resource);
         }
-        let rain = self.rain_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let rain = self
+            .rain_renderer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let camera_va = self
             .geometry
@@ -1230,7 +1417,8 @@ impl Dx12Renderer {
         if self.wallmarks_manager.is_none() {
             self.wallmarks_manager = Some(crate::wallmarks::WallmarksManager::new());
         }
-        self.wallmarks_manager.get_or_insert_with(crate::wallmarks::WallmarksManager::new)
+        self.wallmarks_manager
+            .get_or_insert_with(crate::wallmarks::WallmarksManager::new)
     }
 
     /// Record a draw call rendering static wallmark decals
@@ -1243,27 +1431,43 @@ impl Dx12Renderer {
             return Ok(());
         }
         if self.wallmark_renderer.is_none() {
-            self.wallmark_renderer = Some(crate::wallmarks::WallmarkRenderer::new(&self.device_ctx.device)?);
+            self.wallmark_renderer = Some(crate::wallmarks::WallmarkRenderer::new(
+                &self.device_ctx.device,
+            )?);
         }
         if self.wallmarks_manager.is_none() {
             self.wallmarks_manager = Some(crate::wallmarks::WallmarksManager::new());
         }
         let (vertices_va, wallmark_uploads) = {
-            let manager = self.wallmarks_manager.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
+            let manager = self
+                .wallmarks_manager
+                .as_mut()
+                .ok_or(windows::Win32::Foundation::E_FAIL)?;
             let va = manager.upload(&self.device_ctx.device, vertices)?;
             (va, manager.take_upload_resources())
         };
         for resource in wallmark_uploads {
             self.geometry.track_resource(resource);
         }
-        let wallmark = self.wallmark_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let wallmark = self
+            .wallmark_renderer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let camera_va = self
             .geometry
@@ -1292,7 +1496,8 @@ impl Dx12Renderer {
         if self.detail_manager.is_none() {
             self.detail_manager = Some(crate::details::DetailManager::new());
         }
-        self.detail_manager.get_or_insert_with(crate::details::DetailManager::new)
+        self.detail_manager
+            .get_or_insert_with(crate::details::DetailManager::new)
     }
 
     /// Record a draw call rendering instanced detail foliage
@@ -1301,20 +1506,33 @@ impl Dx12Renderer {
         mesh_vertices: &[GpuDetailVertex],
         push: &crate::details::DetailPushConstants,
     ) -> WinResult<()> {
-        if self.detail_manager.as_ref().is_none_or(|manager| manager.instance_count() == 0) {
+        if self
+            .detail_manager
+            .as_ref()
+            .is_none_or(|manager| manager.instance_count() == 0)
+        {
             return Ok(());
         }
         let Some(mesh) = self.create_detail_mesh(mesh_vertices)? else {
             return Ok(());
         };
-        let Some(manager) = self.detail_manager.take() else { return Err(windows::Win32::Foundation::E_FAIL.into()); };
-        let batch = GpuDetailBatch { mesh: &mesh, instances: 0..manager.instance_count(), push: *push };
+        let Some(manager) = self.detail_manager.take() else {
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        };
+        let batch = GpuDetailBatch {
+            mesh: &mesh,
+            instances: 0..manager.instance_count(),
+            push: *push,
+        };
         let result = self.draw_detail_batches(&manager.instances, &[batch]);
         self.detail_manager = Some(manager);
         result
     }
 
-    pub fn create_detail_mesh(&self, vertices: &[GpuDetailVertex]) -> WinResult<Option<GpuDetailMesh>> {
+    pub fn create_detail_mesh(
+        &self,
+        vertices: &[GpuDetailVertex],
+    ) -> WinResult<Option<GpuDetailMesh>> {
         GpuDetailMesh::upload(&self.device_ctx.device, vertices)
     }
 
@@ -1327,8 +1545,16 @@ impl Dx12Renderer {
         if batches.is_empty() {
             return Ok(());
         }
-        let sc = self.swapchain.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
-        self.draw_detail_batches_into(instances, batches, &[sc.current_rtv_handle()], sc.dsv_handle())
+        let sc = self
+            .swapchain
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
+        self.draw_detail_batches_into(
+            instances,
+            batches,
+            &[sc.current_rtv_handle()],
+            sc.dsv_handle(),
+        )
     }
 
     /// Record opaque cutout detail geometry during an active G-buffer pass.
@@ -1340,9 +1566,17 @@ impl Dx12Renderer {
         if batches.is_empty() {
             return Ok(());
         }
-        let targets = self.gbuffer.as_ref().and_then(|gbuffer| gbuffer.targets.as_ref())
+        let targets = self
+            .gbuffer
+            .as_ref()
+            .and_then(|gbuffer| gbuffer.targets.as_ref())
             .ok_or(windows::Win32::Foundation::E_FAIL)?;
-        self.draw_detail_batches_into(instances, batches, &targets.gbuffer_rtvs(), targets.dsv_handle())
+        self.draw_detail_batches_into(
+            instances,
+            batches,
+            &targets.gbuffer_rtvs(),
+            targets.dsv_handle(),
+        )
     }
 
     fn draw_detail_batches_into(
@@ -1352,20 +1586,32 @@ impl Dx12Renderer {
         rtvs: &[D3D12_CPU_DESCRIPTOR_HANDLE],
         dsv: D3D12_CPU_DESCRIPTOR_HANDLE,
     ) -> WinResult<()> {
-        if batches.iter().any(|batch| batch.instances.end > instances.len()) {
+        if batches
+            .iter()
+            .any(|batch| batch.instances.end > instances.len())
+        {
             return Err(windows::Win32::Foundation::E_INVALIDARG.into());
         }
         if instances.is_empty() || batches.is_empty() {
             return Ok(());
         }
         if self.detail_renderer.is_none() {
-            self.detail_renderer = Some(crate::details::DetailRenderer::new(&self.device_ctx.device)?);
+            self.detail_renderer = Some(crate::details::DetailRenderer::new(
+                &self.device_ctx.device,
+            )?);
         }
 
-        let detail = self.detail_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let detail = self
+            .detail_renderer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let camera_va = self
             .geometry
@@ -1406,7 +1652,8 @@ impl Dx12Renderer {
         if self.postprocess_manager.is_none() {
             self.postprocess_manager = Some(crate::postprocess::PostprocessManager::new());
         }
-        self.postprocess_manager.get_or_insert_with(crate::postprocess::PostprocessManager::new)
+        self.postprocess_manager
+            .get_or_insert_with(crate::postprocess::PostprocessManager::new)
     }
 
     /// Record a draw call rendering the post-processing pass (tonemapping, bloom, vignette)
@@ -1415,21 +1662,36 @@ impl Dx12Renderer {
         push: &crate::postprocess::PostprocessPushConstants,
     ) -> WinResult<()> {
         if self.postprocess_renderer.is_none() {
-            self.postprocess_renderer =
-                Some(crate::postprocess::PostprocessRenderer::new(&self.device_ctx.device)?);
+            self.postprocess_renderer = Some(crate::postprocess::PostprocessRenderer::new(
+                &self.device_ctx.device,
+            )?);
         }
         if self.postprocess_manager.is_none() {
             self.postprocess_manager = Some(crate::postprocess::PostprocessManager::new());
         }
-        let settings = self.postprocess_manager.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
-        let postprocess = self.postprocess_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let settings = self
+            .postprocess_manager
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let postprocess = self
+            .postprocess_renderer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let scene_for_exposure = if push.tonemap_mode == crate::postprocess::MONOLITH_SDR_TONEMAP
@@ -1439,7 +1701,8 @@ impl Dx12Renderer {
                 .map(|texture| &texture.resource)
                 .or_else(|| {
                     let targets = self.gbuffer.as_ref()?.targets.as_ref()?;
-                    (targets.hdr_srv.0 == push.scene_texture_index).then_some(&targets.hdr_accumulation)
+                    (targets.hdr_srv.0 == push.scene_texture_index)
+                        .then_some(&targets.hdr_accumulation)
                 })
         } else {
             None
@@ -1447,21 +1710,37 @@ impl Dx12Renderer {
         let pixel_read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         let shader_read = pixel_read | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         if let Some(scene) = scene_for_exposure {
-            unsafe { cmd.ResourceBarrier(&[crate::deferred::transition_barrier(scene, pixel_read, shader_read)]) };
+            unsafe {
+                cmd.ResourceBarrier(&[crate::deferred::transition_barrier(
+                    scene,
+                    pixel_read,
+                    shader_read,
+                )])
+            };
         }
         postprocess.render(
             cmd,
             &self.bindless_heap,
             &settings.tonemap.to_gpu_params(),
             &settings.image_correction.to_gpu_params(),
-            if scene_for_exposure.is_some() { &settings.middle_gray } else { &[1.0, 0.0, 1.0, 0.0] },
+            if scene_for_exposure.is_some() {
+                &settings.middle_gray
+            } else {
+                &[1.0, 0.0, 1.0, 0.0]
+            },
             push,
             rtv,
             self.width,
             self.height,
         );
         if let Some(scene) = scene_for_exposure {
-            unsafe { cmd.ResourceBarrier(&[crate::deferred::transition_barrier(scene, shader_read, pixel_read)]) };
+            unsafe {
+                cmd.ResourceBarrier(&[crate::deferred::transition_barrier(
+                    scene,
+                    shader_read,
+                    pixel_read,
+                )])
+            };
         }
         Ok(())
     }
@@ -1471,7 +1750,10 @@ impl Dx12Renderer {
         if self.gbuffer.is_none() {
             self.gbuffer = Some(crate::deferred::GBufferManager::new());
         }
-        let gbuffer = self.gbuffer.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let gbuffer = self
+            .gbuffer
+            .as_mut()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         gbuffer.ensure_initialized(
             &self.device_ctx.device,
             self.width,
@@ -1485,7 +1767,9 @@ impl Dx12Renderer {
     /// Access mutable reference to G-Buffer manager
     pub fn gbuffer_manager_mut(&mut self) -> WinResult<&mut crate::deferred::GBufferManager> {
         self.ensure_gbuffer()?;
-        self.gbuffer.as_mut().ok_or(windows::Win32::Foundation::E_FAIL.into())
+        self.gbuffer
+            .as_mut()
+            .ok_or(windows::Win32::Foundation::E_FAIL.into())
     }
 
     /// Begin G-Buffer MRT rasterization pass
@@ -1493,10 +1777,20 @@ impl Dx12Renderer {
         self.ensure_gbuffer()?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
-        let gbuffer = self.gbuffer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
-        let targets = gbuffer.targets.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let gbuffer = self
+            .gbuffer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let targets = gbuffer
+            .targets
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         targets.begin_gbuffer_pass(cmd);
         targets.clear_gbuffer(cmd);
@@ -1513,7 +1807,11 @@ impl Dx12Renderer {
         transform_index: u32,
     ) -> WinResult<()> {
         self.draw_gbuffer_surface(
-            handle, albedo_index, normal_index, material_index, transform_index,
+            handle,
+            albedo_index,
+            normal_index,
+            material_index,
+            transform_index,
             crate::deferred::GBufferSurface::Opaque,
         )
     }
@@ -1528,7 +1826,15 @@ impl Dx12Renderer {
         transform_index: u32,
         surface: crate::deferred::GBufferSurface,
     ) -> WinResult<()> {
-        self.draw_gbuffer_surface_with_lightmap(handle, albedo_index, normal_index, material_index, transform_index, surface, None)
+        self.draw_gbuffer_surface_with_lightmap(
+            handle,
+            albedo_index,
+            normal_index,
+            material_index,
+            transform_index,
+            surface,
+            None,
+        )
     }
 
     pub fn draw_level_gbuffer(
@@ -1541,7 +1847,12 @@ impl Dx12Renderer {
         hemisphere_map: Option<crate::bindless::DescriptorIndex>,
     ) -> WinResult<()> {
         self.draw_gbuffer_surface_with_lightmap(
-            handle, Some(albedo), Some(normal), Some(material), u32::MAX, surface,
+            handle,
+            Some(albedo),
+            Some(normal),
+            Some(material),
+            u32::MAX,
+            surface,
             Some(hemisphere_map.map_or(u32::MAX, |index| index.0)),
         )
     }
@@ -1559,11 +1870,24 @@ impl Dx12Renderer {
         self.ensure_gbuffer()?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
-        let gbuffer = self.gbuffer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
-        let pipeline = gbuffer.mesh_pipeline.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
-        let targets = gbuffer.targets.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let gbuffer = self
+            .gbuffer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let pipeline = gbuffer
+            .mesh_pipeline
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let targets = gbuffer
+            .targets
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         let rtvs = targets.gbuffer_rtvs();
         let dsv = targets.dsv_handle();
@@ -1611,12 +1935,24 @@ impl Dx12Renderer {
         if draws.peek().is_none() {
             return Ok(());
         }
-        let cmd = self.current_cmd_list.as_ref().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
-        let swapchain = self.swapchain.as_ref().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
-        let pipeline = self.gbuffer.as_ref().and_then(|buffer| buffer.mesh_pipeline.as_ref())
+        let cmd = self
+            .current_cmd_list
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let swapchain = self
+            .swapchain
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let pipeline = self
+            .gbuffer
+            .as_ref()
+            .and_then(|buffer| buffer.mesh_pipeline.as_ref())
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let bytes = unsafe {
-            std::slice::from_raw_parts(std::ptr::from_ref(lighting).cast::<u8>(), std::mem::size_of_val(lighting))
+            std::slice::from_raw_parts(
+                std::ptr::from_ref(lighting).cast::<u8>(),
+                std::mem::size_of_val(lighting),
+            )
         };
         let buffer = crate::geometry::UploadBuffer::new(&self.device_ctx.device, bytes)?;
         let address = unsafe { buffer.0.GetGPUVirtualAddress() };
@@ -1630,11 +1966,20 @@ impl Dx12Renderer {
                 ..Default::default()
             };
             self.geometry.draw_gbuffer(
-                &self.device_ctx.device, cmd, &pipeline.level_forward_pso, &pipeline.root,
-                &self.bindless_heap, &[swapchain.current_rtv_handle()], swapchain.dsv_handle(),
-                self.width, self.height, draw.mesh, &push,
+                &self.device_ctx.device,
+                cmd,
+                &pipeline.level_forward_pso,
+                &pipeline.root,
+                &self.bindless_heap,
+                &[swapchain.current_rtv_handle()],
+                swapchain.dsv_handle(),
+                self.width,
+                self.height,
+                draw.mesh,
+                &push,
                 &crate::deferred::GBufferSurface::AlphaTest(draw.alpha_ref).root_constants(),
-                1.0, Some(address),
+                1.0,
+                Some(address),
             )?;
         }
         Ok(())
@@ -1644,7 +1989,11 @@ impl Dx12Renderer {
     pub fn end_gbuffer_pass(&mut self) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         if let Some(gbuffer) = self.gbuffer.as_ref() {
             if let Some(targets) = gbuffer.targets.as_ref() {
@@ -1659,10 +2008,16 @@ impl Dx12Renderer {
     pub fn copy_scene_depth_to_backbuffer(&self) -> WinResult<()> {
         let (Some(cmd), Some(targets), Some(depth)) = (
             self.current_cmd_list.as_ref(),
-            self.gbuffer.as_ref().and_then(|buffer| buffer.targets.as_ref()),
-            self.swapchain.as_ref().and_then(SwapChainManager::depth_buffer_resource),
+            self.gbuffer
+                .as_ref()
+                .and_then(|buffer| buffer.targets.as_ref()),
+            self.swapchain
+                .as_ref()
+                .and_then(SwapChainManager::depth_buffer_resource),
         ) else {
-            return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)));
+            return Err(windows::core::Error::from_hresult(HRESULT(
+                0x80004005u32 as i32,
+            )));
         };
         targets.copy_scene_depth(cmd, depth);
         Ok(())
@@ -1678,7 +2033,11 @@ impl Dx12Renderer {
         self.ensure_gbuffer()?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let camera_va = self
             .geometry
@@ -1686,9 +2045,17 @@ impl Dx12Renderer {
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let lt_va = self.geometry.lights_gpu_va(&self.device_ctx.device)?;
 
-        let lighting_va = self.geometry.upload_lighting_uniforms(&self.device_ctx.device, light_params)?;
-        let gbuffer = self.gbuffer.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
-        let targets = gbuffer.targets.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let lighting_va = self
+            .geometry
+            .upload_lighting_uniforms(&self.device_ctx.device, light_params)?;
+        let gbuffer = self
+            .gbuffer
+            .as_mut()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let targets = gbuffer
+            .targets
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         targets.begin_combine_pass(cmd);
         targets.clear_hdr(cmd);
@@ -1711,7 +2078,10 @@ impl Dx12Renderer {
         let height = self.height;
         let hdr_srv = targets.hdr_srv;
 
-        let combine = gbuffer.combine_pipeline.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let combine = gbuffer
+            .combine_pipeline
+            .as_mut()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         combine.render(
             &self.device_ctx.device,
             cmd,
@@ -1726,7 +2096,10 @@ impl Dx12Renderer {
             height,
         )?;
 
-        let targets = self.gbuffer.as_ref().and_then(|gbuffer| gbuffer.targets.as_ref())
+        let targets = self
+            .gbuffer
+            .as_ref()
+            .and_then(|gbuffer| gbuffer.targets.as_ref())
             .ok_or(windows::Win32::Foundation::E_FAIL)?;
         targets.end_combine_pass(cmd);
 
@@ -1747,20 +2120,32 @@ impl Dx12Renderer {
         self.ensure_gbuffer()?;
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let camera_va = self
             .geometry
             .camera_gpu_va()
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let lt_va = self.geometry.lights_gpu_va(&self.device_ctx.device)?;
-        let uniforms_va = self.geometry.upload_csm_uniforms(
-            &self.device_ctx.device, &plan.to_gpu_uniforms(),
-        )?;
-        let lighting_va = self.geometry.upload_lighting_uniforms(&self.device_ctx.device, light_params)?;
+        let uniforms_va = self
+            .geometry
+            .upload_csm_uniforms(&self.device_ctx.device, &plan.to_gpu_uniforms())?;
+        let lighting_va = self
+            .geometry
+            .upload_lighting_uniforms(&self.device_ctx.device, light_params)?;
 
-        let gbuffer = self.gbuffer.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
-        let targets = gbuffer.targets.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let gbuffer = self
+            .gbuffer
+            .as_mut()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let targets = gbuffer
+            .targets
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         targets.begin_combine_pass(cmd);
         targets.clear_hdr(cmd);
@@ -1783,7 +2168,10 @@ impl Dx12Renderer {
         let height = self.height;
         let hdr_srv = targets.hdr_srv;
 
-        let combine = gbuffer.combine_pipeline.as_mut().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let combine = gbuffer
+            .combine_pipeline
+            .as_mut()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         combine.render(
             &self.device_ctx.device,
             cmd,
@@ -1798,7 +2186,10 @@ impl Dx12Renderer {
             height,
         )?;
 
-        let targets = self.gbuffer.as_ref().and_then(|gbuffer| gbuffer.targets.as_ref())
+        let targets = self
+            .gbuffer
+            .as_ref()
+            .and_then(|gbuffer| gbuffer.targets.as_ref())
             .ok_or(windows::Win32::Foundation::E_FAIL)?;
         targets.end_combine_pass(cmd);
 
@@ -1809,11 +2200,19 @@ impl Dx12Renderer {
     pub fn begin_shadow_pass(&mut self) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let shadow = match self.shadow_map.as_mut() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         shadow.begin_shadow_pass(cmd);
         Ok(())
@@ -1827,11 +2226,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let shadow = match self.shadow_map.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let dsv = shadow.dsv_handle();
         let res = shadow.resolution;
@@ -1850,11 +2257,19 @@ impl Dx12Renderer {
     pub fn end_shadow_pass(&mut self) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let shadow = match self.shadow_map.as_mut() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         shadow.end_shadow_pass(cmd);
         Ok(())
@@ -1879,7 +2294,11 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let viewport = atlas
             .plan
@@ -1888,13 +2307,8 @@ impl Dx12Renderer {
             .map(|s| s.viewport_px)
             .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let dsv = atlas.dsv_handle();
-        self.geometry.draw_depth_viewport_batch(
-            &self.device_ctx.device,
-            cmd,
-            dsv,
-            viewport,
-            draws,
-        )
+        self.geometry
+            .draw_depth_viewport_batch(&self.device_ctx.device, cmd, dsv, viewport, draws)
     }
 
     /// Record a draw call with an albedo texture and bindless shadow map index
@@ -1906,11 +2320,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -1940,11 +2362,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let dsv = sc.dsv_handle();
         self.geometry.draw_depth(
@@ -1969,11 +2399,19 @@ impl Dx12Renderer {
     ) -> WinResult<()> {
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -2009,18 +2447,30 @@ impl Dx12Renderer {
         if !crate::particle::valid_particle_instance_count(instances.len())
             || !crate::particle::valid_particle_instances(instances)
         {
-            return Err(windows::core::Error::from_hresult(HRESULT(0x80070057u32 as i32)));
+            return Err(windows::core::Error::from_hresult(HRESULT(
+                0x80070057u32 as i32,
+            )));
         }
         if self.particle_renderer.is_none() {
-            self.particle_renderer = Some(crate::particle::ParticleSystemRenderer::new(&self.device_ctx.device)?);
+            self.particle_renderer = Some(crate::particle::ParticleSystemRenderer::new(
+                &self.device_ctx.device,
+            )?);
         }
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
         let dsv = sc.dsv_handle();
@@ -2039,7 +2489,10 @@ impl Dx12Renderer {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: windows::Win32::Graphics::Direct3D12::D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             ..Default::default()
         };
@@ -2054,7 +2507,8 @@ impl Dx12Renderer {
                 &mut upload_res,
             )?;
         }
-        let upload_res = upload_res.ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let upload_res = upload_res
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         unsafe {
             let mut mapped = std::ptr::null_mut();
             upload_res.Map(0, None, Some(&mut mapped))?;
@@ -2062,10 +2516,16 @@ impl Dx12Renderer {
             upload_res.Unmap(0, None);
         }
 
-        let camera_va = self.geometry.camera_gpu_va().ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
+        let camera_va = self
+            .geometry
+            .camera_gpu_va()
+            .ok_or_else(|| windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32)))?;
         let particle_va = unsafe { upload_res.GetGPUVirtualAddress() };
 
-        let renderer = self.particle_renderer.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let renderer = self
+            .particle_renderer
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
         renderer.draw(
             cmd,
             rtv,
@@ -2097,7 +2557,8 @@ impl Dx12Renderer {
         texture_index: crate::bindless::DescriptorIndex,
         color: [f32; 4],
     ) {
-        self.ui_canvas.draw_textured_rect(rect, uv, texture_index, color);
+        self.ui_canvas
+            .draw_textured_rect(rect, uv, texture_index, color);
     }
 
     pub fn ui_draw_rotated_rect(
@@ -2107,7 +2568,8 @@ impl Dx12Renderer {
         texture_index: crate::bindless::DescriptorIndex,
         color: [f32; 4],
     ) {
-        self.ui_canvas.draw_rotated_rect(rect, uv, texture_index, color);
+        self.ui_canvas
+            .draw_rotated_rect(rect, uv, texture_index, color);
     }
 
     /// Queue a 2D crosshair centered at `center`
@@ -2119,7 +2581,8 @@ impl Dx12Renderer {
         thickness: f32,
         color: [f32; 4],
     ) {
-        self.ui_canvas.draw_crosshair(center, size, gap, thickness, color);
+        self.ui_canvas
+            .draw_crosshair(center, size, gap, thickness, color);
     }
 
     /// Queue a horizontal progress/meter bar (e.g. Health, Stamina, Radiation)
@@ -2130,7 +2593,8 @@ impl Dx12Renderer {
         bg_color: [f32; 4],
         bar_color: [f32; 4],
     ) {
-        self.ui_canvas.draw_meter_bar(rect, fraction, bg_color, bar_color);
+        self.ui_canvas
+            .draw_meter_bar(rect, fraction, bg_color, bar_color);
     }
 
     /// Queue a batch of font glyph quads with a specific font atlas texture and text color
@@ -2140,15 +2604,12 @@ impl Dx12Renderer {
         font_texture_index: crate::bindless::DescriptorIndex,
         color: [f32; 4],
     ) {
-        self.ui_canvas.draw_glyph_quads(glyphs, font_texture_index, color);
+        self.ui_canvas
+            .draw_glyph_quads(glyphs, font_texture_index, color);
     }
 
     /// Flush all queued UI Canvas elements and render directly to active swapchain backbuffer
-    pub fn ui_flush(
-        &mut self,
-        virtual_width: u32,
-        virtual_height: u32,
-    ) -> WinResult<()> {
+    pub fn ui_flush(&mut self, virtual_width: u32, virtual_height: u32) -> WinResult<()> {
         if self.ui_canvas.is_empty() {
             return Ok(());
         }
@@ -2156,18 +2617,29 @@ impl Dx12Renderer {
             match crate::ui_canvas::UiCanvasPipeline::new(&self.device_ctx.device) {
                 Ok(pipeline) => self.ui_canvas_pipeline = Some(pipeline),
                 Err(err) => {
-                    eprintln!("[Dx12Renderer::ui_flush] Failed to initialize UiCanvasPipeline: {:?}", err);
+                    eprintln!(
+                        "[Dx12Renderer::ui_flush] Failed to initialize UiCanvasPipeline: {:?}",
+                        err
+                    );
                     return Err(err);
                 }
             }
         }
         let cmd = match self.current_cmd_list.as_ref() {
             Some(c) => c,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let sc = match self.swapchain.as_ref() {
             Some(s) => s,
-            None => return Err(windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))),
+            None => {
+                return Err(windows::core::Error::from_hresult(HRESULT(
+                    0x80004005u32 as i32,
+                )));
+            }
         };
         let rtv = sc.current_rtv_handle();
 
@@ -2187,7 +2659,10 @@ impl Dx12Renderer {
             Height: 1,
             DepthOrArraySize: 1,
             MipLevels: 1,
-            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: windows::Win32::Graphics::Direct3D12::D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             ..Default::default()
         };
@@ -2202,7 +2677,10 @@ impl Dx12Renderer {
                 &mut upload_res,
             );
             if let Err(e) = res {
-                eprintln!("[Dx12Renderer::ui_flush] CreateCommittedResource failed (size {} bytes): {:?}", aligned_alloc_size, e);
+                eprintln!(
+                    "[Dx12Renderer::ui_flush] CreateCommittedResource failed (size {} bytes): {:?}",
+                    aligned_alloc_size, e
+                );
                 return Err(e);
             }
         }
@@ -2218,7 +2696,10 @@ impl Dx12Renderer {
         }
 
         let quad_gpu_va = unsafe { upload_res.GetGPUVirtualAddress() };
-        let pipeline = self.ui_canvas_pipeline.as_ref().ok_or(windows::Win32::Foundation::E_FAIL)?;
+        let pipeline = self
+            .ui_canvas_pipeline
+            .as_ref()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?;
 
         let push_constants = crate::ui_canvas::UiPushConstants {
             screen_width: self.width,
@@ -2274,12 +2755,16 @@ impl Dx12Renderer {
     pub fn device_state(&self) -> DeviceState {
         if let Some(sc) = &self.swapchain {
             unsafe {
-                let hr = sc.swapchain.Present(0, windows::Win32::Graphics::Dxgi::DXGI_PRESENT_TEST);
+                let hr = sc
+                    .swapchain
+                    .Present(0, windows::Win32::Graphics::Dxgi::DXGI_PRESENT_TEST);
                 if hr.is_ok() {
                     DeviceState::Ok
-                } else if hr.0 == 0x887A0005u32 as i32 { // DXGI_ERROR_DEVICE_REMOVED
+                } else if hr.0 == 0x887A0005u32 as i32 {
+                    // DXGI_ERROR_DEVICE_REMOVED
                     DeviceState::Lost
-                } else if hr.0 == 0x887A0007u32 as i32 { // DXGI_ERROR_DEVICE_RESET
+                } else if hr.0 == 0x887A0007u32 as i32 {
+                    // DXGI_ERROR_DEVICE_RESET
                     DeviceState::NeedReset
                 } else {
                     DeviceState::Ok
@@ -2330,7 +2815,10 @@ mod tests {
         assert_eq!(normalized_dimensions(0, 0), (1, 1));
         assert_eq!(normalized_dimensions(1920, 0), (1920, 1));
         assert_eq!(normalized_dimensions(1280, 720), (1280, 720));
-        assert_eq!(normalized_dimensions(u32::MAX, u32::MAX), (i32::MAX as u32, i32::MAX as u32));
+        assert_eq!(
+            normalized_dimensions(u32::MAX, u32::MAX),
+            (i32::MAX as u32, i32::MAX as u32)
+        );
     }
 
     #[test]
@@ -2361,26 +2849,39 @@ mod tests {
             let mut dds = vec![0u8; 128 + 8];
             dds[0..4].copy_from_slice(&crate::texture::DDS_MAGIC.to_le_bytes());
             dds[4..8].copy_from_slice(&124u32.to_le_bytes());
-            dds[8..12].copy_from_slice(&(crate::texture::DDSD_WIDTH | crate::texture::DDSD_HEIGHT | crate::texture::DDSD_PIXELFORMAT).to_le_bytes());
+            dds[8..12].copy_from_slice(
+                &(crate::texture::DDSD_WIDTH
+                    | crate::texture::DDSD_HEIGHT
+                    | crate::texture::DDSD_PIXELFORMAT)
+                    .to_le_bytes(),
+            );
             dds[12..16].copy_from_slice(&4u32.to_le_bytes()); // height
             dds[16..20].copy_from_slice(&4u32.to_le_bytes()); // width
             dds[76..80].copy_from_slice(&32u32.to_le_bytes());
             dds[80..84].copy_from_slice(&crate::texture::DDPF_FOURCC.to_le_bytes());
             dds[84..88].copy_from_slice(&crate::texture::FOURCC_DXT1.to_le_bytes());
 
-            let idx = renderer.load_texture_from_dds("act_stalker_albedo", &dds)
+            let idx = renderer
+                .load_texture_from_dds("act_stalker_albedo", &dds)
                 .expect("Failed to upload DDS texture to GPU default heap");
 
             assert!(idx.is_valid());
             assert_eq!(idx.0, 0);
 
-            let tex = renderer.get_texture("act_stalker_albedo").expect("Texture not found in registry");
+            let tex = renderer
+                .get_texture("act_stalker_albedo")
+                .expect("Texture not found in registry");
             assert_eq!(tex.width, 4);
             assert_eq!(tex.height, 4);
             assert_eq!(tex.descriptor_index, idx);
-            assert_eq!(tex.format, windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_BC1_UNORM);
+            assert_eq!(
+                tex.format,
+                windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_BC1_UNORM
+            );
 
-            let tex_by_idx = renderer.get_texture_by_index(idx).expect("Texture not found by descriptor index");
+            let tex_by_idx = renderer
+                .get_texture_by_index(idx)
+                .expect("Texture not found by descriptor index");
             assert_eq!(tex_by_idx.width, 4);
             assert_eq!(tex_by_idx.height, 4);
 
@@ -2394,10 +2895,10 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod fence_wait_tests {
     use super::*;
+    use windows::Win32::Foundation::WAIT_TIMEOUT;
 
     #[test]
     fn only_a_signaled_fence_event_counts_as_success() {

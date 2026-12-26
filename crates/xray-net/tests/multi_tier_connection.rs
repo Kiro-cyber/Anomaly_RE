@@ -9,8 +9,8 @@ use std::net::SocketAddr;
 use std::thread;
 use std::time::Duration;
 use xray_net::{
-    ClientSession, ClientState, EntityDelta, HolePunchCoordinator, HolePunchState,
-    HostSession, RelayClient, RelayServer, STUN_MAGIC_COOKIE,
+    ClientSession, ClientState, EntityDelta, HolePunchCoordinator, HolePunchState, HostSession,
+    RelayClient, RelayServer, STUN_MAGIC_COOKIE,
 };
 
 #[test]
@@ -47,7 +47,7 @@ fn test_tier2_stun_and_hole_punch_coordination() {
     // Mock STUN server response simulating CGNAT reflexive endpoint mapping
     let mut mock_stun_resp = Vec::new();
     mock_stun_resp.extend_from_slice(&0x0101u16.to_be_bytes()); // Binding Success
-    mock_stun_resp.extend_from_slice(&12u16.to_be_bytes());     // Length
+    mock_stun_resp.extend_from_slice(&12u16.to_be_bytes()); // Length
     mock_stun_resp.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
     mock_stun_resp.extend_from_slice(coordinator.transaction_id());
 
@@ -61,9 +61,13 @@ fn test_tier2_stun_and_hole_punch_coordination() {
     let xor_ip = u32::from_be_bytes([198, 51, 100, 77]) ^ STUN_MAGIC_COOKIE;
     mock_stun_resp.extend_from_slice(&xor_ip.to_be_bytes());
 
-    let discovered_addr = coordinator.on_stun_response(&mock_stun_resp)
+    let discovered_addr = coordinator
+        .on_stun_response(&mock_stun_resp)
         .expect("STUN response should decode reflexive endpoint");
-    assert_eq!(discovered_addr, "198.51.100.77:49152".parse::<SocketAddr>().unwrap());
+    assert_eq!(
+        discovered_addr,
+        "198.51.100.77:49152".parse::<SocketAddr>().unwrap()
+    );
 
     // 2. Begin simultaneous hole punching to peer reflexive address
     let peer_reflexive: SocketAddr = "203.0.113.88:51234".parse().unwrap();
@@ -80,8 +84,8 @@ fn test_tier2_stun_and_hole_punch_coordination() {
 #[test]
 fn test_tier3_in_engine_fallback_relay() {
     // Start in-engine relay server on loopback
-    let mut relay_server = RelayServer::bind("127.0.0.1:0")
-        .expect("failed to start fallback relay server");
+    let mut relay_server =
+        RelayServer::bind("127.0.0.1:0").expect("failed to start fallback relay server");
     let relay_addr = relay_server.local_addr().unwrap();
 
     let session_id = 0x5441_4c4b_4552_0001; // S.T.A.L.K.E.R. co-op session
@@ -112,8 +116,12 @@ fn test_tier3_in_engine_fallback_relay() {
     let mut delta_bytes = Vec::new();
     delta.write_to(&mut delta_bytes);
 
-    client_relay.send_relayed(0, &delta_bytes).expect("client should send relayed packet");
-    let forwarded = relay_server.forward_pending().expect("relay should forward packet");
+    client_relay
+        .send_relayed(0, &delta_bytes)
+        .expect("client should send relayed packet");
+    let forwarded = relay_server
+        .forward_pending()
+        .expect("relay should forward packet");
     assert!(forwarded >= 1, "relay must forward client packet to host");
 
     // Host reads relayed payload

@@ -2,15 +2,19 @@
 //! and `xray-formats` (`OgfModel`, `OmfMotions`, `TextureParams`, `GameMaterialLibrary`,
 //! `CformModel`, `LevelDetails`, `LevelData`, `LevelGeometry`).
 
-use xray_core::ltx_loader::{collect_ltx_sources, glob_matches_ascii, LtxFileProvider, OwnedLtxDocument};
-use xray_vfs::{normalize_virtual_path, normalize_virtual_prefix, VfsError, VirtualFileSystem};
+use xray_core::ltx_loader::{
+    LtxFileProvider, OwnedLtxDocument, collect_ltx_sources, glob_matches_ascii,
+};
+use xray_vfs::{VfsError, VirtualFileSystem, normalize_virtual_path, normalize_virtual_prefix};
 
 use crate::ai_graph::{GameGraph, LevelCrossTable, LevelGraph};
 use crate::cform::CformModel;
 use crate::chunk::FormatError;
 use crate::details::{DetailMesh, LevelDetails};
 use crate::envelopes::{ObjectMotion, ObjectMotionLibrary, PostprocessEffect};
-use crate::fonts::{font_atlas_ini_vpath, resolve_font_section_owned, FontAtlas, FontSectionConfig};
+use crate::fonts::{
+    FontAtlas, FontSectionConfig, font_atlas_ini_vpath, resolve_font_section_owned,
+};
 use crate::gamemtl::GameMaterialLibrary;
 use crate::hom::HomMesh;
 use crate::lanims::LightAnimLibrary;
@@ -33,8 +37,8 @@ use crate::sound_env::{
 use crate::spawn_overlays::SpawnOverlaysConfig;
 use crate::spawns::{AlifeSpawnArchive, LevelGameData, LevelSpawnData, PatrolPath};
 use crate::thm::{
-    strip_texture_extension, texture_stem_to_dds_vpath, texture_stem_to_thm_vpath,
-    DdsCubemapLayout, ResolvedTextureLinks, TextureParams,
+    DdsCubemapLayout, ResolvedTextureLinks, TextureParams, strip_texture_extension,
+    texture_stem_to_dds_vpath, texture_stem_to_thm_vpath,
 };
 use crate::weather::{EnvGlobalParams, SunPositionsConfig, WeatherCycle, WeatherLibrary};
 use crate::world_maps::{GameLevelsConfig, WorldMapsConfig};
@@ -98,13 +102,16 @@ pub fn load_system_ltx_from_vfs(vfs: &VirtualFileSystem) -> Result<OwnedLtxDocum
     let mut mods = provider.list_ltx_matches("configs", "mod_system_*.ltx")?;
     // E.g. mod_system_other_extra.ltx belongs to system_other.ltx when it exists.
     mods.retain(|path| {
-        let Some(stem) = path.rsplit('\\').next()
+        let Some(stem) = path
+            .rsplit('\\')
+            .next()
             .and_then(|name| name.strip_prefix("mod_")?.strip_suffix(".ltx"))
         else {
             return false;
         };
         !sibling_roots.iter().any(|root| {
-            root.rsplit('\\').next()
+            root.rsplit('\\')
+                .next()
                 .and_then(|root_name| stem.strip_prefix(root_name.strip_suffix(".ltx")?))
                 .and_then(|suffix| suffix.strip_prefix('_'))
                 .is_some_and(|suffix| !suffix.is_empty())
@@ -152,7 +159,9 @@ pub fn load_ogf_from_vfs(
 fn strip_extension_ci<'a>(path: &'a str, extension: &str) -> Option<&'a str> {
     let start = path.len().checked_sub(extension.len())?;
     let suffix = path.get(start..)?;
-    suffix.eq_ignore_ascii_case(extension).then(|| &path[..start])
+    suffix
+        .eq_ignore_ascii_case(extension)
+        .then(|| &path[..start])
 }
 
 /// Stream a standalone `.omf` clip library from `VirtualFileSystem`.
@@ -198,10 +207,7 @@ pub fn load_thm_from_vfs(
         return Ok(Some(TextureParams::parse(&bytes)?));
     }
 
-    let ltx_path = format!(
-        "{}.ltx",
-        strip_texture_extension(&thm_path)
-    );
+    let ltx_path = format!("{}.ltx", strip_texture_extension(&thm_path));
     if vfs.exists(&ltx_path) {
         let text = vfs.read_to_string_lossy(&ltx_path)?;
         match TextureParams::from_ltx_fallback(texture_name, &text) {
@@ -490,7 +496,9 @@ fn ensure_extension_ci(trimmed: &str, ext: &[u8]) -> String {
 
 /// Stream `$game_data$/particles.xr` and merge loose `particles\*.pe` / `*.pg` LTX definitions
 /// with Anomaly precedence (loose `.pe`/`.pg` files override compiled definitions).
-pub fn load_particles_from_vfs(vfs: &VirtualFileSystem) -> Result<ParticlesLibrary, AssetLoadError> {
+pub fn load_particles_from_vfs(
+    vfs: &VirtualFileSystem,
+) -> Result<ParticlesLibrary, AssetLoadError> {
     let has_xr = vfs.exists("$game_data$/particles.xr");
     let mut lib = if has_xr {
         let bytes = vfs.read_bytes("$game_data$/particles.xr")?;
@@ -773,7 +781,8 @@ pub fn load_weather_library_from_vfs(
     }
 
     if vfs.exists("$game_configs$/environment/sound_channels.ltx") {
-        let doc = load_ltx_tree_from_vfs(vfs, "$game_configs$/environment/sound_channels.ltx", &[])?;
+        let doc =
+            load_ltx_tree_from_vfs(vfs, "$game_configs$/environment/sound_channels.ltx", &[])?;
         lib.parse_sound_channels(&doc)?;
         any_loaded = true;
     }
@@ -1139,9 +1148,7 @@ pub fn load_ui_xml_for_viewport_from_vfs(
     viewport: &UiViewport,
 ) -> Result<XmlDocument, AssetLoadError> {
     let trimmed = xml_name_or_vpath.trim();
-    let has_prefix = trimmed.starts_with('$')
-        || trimmed.contains('/')
-        || trimmed.contains('\\');
+    let has_prefix = trimmed.starts_with('$') || trimmed.contains('/') || trimmed.contains('\\');
     for cand in viewport.xml_variant_candidates(trimmed) {
         let vpath = if has_prefix {
             cand
@@ -1200,16 +1207,19 @@ mod tests {
     use crate::chunk::ChunkWriter;
     use crate::gamemtl::{gamemtl_chunks, gamemtl_flags, gamemtl_root_chunks};
     use crate::ogf::ogf_chunks::*;
-    use crate::ogf::{fvf_flags, OgfVisualType};
+    use crate::ogf::{OgfVisualType, fvf_flags};
     use crate::omf::{motion_def_flags, motion_key_flags};
-    use crate::thm::{thm_chunks, TextureBumpMode, TextureFormat};
+    use crate::thm::{TextureBumpMode, TextureFormat, thm_chunks};
     use std::path::PathBuf;
     use xray_vfs::{compress_lzo1x, compute_crc32};
 
     #[test]
     fn extension_matching_and_stripping_are_unicode_safe() {
         assert_eq!(strip_extension_ci("粒子/火焰.PE", ".pe"), Some("粒子/火焰"));
-        assert_eq!(strip_extension_ci("天气/晴朗.LTX", ".ltx"), Some("天气/晴朗"));
+        assert_eq!(
+            strip_extension_ci("天气/晴朗.LTX", ".ltx"),
+            Some("天气/晴朗")
+        );
         assert_eq!(strip_extension_ci("纹理/天空", ".dds"), None);
         assert_eq!(ensure_extension_ci("纹理/天空", b".dds"), "纹理/天空.dds");
     }
@@ -1271,8 +1281,16 @@ mod tests {
         let entries = vec![
             ("meshes\\weapons\\ak.ogf", ogf_raw.clone(), ogf_comp),
             ("configs\\weapons.ltx", root_ltx.to_vec(), root_ltx.to_vec()),
-            ("configs\\weapons_ak.ltx", sub_ltx.to_vec(), sub_ltx.to_vec()),
-            ("configs\\mod_weapons_balance.ltx", mod_ltx.to_vec(), mod_ltx.to_vec()),
+            (
+                "configs\\weapons_ak.ltx",
+                sub_ltx.to_vec(),
+                sub_ltx.to_vec(),
+            ),
+            (
+                "configs\\mod_weapons_balance.ltx",
+                mod_ltx.to_vec(),
+                mod_ltx.to_vec(),
+            ),
         ];
 
         let mut vfs = VirtualFileSystem::new();
@@ -1349,12 +1367,8 @@ mod tests {
         }
 
         // Verify real config streaming from mounted gamedata/ via VFS
-        let knife_cfg = load_ltx_tree_from_vfs(
-            &vfs,
-            "$game_configs$/mod_system_knife.ltx",
-            &[],
-        )
-        .unwrap();
+        let knife_cfg =
+            load_ltx_tree_from_vfs(&vfs, "$game_configs$/mod_system_knife.ltx", &[]).unwrap();
         assert!(!knife_cfg.read_bool("wpn_knife", "firepos", true));
 
         let real_patrols = load_patrol_paths_ltx_from_vfs(&vfs, &[]).unwrap();
@@ -1442,18 +1456,22 @@ mod tests {
         assert_eq!(hands_parts.part_id("left_hand"), Some(1));
         assert_eq!(hands_parts.part_id("right_hand"), Some(2));
         assert_eq!(hands_parts.part(0).unwrap().bone_names, vec!["bip01"]);
-        assert!(hands_parts
-            .part(1)
-            .unwrap()
-            .bone_names
-            .iter()
-            .any(|b| b == "l_hand"));
-        assert!(hands_parts
-            .part(2)
-            .unwrap()
-            .bone_names
-            .iter()
-            .any(|b| b == "lead_gun"));
+        assert!(
+            hands_parts
+                .part(1)
+                .unwrap()
+                .bone_names
+                .iter()
+                .any(|b| b == "l_hand")
+        );
+        assert!(
+            hands_parts
+                .part(2)
+                .unwrap()
+                .bone_names
+                .iter()
+                .any(|b| b == "lead_gun")
+        );
 
         // 3. Load `materials/materials.ltx` & `materials/material_pairs.ltx` (with wildcard `#include`s)
         let mtls_ltx =
@@ -1534,7 +1552,10 @@ mod tests {
             ("$game_shaders$/r3/postprocess_cm.ps", "c_colormap"),
             ("$game_shaders$/r3/effects_sun.ps", "HDR10_SUN_INTENSITY"),
             ("$game_shaders$/r3/hdr10_bloom.h", "hdr10_bloom_sparams"),
-            ("$game_shaders$/r3/hdr10_lens_flare.h", "hdr10_flare_sparams"),
+            (
+                "$game_shaders$/r3/hdr10_lens_flare.h",
+                "hdr10_flare_sparams",
+            ),
             ("$game_shaders$/r3/combine_2_naa.ps", "vignette_control"),
         ];
         for (vpath, needle) in shader_expectations {
@@ -1639,7 +1660,10 @@ mod tests {
         let mut mtls = ChunkWriter::new();
         mtls.write_chunk(0, &mtl0.into_bytes());
         let mut gm = ChunkWriter::new();
-        gm.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION, &1u16.to_le_bytes());
+        gm.write_chunk(
+            gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION,
+            &1u16.to_le_bytes(),
+        );
         gm.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_AUTOINC, &[0u8; 8]);
         gm.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_MTLS, &mtls.into_bytes());
         let gm_raw = gm.into_bytes();
@@ -1673,7 +1697,8 @@ mod tests {
             ),
         ];
 
-        let temp_dir = std::env::temp_dir().join(format!("xray_formats_vfs_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("xray_formats_vfs_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&temp_dir);
         let archive_path = temp_dir.join("assets.db0");
         std::fs::write(&archive_path, pack_synthetic_db(entries)).unwrap();
@@ -1692,7 +1717,10 @@ mod tests {
             tex_links.bump.as_ref().unwrap().bump_hash_dds,
             "textures\\ui\\cursor_cross_bump#.dds"
         );
-        assert_eq!(vfs.read_bytes(&tex_links.diffuse_dds).unwrap().len(), 262_272);
+        assert_eq!(
+            vfs.read_bytes(&tex_links.diffuse_dds).unwrap().len(),
+            262_272
+        );
 
         let skel = ogf.skeleton.as_ref().unwrap();
         let omf = load_omf_from_vfs(&vfs, &skel.motion_refs[0]).unwrap();
@@ -1708,10 +1736,12 @@ mod tests {
 
     #[test]
     fn test_stream_level_bundle_cform_details_and_skinning_from_vfs() {
-        use crate::cform::{CformTriangle, CFORM_CURRENT_VERSION};
-        use crate::details::{DetailPalette, DetailSlot, DETAIL_ID_EMPTY, DETAIL_VERSION_4};
-        use crate::level::{d3d_decl_type, d3d_decl_usage, level_chunks, sector_chunks, VertexElement9};
-        use crate::skinning::{skin_vertices, BonePalette};
+        use crate::cform::{CFORM_CURRENT_VERSION, CformTriangle};
+        use crate::details::{DETAIL_ID_EMPTY, DETAIL_VERSION_4, DetailPalette, DetailSlot};
+        use crate::level::{
+            VertexElement9, d3d_decl_type, d3d_decl_usage, level_chunks, sector_chunks,
+        };
+        use crate::skinning::{BonePalette, skin_vertices};
 
         // 1. Minimal gamemtl.xr with 1 material at index 0
         let mut mtl0 = ChunkWriter::new();
@@ -1727,7 +1757,10 @@ mod tests {
         let mut mtls = ChunkWriter::new();
         mtls.write_chunk(0, &mtl0.into_bytes());
         let mut gm = ChunkWriter::new();
-        gm.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION, &1u16.to_le_bytes());
+        gm.write_chunk(
+            gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION,
+            &1u16.to_le_bytes(),
+        );
         gm.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_AUTOINC, &[0u8; 8]);
         gm.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_MTLS, &mtls.into_bytes());
         let gm_raw = gm.into_bytes();
@@ -1784,7 +1817,12 @@ mod tests {
             c_r: 15,
             c_g: 15,
             c_b: 15,
-            palette: [DetailPalette { a0: 15, a1: 15, a2: 15, a3: 15 }; 4],
+            palette: [DetailPalette {
+                a0: 15,
+                a1: 15,
+                a2: 15,
+                a3: 15,
+            }; 4],
         };
         let mut det_w = ChunkWriter::new();
         det_w.write_chunk(0, &det_hdr);
@@ -1867,7 +1905,9 @@ mod tests {
         let mut skel_vb = Vec::new();
         skel_vb.extend_from_slice(&crate::ogf::skel_vert_type::FVF_1L.to_le_bytes());
         skel_vb.extend_from_slice(&1u32.to_le_bytes());
-        for f in [0.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+        for f in [
+            0.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+        ] {
             skel_vb.extend_from_slice(&f.to_le_bytes());
         }
         skel_vb.extend_from_slice(&0u32.to_le_bytes());
@@ -1881,11 +1921,31 @@ mod tests {
 
         let entries = vec![
             ("gamemtl.xr", gm_raw.clone(), compress_lzo1x(&gm_raw)),
-            ("levels\\test_map\\level.cform", cform_raw.clone(), compress_lzo1x(&cform_raw)),
-            ("levels\\test_map\\level.details", details_raw.clone(), compress_lzo1x(&details_raw)),
-            ("levels\\test_map\\level.geom", geom_raw.clone(), compress_lzo1x(&geom_raw)),
-            ("levels\\test_map\\level", lvl_raw.clone(), compress_lzo1x(&lvl_raw)),
-            ("meshes\\actors\\box_skel.ogf", skel_ogf_raw.clone(), compress_lzo1x(&skel_ogf_raw)),
+            (
+                "levels\\test_map\\level.cform",
+                cform_raw.clone(),
+                compress_lzo1x(&cform_raw),
+            ),
+            (
+                "levels\\test_map\\level.details",
+                details_raw.clone(),
+                compress_lzo1x(&details_raw),
+            ),
+            (
+                "levels\\test_map\\level.geom",
+                geom_raw.clone(),
+                compress_lzo1x(&geom_raw),
+            ),
+            (
+                "levels\\test_map\\level",
+                lvl_raw.clone(),
+                compress_lzo1x(&lvl_raw),
+            ),
+            (
+                "meshes\\actors\\box_skel.ogf",
+                skel_ogf_raw.clone(),
+                compress_lzo1x(&skel_ogf_raw),
+            ),
         ];
 
         let mut vfs = VirtualFileSystem::new();
@@ -1899,7 +1959,10 @@ mod tests {
             .raycast_nearest([1.0, 5.0, 1.0], [0.0, -1.0, 0.0], 20.0, false)
             .unwrap();
         assert!((hit.range - 5.0).abs() < 1e-5);
-        assert_eq!(bvh.hit_material(&hit, &gmlib).unwrap().name, "default_floor");
+        assert_eq!(
+            bvh.hit_material(&hit, &gmlib).unwrap().name,
+            "default_floor"
+        );
 
         let details = load_details_from_vfs(&vfs, "levels\\test_map").unwrap();
         assert_eq!(details.query_slot(0, 0).unwrap().ids[0], 0);
@@ -1918,7 +1981,7 @@ mod tests {
 
     #[test]
     fn test_stream_hom_ai_sound_and_shader_assets_from_vfs() {
-        use crate::ai_graph::{pv_compress_normal, INVALID_AI_LINK_V10, XRAI_CURRENT_VERSION};
+        use crate::ai_graph::{INVALID_AI_LINK_V10, XRAI_CURRENT_VERSION, pv_compress_normal};
         use crate::ogf::XRAY_IDENTITY_MATRIX;
         use crate::shaders_xr::{env_mod_flags, shader_xrlc_flags};
 
@@ -2059,7 +2122,8 @@ mod tests {
         em_w.write_chunk(1, &em_p);
         let em_raw = em_w.into_bytes();
 
-        let em_ltx = b"[zone_fog]\nposition = 0,0,0\nradius = 25\npower = 1.0\nfog_density = 0.75\n";
+        let em_ltx =
+            b"[zone_fog]\nposition = 0,0,0\nradius = 25\npower = 1.0\nfog_density = 0.75\n";
 
         let mut ps_entry = Vec::new();
         ps_entry.extend_from_slice(&0xFFFFu16.to_le_bytes());
@@ -2085,31 +2149,105 @@ mod tests {
         fv_raw.extend_from_slice(&0u32.to_le_bytes());
 
         let entries = vec![
-            ("levels\\test_lvl\\level.hom", hom_raw.clone(), compress_lzo1x(&hom_raw)),
-            ("levels\\test_lvl\\level.ai", ai_raw.clone(), compress_lzo1x(&ai_raw)),
-            ("levels\\test_lvl\\level.gct", gct_raw.clone(), compress_lzo1x(&gct_raw)),
+            (
+                "levels\\test_lvl\\level.hom",
+                hom_raw.clone(),
+                compress_lzo1x(&hom_raw),
+            ),
+            (
+                "levels\\test_lvl\\level.ai",
+                ai_raw.clone(),
+                compress_lzo1x(&ai_raw),
+            ),
+            (
+                "levels\\test_lvl\\level.gct",
+                gct_raw.clone(),
+                compress_lzo1x(&gct_raw),
+            ),
             ("game.graph", gg_raw.clone(), compress_lzo1x(&gg_raw)),
-            ("senvironment.xr", senv_raw.clone(), compress_lzo1x(&senv_raw)),
-            ("levels\\test_lvl\\level.som", som_raw.clone(), compress_lzo1x(&som_raw)),
-            ("levels\\test_lvl\\level.snd_env", snde_raw.clone(), compress_lzo1x(&snde_raw)),
-            ("levels\\test_lvl\\level.snd_static", snds_raw.clone(), compress_lzo1x(&snds_raw)),
-            ("shaders_xrlc.xr", xrlc_raw.clone(), compress_lzo1x(&xrlc_raw)),
+            (
+                "senvironment.xr",
+                senv_raw.clone(),
+                compress_lzo1x(&senv_raw),
+            ),
+            (
+                "levels\\test_lvl\\level.som",
+                som_raw.clone(),
+                compress_lzo1x(&som_raw),
+            ),
+            (
+                "levels\\test_lvl\\level.snd_env",
+                snde_raw.clone(),
+                compress_lzo1x(&snde_raw),
+            ),
+            (
+                "levels\\test_lvl\\level.snd_static",
+                snds_raw.clone(),
+                compress_lzo1x(&snds_raw),
+            ),
+            (
+                "shaders_xrlc.xr",
+                xrlc_raw.clone(),
+                compress_lzo1x(&xrlc_raw),
+            ),
             ("shaders.xr", shd_raw.clone(), compress_lzo1x(&shd_raw)),
-            ("levels\\test_lvl\\level.env_mod", em_raw.clone(), compress_lzo1x(&em_raw)),
-            ("configs\\environment\\env_mods\\ltx_map.ltx", em_ltx.to_vec(), em_ltx.to_vec()),
-            ("levels\\test_lvl\\level.ps_static", ps_raw.clone(), compress_lzo1x(&ps_raw)),
-            ("levels\\test_lvl\\level.fog_vol", fv_raw.clone(), compress_lzo1x(&fv_raw)),
+            (
+                "levels\\test_lvl\\level.env_mod",
+                em_raw.clone(),
+                compress_lzo1x(&em_raw),
+            ),
+            (
+                "configs\\environment\\env_mods\\ltx_map.ltx",
+                em_ltx.to_vec(),
+                em_ltx.to_vec(),
+            ),
+            (
+                "levels\\test_lvl\\level.ps_static",
+                ps_raw.clone(),
+                compress_lzo1x(&ps_raw),
+            ),
+            (
+                "levels\\test_lvl\\level.fog_vol",
+                fv_raw.clone(),
+                compress_lzo1x(&fv_raw),
+            ),
         ];
 
         let mut vfs = VirtualFileSystem::new();
         vfs.mount_archive_bytes("world_extras.db0", pack_synthetic_db(entries))
             .unwrap();
 
-        assert_eq!(load_hom_from_vfs(&vfs, "levels/test_lvl").unwrap().triangles.len(), 1);
-        assert_eq!(load_level_ai_from_vfs(&vfs, "levels/test_lvl").unwrap().vertices.len(), 1);
-        assert_eq!(load_level_gct_from_vfs(&vfs, "levels/test_lvl").unwrap().cells.len(), 1);
-        assert_eq!(load_game_graph_from_vfs(&vfs, None).unwrap().vertices.len(), 1);
-        assert!(load_sound_environments_from_vfs(&vfs).unwrap().find_by_name("room").is_some());
+        assert_eq!(
+            load_hom_from_vfs(&vfs, "levels/test_lvl")
+                .unwrap()
+                .triangles
+                .len(),
+            1
+        );
+        assert_eq!(
+            load_level_ai_from_vfs(&vfs, "levels/test_lvl")
+                .unwrap()
+                .vertices
+                .len(),
+            1
+        );
+        assert_eq!(
+            load_level_gct_from_vfs(&vfs, "levels/test_lvl")
+                .unwrap()
+                .cells
+                .len(),
+            1
+        );
+        assert_eq!(
+            load_game_graph_from_vfs(&vfs, None).unwrap().vertices.len(),
+            1
+        );
+        assert!(
+            load_sound_environments_from_vfs(&vfs)
+                .unwrap()
+                .find_by_name("room")
+                .is_some()
+        );
         assert!(
             (load_som_from_vfs(&vfs, "levels/test_lvl")
                 .unwrap()
@@ -2131,8 +2269,18 @@ mod tests {
                 .wav_name,
             "amb\\hum"
         );
-        assert!(load_shaders_xrlc_from_vfs(&vfs).unwrap().find("wall").is_some());
-        assert!(load_shaders_xr_from_vfs(&vfs).unwrap().find_constant("c0").is_some());
+        assert!(
+            load_shaders_xrlc_from_vfs(&vfs)
+                .unwrap()
+                .find("wall")
+                .is_some()
+        );
+        assert!(
+            load_shaders_xr_from_vfs(&vfs)
+                .unwrap()
+                .find_constant("c0")
+                .is_some()
+        );
 
         let bin_mods = load_env_mods_from_vfs(&vfs, "levels/test_lvl", None).unwrap();
         assert!((bin_mods.evaluate_at([0.0, 0.0, 0.0]).far_plane - 200.0).abs() < 1e-4);
@@ -2163,16 +2311,15 @@ mod tests {
             XRAI_CURRENT_VERSION,
         };
         use crate::envelopes::{
-            Envelope, EnvelopeBehavior, EnvelopeKey, EnvelopeShape, ObjectMotion,
-            PostprocessColorCurve, PostprocessEffect, EOBJ_OMOTION_VERSION,
-            POSTPROCESS_FILE_VERSION,
+            EOBJ_OMOTION_VERSION, Envelope, EnvelopeBehavior, EnvelopeKey, EnvelopeShape,
+            ObjectMotion, POSTPROCESS_FILE_VERSION, PostprocessColorCurve, PostprocessEffect,
         };
-        use crate::particles::{ped_flags, ParticleEffectDef, ParticlesLibrary};
+        use crate::particles::{ParticleEffectDef, ParticlesLibrary, ped_flags};
         use crate::spawns::{
-            alife_object_flags, cse_spawn_flags, m_spawn_flags, AlifeObjectState,
-            AlifeSpawnArchive, LevelGameData, PatrolEdge, PatrolPoint, RPoint, RPointType,
-            SpawnHeader, SpawnPacket, SpawnVertex, INVALID_SPAWN_STORY_ID, INVALID_STORY_ID,
-            M_UPDATE, SPAWN_VERSION,
+            AlifeObjectState, AlifeSpawnArchive, INVALID_SPAWN_STORY_ID, INVALID_STORY_ID,
+            LevelGameData, M_UPDATE, PatrolEdge, PatrolPoint, RPoint, RPointType, SPAWN_VERSION,
+            SpawnHeader, SpawnPacket, SpawnVertex, alife_object_flags, cse_spawn_flags,
+            m_spawn_flags,
         };
 
         // 1. particles.xr + loose .pe override + .pg group + wallmarks.ltx
@@ -2390,17 +2537,57 @@ mod tests {
 
         let entries = vec![
             ("particles.xr", pxr_raw.clone(), compress_lzo1x(&pxr_raw)),
-            ("particles\\pfx\\sparks.pe", pe_override.to_vec(), pe_override.to_vec()),
+            (
+                "particles\\pfx\\sparks.pe",
+                pe_override.to_vec(),
+                pe_override.to_vec(),
+            ),
             ("particles\\anom\\fire.pg", pg_ltx.to_vec(), pg_ltx.to_vec()),
-            ("configs\\creatures\\blood.ltx", wm_ltx.to_vec(), wm_ltx.to_vec()),
-            ("anims\\cam_cutscene.anm", anm_raw.clone(), compress_lzo1x(&anm_raw)),
-            ("anims\\fade.ppe", ppe_global.clone(), compress_lzo1x(&ppe_global)),
-            ("levels\\test_lvl\\fade.ppe", ppe_level.clone(), compress_lzo1x(&ppe_level)),
-            ("levels\\test_lvl\\level.game", level_game_raw.clone(), compress_lzo1x(&level_game_raw)),
-            ("configs\\patrol_paths.ltx", patrol_ltx.to_vec(), patrol_ltx.to_vec()),
-            ("configs\\mod_patrol_paths.ltx", patrol_dltx.to_vec(), patrol_dltx.to_vec()),
-            ("levels\\test_lvl\\level.spawn", level_spawn_raw.clone(), compress_lzo1x(&level_spawn_raw)),
-            ("spawns\\all.spawn", all_spawn_raw.clone(), compress_lzo1x(&all_spawn_raw)),
+            (
+                "configs\\creatures\\blood.ltx",
+                wm_ltx.to_vec(),
+                wm_ltx.to_vec(),
+            ),
+            (
+                "anims\\cam_cutscene.anm",
+                anm_raw.clone(),
+                compress_lzo1x(&anm_raw),
+            ),
+            (
+                "anims\\fade.ppe",
+                ppe_global.clone(),
+                compress_lzo1x(&ppe_global),
+            ),
+            (
+                "levels\\test_lvl\\fade.ppe",
+                ppe_level.clone(),
+                compress_lzo1x(&ppe_level),
+            ),
+            (
+                "levels\\test_lvl\\level.game",
+                level_game_raw.clone(),
+                compress_lzo1x(&level_game_raw),
+            ),
+            (
+                "configs\\patrol_paths.ltx",
+                patrol_ltx.to_vec(),
+                patrol_ltx.to_vec(),
+            ),
+            (
+                "configs\\mod_patrol_paths.ltx",
+                patrol_dltx.to_vec(),
+                patrol_dltx.to_vec(),
+            ),
+            (
+                "levels\\test_lvl\\level.spawn",
+                level_spawn_raw.clone(),
+                compress_lzo1x(&level_spawn_raw),
+            ),
+            (
+                "spawns\\all.spawn",
+                all_spawn_raw.clone(),
+                compress_lzo1x(&all_spawn_raw),
+            ),
         ];
 
         let mut vfs = VirtualFileSystem::new();
@@ -2409,9 +2596,17 @@ mod tests {
 
         let plib = load_particles_from_vfs(&vfs).unwrap();
         assert_eq!(plib.find_effect("pfx\\sparks").unwrap().max_particles, 96);
-        assert_eq!(plib.find_group("anom\\fire").unwrap().effects[0].effect_name, "pfx\\sparks");
+        assert_eq!(
+            plib.find_group("anom\\fire").unwrap().effects[0].effect_name,
+            "pfx\\sparks"
+        );
 
-        let wm = load_blood_wallmarks_from_vfs(&vfs, "$game_configs$/creatures/blood.ltx", "m_blood_marks").unwrap();
+        let wm = load_blood_wallmarks_from_vfs(
+            &vfs,
+            "$game_configs$/creatures/blood.ltx",
+            "m_blood_marks",
+        )
+        .unwrap();
         assert_eq!(wm.wallmarks.textures, vec!["wm\\wm_blood_1"]);
 
         let mot = load_anm_from_vfs(&vfs, "cam_cutscene").unwrap();
@@ -2425,30 +2620,49 @@ mod tests {
 
         let lgame = load_level_game_from_vfs(&vfs, "levels/test_lvl").unwrap();
         assert_eq!(lgame.rpoints[0].rp_profile.as_deref(), Some("medkit"));
-        assert_eq!(lgame.find_patrol_path("esc_guard_walk").unwrap().points.len(), 2);
+        assert_eq!(
+            lgame
+                .find_patrol_path("esc_guard_walk")
+                .unwrap()
+                .points
+                .len(),
+            2
+        );
 
-        let ppaths = load_patrol_paths_ltx_from_vfs(&vfs, &["$game_configs$/mod_patrol_paths.ltx"]).unwrap();
+        let ppaths =
+            load_patrol_paths_ltx_from_vfs(&vfs, &["$game_configs$/mod_patrol_paths.ltx"]).unwrap();
         assert_eq!(ppaths[0].points[0].flags, 7);
 
         let lspawn = load_level_spawn_from_vfs(&vfs, "levels/test_lvl").unwrap();
-        assert_eq!(lspawn.spawns[0].decode_alife_state().unwrap().level_vertex_id, 10);
+        assert_eq!(
+            lspawn.spawns[0]
+                .decode_alife_state()
+                .unwrap()
+                .level_vertex_id,
+            10
+        );
 
         let aspawn = load_all_spawn_from_vfs(&vfs, "all").unwrap();
         assert_eq!(aspawn.spawns[0].spawn.name_replace, "esc_wolf");
         assert_eq!(aspawn.artefact_spawn_positions.len(), 1);
         assert_eq!(aspawn.game_graph.header.levels[0].name, "l01_escape");
-        assert_eq!(load_spawn_game_graph_from_vfs(&vfs, "all").unwrap(), aspawn.game_graph);
+        assert_eq!(
+            load_spawn_game_graph_from_vfs(&vfs, "all").unwrap(),
+            aspawn.game_graph
+        );
     }
 
     #[test]
     fn test_stream_scop_weather_and_xml_ui_from_vfs_archive() {
         use crate::savegames::{
-            GameDateTime, GameTaskRegistryData, SaveGameTime, SaveObjectRecord, SaveRegistries,
-            SaveSpawnHeader, SavegameFile, ALIFE_VERSION,
+            ALIFE_VERSION, GameDateTime, GameTaskRegistryData, SaveGameTime, SaveObjectRecord,
+            SaveRegistries, SaveSpawnHeader, SavegameFile,
         };
-        use crate::spawns::{cse_spawn_flags, m_spawn_flags, AlifeObjectState, SpawnPacket, M_UPDATE, SPAWN_VERSION};
+        use crate::spawns::{
+            AlifeObjectState, M_UPDATE, SPAWN_VERSION, SpawnPacket, cse_spawn_flags, m_spawn_flags,
+        };
         use crate::weather::EnvBoost;
-        use crate::xml_ui::{color_argb, UiWindowDef};
+        use crate::xml_ui::{UiWindowDef, color_argb};
 
         // 1. Build a compressed `.scop` ALife savegame with an actor at 0.85 health
         let actor_state = AlifeObjectState {
@@ -2525,7 +2739,8 @@ mod tests {
         let wfx_surge_ltx = b"[00:00:00]\nfog_density = 0.9\nwind_velocity = 20.0\n";
 
         // 3. UI XML + color_defs + textures_descr + eng/rus CP1251 localization
-        let colors_xml = b"<colors><color name=\"hud_green\" r=\"30\" g=\"220\" b=\"60\" a=\"240\"/></colors>";
+        let colors_xml =
+            b"<colors><color name=\"hud_green\" r=\"30\" g=\"220\" b=\"60\" a=\"240\"/></colors>";
         let layout_root_xml = b"<w>\n#include \"ui\\sub_panel.xml\"\n</w>";
         let layout_sub_xml = b"<hud_panel x=\"50\" y=\"60\" width=\"300\" height=\"80\" stretch=\"1\"><caption x=\"0\" y=\"0\" width=\"300\" height=\"20\"><text color=\"hud_green\" font=\"letterica16\" align=\"c\">st_hud_ready</text></caption></hud_panel>";
         let tex_descr_xml = b"<w><file name=\"ui\\ui_hud\"><texture id=\"ui_hud_bar\" x=\"4\" y=\"8\" width=\"120\" height=\"16\"/></file></w>";
@@ -2545,14 +2760,46 @@ mod tests {
         let entries = vec![
             ("savedgames\\quicksave.scop", scop_bytes.clone(), scop_bytes),
             ("savedgames\\quicksave.scoc", scoc_bytes.clone(), scoc_bytes),
-            ("configs\\environment\\environment.ltx", env_ltx.to_vec(), env_ltx.to_vec()),
-            ("configs\\environment\\weathers\\default_clear.ltx", clear_cycle_ltx.to_vec(), clear_cycle_ltx.to_vec()),
-            ("configs\\environment\\weather_effects\\fx_surge.ltx", wfx_surge_ltx.to_vec(), wfx_surge_ltx.to_vec()),
-            ("configs\\ui\\color_defs.xml", colors_xml.to_vec(), colors_xml.to_vec()),
-            ("configs\\ui\\main_hud.xml", layout_root_xml.to_vec(), layout_root_xml.to_vec()),
-            ("configs\\ui\\sub_panel.xml", layout_sub_xml.to_vec(), layout_sub_xml.to_vec()),
-            ("configs\\ui\\textures_descr\\hud.xml", tex_descr_xml.to_vec(), tex_descr_xml.to_vec()),
-            ("configs\\text\\eng\\st_hud.xml", eng_xml.to_vec(), eng_xml.to_vec()),
+            (
+                "configs\\environment\\environment.ltx",
+                env_ltx.to_vec(),
+                env_ltx.to_vec(),
+            ),
+            (
+                "configs\\environment\\weathers\\default_clear.ltx",
+                clear_cycle_ltx.to_vec(),
+                clear_cycle_ltx.to_vec(),
+            ),
+            (
+                "configs\\environment\\weather_effects\\fx_surge.ltx",
+                wfx_surge_ltx.to_vec(),
+                wfx_surge_ltx.to_vec(),
+            ),
+            (
+                "configs\\ui\\color_defs.xml",
+                colors_xml.to_vec(),
+                colors_xml.to_vec(),
+            ),
+            (
+                "configs\\ui\\main_hud.xml",
+                layout_root_xml.to_vec(),
+                layout_root_xml.to_vec(),
+            ),
+            (
+                "configs\\ui\\sub_panel.xml",
+                layout_sub_xml.to_vec(),
+                layout_sub_xml.to_vec(),
+            ),
+            (
+                "configs\\ui\\textures_descr\\hud.xml",
+                tex_descr_xml.to_vec(),
+                tex_descr_xml.to_vec(),
+            ),
+            (
+                "configs\\text\\eng\\st_hud.xml",
+                eng_xml.to_vec(),
+                eng_xml.to_vec(),
+            ),
             ("configs\\text\\rus\\st_hud.xml", rus_xml.clone(), rus_xml),
         ];
 
@@ -2561,7 +2808,10 @@ mod tests {
             .unwrap();
 
         let loaded_save = load_scop_from_vfs(&vfs, "savedgames/quicksave.scop").unwrap();
-        assert_eq!(loaded_save.spawn_info.level_name.as_deref(), Some("l01_escape"));
+        assert_eq!(
+            loaded_save.spawn_info.level_name.as_deref(),
+            Some("l01_escape")
+        );
         assert!((loaded_save.actor_health().unwrap() - 0.85).abs() < 1e-6);
         assert_eq!(loaded_save.time.date_time().hour, 9);
 
@@ -2576,7 +2826,14 @@ mod tests {
         assert!((wlib.global_params.second_probability - 0.25).abs() < 1e-6);
         assert!(wlib.effects_cycles.contains_key("fx_surge"));
         let noon = wlib
-            .sample_at("default_clear", 21_600.0, None, [0.0; 3], 1.0, &EnvBoost::default())
+            .sample_at(
+                "default_clear",
+                21_600.0,
+                None,
+                [0.0; 3],
+                1.0,
+                &EnvBoost::default(),
+            )
             .unwrap();
         assert!((noon.ambient_color[0] - 0.5).abs() < 1e-4);
 
@@ -2584,34 +2841,47 @@ mod tests {
         let ui_doc = load_xml_from_vfs(&vfs, "$game_configs$/ui/main_hud.xml").unwrap();
         let panel = UiWindowDef::from_xml_node(ui_doc.navigate("hud_panel", 0).unwrap(), &colors);
         let caption = panel.find_child("caption").unwrap();
-        assert_eq!(caption.text.as_ref().unwrap().color_argb, color_argb(240, 30, 220, 60));
+        assert_eq!(
+            caption.text.as_ref().unwrap().color_argb,
+            color_argb(240, 30, 220, 60)
+        );
 
         let atlases = load_ui_texture_atlases_from_vfs(&vfs).unwrap();
-        assert_eq!(atlases.get("ui_hud_bar").unwrap().dds_vpath(), "textures\\ui\\ui_hud.dds");
+        assert_eq!(
+            atlases.get("ui_hud_bar").unwrap().dds_vpath(),
+            "textures\\ui\\ui_hud.dds"
+        );
 
         let loc_rus = load_localization_table_from_vfs(&vfs, "rus").unwrap();
         assert_eq!(loc_rus.translate("st_hud_ready"), "Готово");
         let mut keys = std::collections::BTreeMap::new();
         keys.insert("USE".into(), "E".into());
-        assert_eq!(loc_rus.translate_formatted("st_only_english", &keys), "Fallback E");
+        assert_eq!(
+            loc_rus.translate_formatted("st_only_english", &keys),
+            "Fallback E"
+        );
     }
 
     #[test]
     fn test_stream_lanims_and_simulate_particle_billboards_from_vfs() {
-        use crate::lanims::{pack_argb, LightAnimItem, LightAnimLibrary, LANIM_VERSION};
+        use crate::lanims::{LANIM_VERSION, LightAnimItem, LightAnimLibrary, pack_argb};
         use crate::particle_sim::ParticleGroupInstance;
         use crate::particles::{
-            papi_flags, ped_flags, pg_effect_flags, CompiledParticleAction, GroupEffectItem,
-            ParticleActionKind, ParticleDomain, ParticleDomainType, ParticleEffectDef,
-            ParticleGroupDef, ParticlesLibrary,
+            CompiledParticleAction, GroupEffectItem, ParticleActionKind, ParticleDomain,
+            ParticleDomainType, ParticleEffectDef, ParticleGroupDef, ParticlesLibrary, papi_flags,
+            ped_flags, pg_effect_flags,
         };
 
         let mut pulse = LightAnimItem::new("lights\\campfire");
         pulse.fps = 10.0;
         pulse.frame_count = 10;
         pulse.keys.clear();
-        pulse.insert_key(0, pack_argb(0xFF, 0xFF, 0x80, 0x00)).unwrap();
-        pulse.insert_key(10, pack_argb(0xFF, 0xFF, 0xFF, 0x40)).unwrap();
+        pulse
+            .insert_key(0, pack_argb(0xFF, 0xFF, 0x80, 0x00))
+            .unwrap();
+        pulse
+            .insert_key(10, pack_argb(0xFF, 0xFF, 0xFF, 0x40))
+            .unwrap();
         let lanim_raw = LightAnimLibrary {
             version: LANIM_VERSION,
             items: vec![pulse],
@@ -2719,7 +2989,7 @@ mod tests {
             Envelope, EnvelopeBehavior, EnvelopeKey, EnvelopeShape, ObjectMotion,
             ObjectMotionLibrary,
         };
-        use crate::sound_env::{OggXRayParams, OGG_COMMENT_VERSION};
+        use crate::sound_env::{OGG_COMMENT_VERSION, OggXRayParams};
 
         let make_env = |val: f32| Envelope {
             behavior: [EnvelopeBehavior::Constant, EnvelopeBehavior::Constant],
@@ -2818,7 +3088,11 @@ mod tests {
         ogg.extend_from_slice(&make_ogg_page(2, 0x04, 44_100, b"\x02ok"));
 
         let entries = vec![
-            ("anims\\camera_pack.anms", anms_raw.clone(), compress_lzo1x(&anms_raw)),
+            (
+                "anims\\camera_pack.anms",
+                anms_raw.clone(),
+                compress_lzo1x(&anms_raw),
+            ),
             (
                 "meshes\\anomaly_weapons\\hands\\bone_parts.ltx",
                 bone_parts_ltx.to_vec(),
@@ -2853,11 +3127,11 @@ mod tests {
         };
         use crate::fonts::{FontAlignment, FontDrawParams};
         use crate::spawns::{
-            alife_object_flags, m_spawn_flags, AlifeDynamicVisualState, AlifeInventoryItemState,
-            AlifeItemWeaponState, AlifeLevelChangerState, AlifeObjectState,
-            AlifeSpaceRestrictorState, ServerShapeDef, ServerVisualState, SpawnHeader, SpawnPacket,
-            SpawnVertex, INVALID_OBJECT_ID, INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, M_UPDATE,
-            SPAWN_VERSION,
+            AlifeDynamicVisualState, AlifeInventoryItemState, AlifeItemWeaponState,
+            AlifeLevelChangerState, AlifeObjectState, AlifeSpaceRestrictorState, INVALID_OBJECT_ID,
+            INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, M_UPDATE, SPAWN_VERSION, ServerShapeDef,
+            ServerVisualState, SpawnHeader, SpawnPacket, SpawnVertex, alife_object_flags,
+            m_spawn_flags,
         };
 
         let fonts_ltx = br#"[string_table]
@@ -3086,7 +3360,11 @@ story_id = 5500
                 overlays_mod.to_vec(),
                 overlays_mod.to_vec(),
             ),
-            ("spawns\\all.spawn", archive.clone(), compress_lzo1x(&archive)),
+            (
+                "spawns\\all.spawn",
+                archive.clone(),
+                compress_lzo1x(&archive),
+            ),
         ];
         let mut vfs = VirtualFileSystem::new();
         vfs.mount_archive_bytes("ui_spawn_pack.db0", pack_synthetic_db(entries))
@@ -3112,7 +3390,10 @@ story_id = 5500
         assert_eq!(overlays.graph_links.len(), 1);
         let mut loaded_spawn = load_all_spawn_from_vfs(&vfs, "all").unwrap();
         assert_eq!(
-            loaded_spawn.spawns[0].spawn.decode_level_changer_state().unwrap(),
+            loaded_spawn.spawns[0]
+                .spawn
+                .decode_level_changer_state()
+                .unwrap(),
             lc_state
         );
         assert_eq!(
@@ -3134,20 +3415,18 @@ story_id = 5500
 
     #[test]
     fn test_stream_world_maps_viewport_ui_xml_and_stalker_alife_from_vfs() {
-        use crate::ai_graph::{
-            GameGraphHeader, GameLevelInfo, GameVertex, XRAI_CURRENT_VERSION,
-        };
+        use crate::ai_graph::{GameGraphHeader, GameLevelInfo, GameVertex, XRAI_CURRENT_VERSION};
         use crate::fonts::{FontAlignment, FontDrawParams};
         use crate::spawns::{
-            alife_object_flags, m_spawn_flags, ph_skeleton_flags, AlifeAnomalousZoneState,
-            AlifeCreatureAbstractState, AlifeCustomZoneState, AlifeDynamicVisualState,
-            AlifeHumanAbstractState, AlifeHumanStalkerState, AlifeMonsterAbstractState,
-            AlifeObjectState, AlifeSpaceRestrictorState, AlifeTraderAbstractState,
-            ServerPhBoneState, ServerPhBonesData, ServerPhSkeletonState, ServerShapeDef,
-            ServerVisualState, SpawnHeader, SpawnPacket, SpawnVertex, INVALID_OBJECT_ID,
-            INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, M_UPDATE, SPAWN_VERSION,
+            AlifeAnomalousZoneState, AlifeCreatureAbstractState, AlifeCustomZoneState,
+            AlifeDynamicVisualState, AlifeHumanAbstractState, AlifeHumanStalkerState,
+            AlifeMonsterAbstractState, AlifeObjectState, AlifeSpaceRestrictorState,
+            AlifeTraderAbstractState, INVALID_OBJECT_ID, INVALID_SPAWN_STORY_ID, INVALID_STORY_ID,
+            M_UPDATE, SPAWN_VERSION, ServerPhBoneState, ServerPhBonesData, ServerPhSkeletonState,
+            ServerShapeDef, ServerVisualState, SpawnHeader, SpawnPacket, SpawnVertex,
+            alife_object_flags, m_spawn_flags, ph_skeleton_flags,
         };
-        use crate::xml_ui::{color_argb, UiWindowDef};
+        use crate::xml_ui::{UiWindowDef, color_argb};
 
         let game_levels_ltx = br#"[levels]
 level01 =
@@ -3177,7 +3456,8 @@ label_color = 255, 220, 150
 texture = map\map_escape_hd
 bound_rect = -200.0, -200.0, 200.0, 200.0
 "#;
-        let color_defs_xml = br#"<colors><color name="hud_amber" r="255" g="180" b="50" a="255"/></colors>"#;
+        let color_defs_xml =
+            br#"<colors><color name="hud_amber" r="255" g="180" b="50" a="255"/></colors>"#;
         let pda_ui_16_xml = br#"<w>
     <pda_caption x="50" y="100" width="200" height="40">
         <text font="letterica18" align="l" vert_align="c" color="hud_amber">Esc %c[default]Ok</text>
@@ -3398,18 +3678,42 @@ height = 18
         .to_bytes();
 
         let entries = vec![
-            ("configs\\game_levels.ltx", game_levels_ltx.to_vec(), game_levels_ltx.to_vec()),
-            ("configs\\game_maps_single.ltx", game_maps_ltx.to_vec(), game_maps_ltx.to_vec()),
-            ("levels\\l01_escape\\level.ltx", level_ltx.to_vec(), level_ltx.to_vec()),
-            ("configs\\ui\\color_defs.xml", color_defs_xml.to_vec(), color_defs_xml.to_vec()),
-            ("configs\\ui\\pda_16.xml", pda_ui_16_xml.to_vec(), pda_ui_16_xml.to_vec()),
+            (
+                "configs\\game_levels.ltx",
+                game_levels_ltx.to_vec(),
+                game_levels_ltx.to_vec(),
+            ),
+            (
+                "configs\\game_maps_single.ltx",
+                game_maps_ltx.to_vec(),
+                game_maps_ltx.to_vec(),
+            ),
+            (
+                "levels\\l01_escape\\level.ltx",
+                level_ltx.to_vec(),
+                level_ltx.to_vec(),
+            ),
+            (
+                "configs\\ui\\color_defs.xml",
+                color_defs_xml.to_vec(),
+                color_defs_xml.to_vec(),
+            ),
+            (
+                "configs\\ui\\pda_16.xml",
+                pda_ui_16_xml.to_vec(),
+                pda_ui_16_xml.to_vec(),
+            ),
             ("configs\\fonts.ltx", fonts_ltx.to_vec(), fonts_ltx.to_vec()),
             (
                 "textures\\ui\\ui_font_letter_18_1024.ini",
                 font_ini.to_vec(),
                 font_ini.to_vec(),
             ),
-            ("spawns\\all.spawn", archive.clone(), compress_lzo1x(&archive)),
+            (
+                "spawns\\all.spawn",
+                archive.clone(),
+                compress_lzo1x(&archive),
+            ),
         ];
         let mut vfs = VirtualFileSystem::new();
         vfs.mount_archive_bytes("world_ui_alife.db0", pack_synthetic_db(entries))
@@ -3470,11 +3774,11 @@ height = 18
 
     #[test]
     fn test_stream_lighting_glows_build_lights_torch_and_hanging_lamp_from_vfs() {
-        use crate::lanims::{pack_argb, LightAnimItem, LightAnimLibrary, LANIM_VERSION};
-        use crate::level::{build_light_type, level_chunks, BUILD_LIGHT_RECORD_SIZE};
+        use crate::lanims::{LANIM_VERSION, LightAnimItem, LightAnimLibrary, pack_argb};
+        use crate::level::{BUILD_LIGHT_RECORD_SIZE, build_light_type, level_chunks};
         use crate::spawns::{
-            hanging_lamp_flags, AlifeDynamicVisualState, AlifeObjectHangingLampState,
-            AlifeObjectState, ServerPhSkeletonState, ServerVisualState,
+            AlifeDynamicVisualState, AlifeObjectHangingLampState, AlifeObjectState,
+            ServerPhSkeletonState, ServerVisualState, hanging_lamp_flags,
         };
 
         // 1. lanims.xr
@@ -3493,8 +3797,8 @@ height = 18
         bl_rec.extend_from_slice(&build_light_type::POINT.to_le_bytes());
         bl_rec.extend_from_slice(&0u16.to_le_bytes());
         for f in [
-            0.5f32, 0.5, 0.4, 2.0, 3.0, 4.0, 0.0, -1.0, 0.0, 10.0, 100.0, 0.0, 1.0, 0.1, 0.01,
-            2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0,
+            0.5f32, 0.5, 0.4, 2.0, 3.0, 4.0, 0.0, -1.0, 0.0, 10.0, 100.0, 0.0, 1.0, 0.1, 0.01, 2.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0,
         ] {
             bl_rec.extend_from_slice(&f.to_le_bytes());
         }
@@ -3522,9 +3826,17 @@ height = 18
 
         let entries = vec![
             ("lanims.xr", lanims_raw.clone(), lanims_raw),
-            ("levels\\l01_escape\\build.lights", build_lights_raw.clone(), build_lights_raw),
+            (
+                "levels\\l01_escape\\build.lights",
+                build_lights_raw.clone(),
+                build_lights_raw,
+            ),
             ("levels\\l01_escape\\level", level_raw.clone(), level_raw),
-            ("configs\\models\\objects\\light_night.ltx", torch_ltx.to_vec(), torch_ltx.to_vec()),
+            (
+                "configs\\models\\objects\\light_night.ltx",
+                torch_ltx.to_vec(),
+                torch_ltx.to_vec(),
+            ),
         ];
         let mut vfs = VirtualFileSystem::new();
         vfs.mount_archive_bytes("lights.db0", pack_synthetic_db(entries))
@@ -3544,7 +3856,10 @@ height = 18
 
         assert_eq!(build_lights.hemi.len(), 1);
         assert_eq!(level.glows.len(), 1);
-        assert_eq!(level.glow_shader(&level.glows[0]).unwrap().shader, "effects\\glow");
+        assert_eq!(
+            level.glow_shader(&level.glows[0]).unwrap().shader,
+            "effects\\glow"
+        );
         assert_eq!(torch.range, 28.0);
 
         let lamp = AlifeObjectHangingLampState {
@@ -3579,7 +3894,7 @@ height = 18
     fn test_phase10_sky_cubemaps_env_mods_use_flags_and_level_ambients_over_vfs() {
         use crate::shaders_xr::env_mod_flags;
         use crate::thm::{
-            dds_caps2, thm_chunks, CubemapFace, DdsPixelFormatKind, TextureType, DDS_MAGIC,
+            CubemapFace, DDS_MAGIC, DdsPixelFormatKind, TextureType, dds_caps2, thm_chunks,
         };
         use crate::weather::EnvBoost;
 
@@ -3697,8 +4012,8 @@ use_flags = 0x02
         let lib = load_weather_library_from_vfs(&vfs, Some("l01_escape")).unwrap();
         assert_eq!(lib.ambients["env_night"].sound_channels, vec!["bunker_hum"]);
 
-        let mods = load_env_mods_from_vfs(&vfs, "$game_levels$/l01_escape", Some("l01_escape"))
-            .unwrap();
+        let mods =
+            load_env_mods_from_vfs(&vfs, "$game_levels$/l01_escape", Some("l01_escape")).unwrap();
         assert_eq!(mods.modifiers[0].use_flags, env_mod_flags::FOG_COLOR);
 
         let mixed = lib
@@ -3716,15 +4031,17 @@ use_flags = 0x02
         assert!((mixed.fog_density - 0.25).abs() < 1e-5);
         assert!((mixed.far_plane - 400.0).abs() < 1e-4);
 
-        let thm = load_thm_from_vfs(&vfs, &mixed.sky_texture_a).unwrap().unwrap();
+        let thm = load_thm_from_vfs(&vfs, &mixed.sky_texture_a)
+            .unwrap()
+            .unwrap();
         assert!(thm.is_cubemap());
 
         let (sky_a_vpath, _) = mixed.sky_dds_vpaths();
         let (env_a_vpath, _) = mixed.sky_env_dds_vpaths();
-        let (sky_raw, sky_cube) = load_cubemap_dds_from_vfs(&vfs, sky_a_vpath.as_deref().unwrap())
-            .unwrap();
-        let (env_raw, env_cube) = load_cubemap_dds_from_vfs(&vfs, env_a_vpath.as_deref().unwrap())
-            .unwrap();
+        let (sky_raw, sky_cube) =
+            load_cubemap_dds_from_vfs(&vfs, sky_a_vpath.as_deref().unwrap()).unwrap();
+        let (env_raw, env_cube) =
+            load_cubemap_dds_from_vfs(&vfs, env_a_vpath.as_deref().unwrap()).unwrap();
 
         assert_eq!(sky_cube.format, DdsPixelFormatKind::Bc1Unorm);
         assert_eq!(
@@ -3749,8 +4066,8 @@ use_flags = 0x02
     fn test_load_scop_save_from_vfs_both_formats() {
         use crate::savegames::{GameDateTime, SaveGameTime};
         use crate::scop::{
-            ScopActorStats, ScopHeader, ScopSaveFile, ScopWeatherState, SCOP_ALIFE_VERSION,
-            SCOP_FORMAT_VERSION,
+            SCOP_ALIFE_VERSION, SCOP_FORMAT_VERSION, ScopActorStats, ScopHeader, ScopSaveFile,
+            ScopWeatherState,
         };
 
         let mut scop = ScopSaveFile {
@@ -3818,6 +4135,9 @@ use_flags = 0x02
             load_scop_save_from_vfs(&vfs, "savedgames\\host_canonical.scop").unwrap();
         assert_eq!(loaded_canon.header.level_name, "zaton");
         assert_eq!(loaded_canon.weather, scop.weather);
-        assert_eq!(loaded_canon.graph_and_quests.active_quest_id, "zat_coop_host");
+        assert_eq!(
+            loaded_canon.graph_and_quests.active_quest_id,
+            "zat_coop_host"
+        );
     }
 }

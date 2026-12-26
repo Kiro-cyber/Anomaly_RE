@@ -353,7 +353,10 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
         dict[dindex] = ip as u32;
 
         let m_off = ip.wrapping_sub(m_pos);
-        if m_pos > 0 && m_off <= 0xbfff && m_off > 0 && m_pos + 2 < in_len
+        if m_pos > 0
+            && m_off <= 0xbfff
+            && m_off > 0
+            && m_pos + 2 < in_len
             && input[m_pos] == input[ip]
             && input[m_pos + 1] == input[ip + 1]
             && input[m_pos + 2] == input[ip + 2]
@@ -366,6 +369,12 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
                     if last < out.len() {
                         out[last] |= lit_len as u8;
                     }
+                    out.extend_from_slice(&input[lit_start..ip]);
+                } else if out.is_empty() && lit_len <= 3 {
+                    // Leading literal runs of 1..=3 bytes use LZO's dedicated
+                    // first-literal token; the regular 4..=18 token would encode
+                    // lit_len 3 as 0, which the decoder reads as an extended length.
+                    out.push((17 + lit_len) as u8);
                     out.extend_from_slice(&input[lit_start..ip]);
                 } else if lit_len <= 18 {
                     out.push((lit_len - 3) as u8);
@@ -384,7 +393,10 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
 
             // Match length
             let mut m_len = 3usize;
-            while ip + m_len < in_len && m_pos + m_len < in_len && input[ip + m_len] == input[m_pos + m_len] {
+            while ip + m_len < in_len
+                && m_pos + m_len < in_len
+                && input[ip + m_len] == input[m_pos + m_len]
+            {
                 m_len += 1;
                 if m_len >= 273 {
                     break;
@@ -449,6 +461,9 @@ pub fn compress_lzo1x(input: &[u8]) -> Vec<u8> {
                 out[last] |= lit_len as u8;
             }
             out.extend_from_slice(&input[lit_start..]);
+        } else if out.is_empty() && lit_len <= 3 {
+            out.push((17 + lit_len) as u8);
+            out.extend_from_slice(&input[lit_start..]);
         } else if lit_len <= 18 {
             out.push((lit_len - 3) as u8);
             out.extend_from_slice(&input[lit_start..]);
@@ -493,7 +508,9 @@ mod tests {
         assert!(
             matches!(
                 result,
-                Err(LzoError::UnexpectedEof | LzoError::OutputOverrun | LzoError::LookbehindOutOfBounds)
+                Err(LzoError::UnexpectedEof
+                    | LzoError::OutputOverrun
+                    | LzoError::LookbehindOutOfBounds)
             ),
             "got {:?}",
             result
@@ -524,9 +541,43 @@ mod tests {
         );
 
         let mut decompressed = vec![0u8; original.len()];
-        let n = decompress_lzo1x(&compressed, &mut decompressed).expect("round-trip three-byte matches");
+        let n = decompress_lzo1x(&compressed, &mut decompressed)
+            .expect("round-trip three-byte matches");
         assert_eq!(n, original.len());
         assert_eq!(decompressed, original);
+    }
+
+    #[test]
+    fn round_trip_leading_short_literals_and_mixed_payloads() {
+        let mut game_graph = vec![10u8, 1, 0];
+        game_graph.extend_from_slice(&[0u8; 24]);
+        game_graph.push(1);
+        game_graph.extend_from_slice(b"test_lvl\0");
+        game_graph.extend_from_slice(&[0u8; 40]);
+        game_graph.extend_from_slice(&1u32.to_le_bytes());
+        game_graph.extend_from_slice(&[0u8; 14]);
+
+        let mut state = 0x1234_5678u32;
+        for len in 1..160usize {
+            let mut random = Vec::with_capacity(len);
+            for _ in 0..len {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                random.push((state >> 24) as u8);
+            }
+            for data in [
+                game_graph.clone(),
+                random,
+                vec![b'a'; len],
+                (0..len).map(|i| (i % 3) as u8).collect(),
+            ] {
+                let compressed = compress_lzo1x(&data);
+                let mut decompressed = vec![0u8; data.len()];
+                let n = decompress_lzo1x(&compressed, &mut decompressed)
+                    .unwrap_or_else(|err| panic!("len={len} data={data:?} err={err:?}"));
+                assert_eq!(n, data.len());
+                assert_eq!(decompressed, data);
+            }
+        }
     }
 
     #[test]
@@ -536,6 +587,9 @@ mod tests {
         let mut decompressed = vec![0u8; original.len()];
         let n = decompress_lzo1x(&compressed, &mut decompressed).expect("round-trip large");
         assert_eq!(&decompressed[..n], original.as_slice());
-        assert!(compressed.len() < original.len(), "dict compressor should shrink repetitive data");
+        assert!(
+            compressed.len() < original.len(),
+            "dict compressor should shrink repetitive data"
+        );
     }
 }

@@ -8,11 +8,11 @@
 //! - Early-Z depth occlusion: foreground level geometry, roofs, and walls correctly occlude rain drops
 
 use std::mem::ManuallyDrop;
-use windows::core::{Error, HRESULT, Result as WinResult};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
@@ -24,7 +24,10 @@ fn valid_rain_upload_data(drops: &[GpuRainDrop], active_count: usize, capacity: 
     active_count <= capacity
         && active_count <= drops.len()
         && drops[..active_count].iter().all(|drop| {
-            drop.position.iter().chain(drop.direction.iter()).all(|value| value.is_finite())
+            drop.position
+                .iter()
+                .chain(drop.direction.iter())
+                .all(|value| value.is_finite())
                 && drop.length.is_finite()
                 && drop.alpha.is_finite()
                 && drop.width.is_finite()
@@ -185,7 +188,10 @@ impl RainRenderer {
                         err_b.GetBufferPointer() as *const u8,
                         err_b.GetBufferSize(),
                     );
-                    eprintln!("[RainRenderer] D3D12SerializeRootSignature error: {}", String::from_utf8_lossy(msg));
+                    eprintln!(
+                        "[RainRenderer] D3D12SerializeRootSignature error: {}",
+                        String::from_utf8_lossy(msg)
+                    );
                 }
                 return Err(e);
             }
@@ -346,7 +352,12 @@ impl RainRenderer {
                 (push as *const RainPushConstants).cast::<u32>(),
                 std::mem::size_of::<RainPushConstants>() / 4,
             );
-            cmd.SetGraphicsRoot32BitConstants(2, push_slice.len() as u32, push_slice.as_ptr().cast(), 0);
+            cmd.SetGraphicsRoot32BitConstants(
+                2,
+                push_slice.len() as u32,
+                push_slice.as_ptr().cast(),
+                0,
+            );
 
             // Bind raindrops ByteAddressBuffer SRV (t0, space 1)
             cmd.SetGraphicsRootShaderResourceView(3, raindrops_gpu_va);
@@ -370,7 +381,9 @@ impl RainRenderer {
             cmd.RSSetScissorRects(&[scissor]);
 
             // Set render target and optional depth stencil
-            let dsv_ptr = dsv.as_ref().map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
+            let dsv_ptr = dsv
+                .as_ref()
+                .map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
             cmd.OMSetRenderTargets(1, Some(&rtv), false, dsv_ptr);
 
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -405,7 +418,8 @@ impl RainManager {
 
         // Initialize pseudo-random initial distribution
         for i in 0..cap {
-            mgr.speeds[i] = RAIN_DROP_SPEED_MIN + (mgr.rand_f32() * (RAIN_DROP_SPEED_MAX - RAIN_DROP_SPEED_MIN));
+            mgr.speeds[i] = RAIN_DROP_SPEED_MIN
+                + (mgr.rand_f32() * (RAIN_DROP_SPEED_MAX - RAIN_DROP_SPEED_MIN));
             mgr.drops[i].length = RAIN_DROP_LENGTH * (0.8 + mgr.rand_f32() * 0.4);
             mgr.drops[i].width = RAIN_DROP_WIDTH * (0.8 + mgr.rand_f32() * 0.4);
             mgr.drops[i].alpha = 0.6 + mgr.rand_f32() * 0.4;
@@ -457,7 +471,9 @@ impl RainManager {
         let dir_x = (wind_direction - std::f32::consts::FRAC_PI_2).cos() * pitch.sin();
         let dir_z = (wind_direction - std::f32::consts::FRAC_PI_2).sin() * pitch.sin();
         let dir_y = -pitch.cos();
-        let dir_len = (dir_x * dir_x + dir_y * dir_y + dir_z * dir_z).sqrt().max(1e-5);
+        let dir_len = (dir_x * dir_x + dir_y * dir_y + dir_z * dir_z)
+            .sqrt()
+            .max(1e-5);
         let fall_dir = [dir_x / dir_len, dir_y / dir_len, dir_z / dir_len];
 
         let bottom_limit = cam_pos[1] + RAIN_SINK_OFFSET;
@@ -492,7 +508,8 @@ impl RainManager {
         if !valid_rain_upload_data(&self.drops, self.active_count as usize, self.max_capacity) {
             return Err(Error::from_hresult(HRESULT(0x80070057u32 as i32)));
         }
-        let size = self.max_capacity
+        let size = self
+            .max_capacity
             .checked_mul(std::mem::size_of::<GpuRainDrop>())
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or_else(failure)?;
@@ -507,13 +524,16 @@ impl RainManager {
             DepthOrArraySize: 1,
             MipLevels: 1,
             Format: DXGI_FORMAT_UNKNOWN,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_NONE,
             ..Default::default()
         };
 
-        let mut resource = None;
+        let mut resource: Option<ID3D12Resource> = None;
         unsafe {
             device.CreateCommittedResource(
                 &heap_props,

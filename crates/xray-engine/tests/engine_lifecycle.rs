@@ -33,7 +33,10 @@ fn test_engine_timer_ignores_invalid_fixed_timestep() {
         timer.simulate_elapsed(0.1);
         let mut calls = 0;
         timer.step_fixed(fixed_dt, |_| calls += 1);
-        assert_eq!(calls, 0, "invalid fixed_dt {fixed_dt:?} must not step simulation");
+        assert_eq!(
+            calls, 0,
+            "invalid fixed_dt {fixed_dt:?} must not step simulation"
+        );
     }
 }
 
@@ -78,7 +81,7 @@ fn test_first_person_camera_math_and_clamping() {
     assert!((cam.position[2] - 1.0).abs() < 1e-4);
 
     // Check DX12 CameraConstants conversion
-    let constants = cam.to_render_constants();
+    let constants = xray_render_dx12::backend::camera_constants_from_frame(&cam.to_frame());
     assert_eq!(constants.cam_pos[0], cam.position[0]);
     assert_eq!(constants.cam_pos[1], cam.position[1]);
     assert_eq!(constants.cam_pos[2], cam.position[2]);
@@ -113,7 +116,8 @@ fn test_engine_input_edge_detection_and_intent() {
 
     let intent_diagonal = input.movement_intent();
     // Diagonal should be normalized to length 1.0
-    let len = (intent_diagonal[0] * intent_diagonal[0] + intent_diagonal[1] * intent_diagonal[1]).sqrt();
+    let len =
+        (intent_diagonal[0] * intent_diagonal[0] + intent_diagonal[1] * intent_diagonal[1]).sqrt();
     assert!((len - 1.0).abs() < 1e-4);
 
     // Frame 3: Release W

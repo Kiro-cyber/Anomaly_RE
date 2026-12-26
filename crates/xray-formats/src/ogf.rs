@@ -168,7 +168,11 @@ impl StaticVertexLayout {
             D3DFVF_XYZB3 => (6, false),
             D3DFVF_XYZB4 => (7, false),
             D3DFVF_XYZB5 => (8, false),
-            _ => return Err(FormatError::InvalidValue("unsupported D3DFVF position bits")),
+            _ => {
+                return Err(FormatError::InvalidValue(
+                    "unsupported D3DFVF position bits",
+                ));
+            }
         };
 
         let has_normal = (fvf & D3DFVF_NORMAL) != 0;
@@ -251,11 +255,7 @@ impl StaticVertexLayout {
         } else {
             0xFFFF_FFFF
         };
-        let specular = if self.has_specular {
-            c.read_u32()?
-        } else {
-            0
-        };
+        let specular = if self.has_specular { c.read_u32()? } else { 0 };
 
         let mut uv0 = [0.0f32; 2];
         let mut uv1 = [0.0f32; 2];
@@ -273,7 +273,11 @@ impl StaticVertexLayout {
         }
 
         let position = [px, py, pz];
-        if position.into_iter().chain(normal).chain(uv0).chain(uv1)
+        if position
+            .into_iter()
+            .chain(normal)
+            .chain(uv0)
+            .chain(uv1)
             .any(|value| !value.is_finite())
         {
             return Err(FormatError::InvalidValue(
@@ -529,7 +533,9 @@ impl OgfSlideWindows {
         let clamped = lod.clamp(0.0, 1.0);
         let max_idx = (self.windows.len() - 1) as f32;
         let lod_id = ((1.0 - clamped) * max_idx + 0.5).floor() as usize;
-        self.windows.get(lod_id.min(self.windows.len() - 1)).copied()
+        self.windows
+            .get(lod_id.min(self.windows.len() - 1))
+            .copied()
     }
 }
 
@@ -986,7 +992,13 @@ pub fn is_valuable_to_render_static(
         if vol < 50_000.0 && adj_dist > cfg.far_shadow_cascade_dist {
             return false;
         }
-        return passes_opt_tiers(vol, adj_dist, 2, &VISUAL_OPT_STATIC_VOL, &VISUAL_OPT_STATIC_DIST);
+        return passes_opt_tiers(
+            vol,
+            adj_dist,
+            2,
+            &VISUAL_OPT_STATIC_VOL,
+            &VISUAL_OPT_STATIC_DIST,
+        );
     }
     if matches!(
         visual_type,
@@ -1025,7 +1037,13 @@ pub fn is_valuable_to_render_dynamic(
         if vol < 50_000.0 && adj_dist > cfg.far_shadow_cascade_dist {
             return false;
         }
-        return passes_opt_tiers(vol, adj_dist, 2, &VISUAL_OPT_STATIC_VOL, &VISUAL_OPT_STATIC_DIST);
+        return passes_opt_tiers(
+            vol,
+            adj_dist,
+            2,
+            &VISUAL_OPT_STATIC_VOL,
+            &VISUAL_OPT_STATIC_DIST,
+        );
     }
     passes_opt_tiers(
         vol,
@@ -1239,7 +1257,9 @@ pub fn route_dynamic_visual(
         } else {
             (
                 Some(VisualPrimaryBucket::Ui3dOpaque),
-                flags.is_emissive.then_some(VisualPrimaryBucket::Ui3dEmissive),
+                flags
+                    .is_emissive
+                    .then_some(VisualPrimaryBucket::Ui3dEmissive),
             )
         };
         return Some(VisualRoutingDecision {
@@ -1408,10 +1428,9 @@ pub fn compute_screen_lod_thresholds(
     cfg: &ScreenLodConfig,
 ) -> ScreenLodThresholds {
     let fov_factor = (90.0 / fov_deg.clamp(5.0, 175.0)).powi(2);
-    let g_f_screen = ((screen_w.max(1) as f32 * screen_h.max(1) as f32)
-        * fov_factor
-        * (1e-7 + cfg.r_lod))
-        .max(1e-7);
+    let g_f_screen =
+        ((screen_w.max(1) as f32 * screen_h.max(1) as f32) * fov_factor * (1e-7 + cfg.r_lod))
+            .max(1e-7);
     ScreenLodThresholds {
         g_f_screen,
         r_ssa_discard: (cfg.ssa_discard * cfg.ssa_discard) / g_f_screen,
@@ -1847,14 +1866,12 @@ pub fn matrix_mul_43(a: &XRayMatrix, b: &XRayMatrix) -> XRayMatrix {
     let mut r = XRAY_IDENTITY_MATRIX;
     for row in 0..3 {
         for col in 0..3 {
-            r[row][col] =
-                a[0][col] * b[row][0] + a[1][col] * b[row][1] + a[2][col] * b[row][2];
+            r[row][col] = a[0][col] * b[row][0] + a[1][col] * b[row][1] + a[2][col] * b[row][2];
         }
         r[row][3] = 0.0;
     }
     for col in 0..3 {
-        r[3][col] =
-            a[0][col] * b[3][0] + a[1][col] * b[3][1] + a[2][col] * b[3][2] + a[3][col];
+        r[3][col] = a[0][col] * b[3][0] + a[1][col] * b[3][1] + a[2][col] * b[3][2] + a[3][col];
     }
     r[3][3] = 1.0;
     r
@@ -1985,10 +2002,7 @@ impl OgfSkeleton {
 
     pub fn bone_id(&self, name: &str) -> Option<u16> {
         let lower = name.to_ascii_lowercase();
-        self.bones
-            .iter()
-            .find(|b| b.name == lower)
-            .map(|b| b.id)
+        self.bones.iter().find(|b| b.name == lower).map(|b| b.id)
     }
 }
 
@@ -2031,7 +2045,9 @@ impl OgfModel {
     }
 
     fn parse_with_depth(data: &[u8], depth: usize) -> Result<Self, FormatError> {
-        if depth > 128 {
+        // Keep the recursion shallow enough to reject hostile child chains before
+        // exhausting the native stack; real OGF hierarchies are only a few levels deep.
+        if depth > 32 {
             return Err(FormatError::InvalidValue(
                 "OGF child hierarchy exceeds maximum nesting depth",
             ));
@@ -2194,9 +2210,10 @@ impl OgfModel {
         if use_fastpath {
             return self.fastpath_swi.as_ref();
         }
-        self.swi
-            .as_ref()
-            .or_else(|| self.swi_container.and_then(|id| external_swis.get(id as usize)))
+        self.swi.as_ref().or_else(|| {
+            self.swi_container
+                .and_then(|id| external_swis.get(id as usize))
+        })
     }
 
     /// Return LOD-sliced inline indices using `OGF_SWIDATA` (or `external_swis` via `swi_container`).
@@ -2364,7 +2381,11 @@ fn parse_treedef2(data: &[u8]) -> Result<OgfTreeDef, FormatError> {
         sun: cur.read_f32()? * 0.5,
     };
     if xform.iter().flatten().any(|value| !value.is_finite())
-        || c_scale.rgb.iter().chain(c_bias.rgb.iter()).any(|value| !value.is_finite())
+        || c_scale
+            .rgb
+            .iter()
+            .chain(c_bias.rgb.iter())
+            .any(|value| !value.is_finite())
         || !c_scale.hemi.is_finite()
         || !c_scale.sun.is_finite()
         || !c_bias.hemi.is_finite()
@@ -2385,7 +2406,9 @@ fn parse_header(data: &[u8]) -> Result<OgfHeader, FormatError> {
     let mut cur = ByteCursor::new(data);
     let format_version = cur.read_u8()?;
     if format_version != OGF_FORMAT_VERSION {
-        return Err(FormatError::InvalidValue("unsupported OGF format version (expected 4)"));
+        return Err(FormatError::InvalidValue(
+            "unsupported OGF format version (expected 4)",
+        ));
     }
     let visual_type = OgfVisualType::try_from(cur.read_u8()?)?;
     let shader_id = cur.read_u16()?;
@@ -2397,7 +2420,11 @@ fn parse_header(data: &[u8]) -> Result<OgfHeader, FormatError> {
         center: cur.read_f32_3()?,
         radius: cur.read_f32()?,
     };
-    if bbox.min.into_iter().chain(bbox.max).chain(bsphere.center)
+    if bbox
+        .min
+        .into_iter()
+        .chain(bbox.max)
+        .chain(bsphere.center)
         .any(|value| !value.is_finite())
         || (0..3).any(|axis| bbox.min[axis] > bbox.max[axis])
         || !bsphere.radius.is_finite()
@@ -2423,9 +2450,7 @@ fn parse_vertices(data: &[u8]) -> Result<OgfVertices, FormatError> {
 
     match vert_type {
         skel_vert_type::FVF_1L | 1 => {
-            let need = count
-                .checked_mul(60)
-                .ok_or(FormatError::UnexpectedEof)?;
+            let need = count.checked_mul(60).ok_or(FormatError::UnexpectedEof)?;
             let raw = cur.read_bytes(need)?;
             let mut out = Vec::with_capacity(count);
             for chunk in raw.as_chunks::<60>().0 {
@@ -2443,9 +2468,7 @@ fn parse_vertices(data: &[u8]) -> Result<OgfVertices, FormatError> {
             Ok(OgfVertices::Skinned1W(out))
         }
         skel_vert_type::FVF_2L | 2 => {
-            let need = count
-                .checked_mul(64)
-                .ok_or(FormatError::UnexpectedEof)?;
+            let need = count.checked_mul(64).ok_or(FormatError::UnexpectedEof)?;
             let raw = cur.read_bytes(need)?;
             let mut out = Vec::with_capacity(count);
             for chunk in raw.as_chunks::<64>().0 {
@@ -2465,9 +2488,7 @@ fn parse_vertices(data: &[u8]) -> Result<OgfVertices, FormatError> {
             Ok(OgfVertices::Skinned2W(out))
         }
         skel_vert_type::FVF_3L | 3 => {
-            let need = count
-                .checked_mul(70)
-                .ok_or(FormatError::UnexpectedEof)?;
+            let need = count.checked_mul(70).ok_or(FormatError::UnexpectedEof)?;
             let raw = cur.read_bytes(need)?;
             let mut out = Vec::with_capacity(count);
             for chunk in raw.as_chunks::<70>().0 {
@@ -2486,9 +2507,7 @@ fn parse_vertices(data: &[u8]) -> Result<OgfVertices, FormatError> {
             Ok(OgfVertices::Skinned3W(out))
         }
         skel_vert_type::FVF_4L | 4 => {
-            let need = count
-                .checked_mul(76)
-                .ok_or(FormatError::UnexpectedEof)?;
+            let need = count.checked_mul(76).ok_or(FormatError::UnexpectedEof)?;
             let raw = cur.read_bytes(need)?;
             let mut out = Vec::with_capacity(count);
             for chunk in raw.as_chunks::<76>().0 {
@@ -2533,9 +2552,7 @@ fn parse_vertices(data: &[u8]) -> Result<OgfVertices, FormatError> {
 fn parse_indices(data: &[u8]) -> Result<Vec<u16>, FormatError> {
     let mut cur = ByteCursor::new(data);
     let count = cur.read_u32()? as usize;
-    let need = count
-        .checked_mul(2)
-        .ok_or(FormatError::UnexpectedEof)?;
+    let need = count.checked_mul(2).ok_or(FormatError::UnexpectedEof)?;
     let raw = cur.read_bytes(need)?;
     let mut indices = Vec::with_capacity(count);
     for pair in raw.as_chunks::<2>().0 {
@@ -2553,9 +2570,7 @@ fn parse_swidata(data: &[u8]) -> Result<OgfSlideWindows, FormatError> {
         cur.read_u32()?,
     ];
     let count = cur.read_u32()? as usize;
-    let need = count
-        .checked_mul(8)
-        .ok_or(FormatError::UnexpectedEof)?;
+    let need = count.checked_mul(8).ok_or(FormatError::UnexpectedEof)?;
     let raw = cur.read_bytes(need)?;
     let mut windows = Vec::with_capacity(count);
     for rec in raw.as_chunks::<8>().0 {
@@ -2630,7 +2645,12 @@ fn read_obb(cur: &mut ByteCursor<'_>) -> Result<OgfObb, FormatError> {
     let r2 = cur.read_f32_3()?;
     let translate = cur.read_f32_3()?;
     let halfsize = cur.read_f32_3()?;
-    if r0.into_iter().chain(r1).chain(r2).chain(translate).chain(halfsize)
+    if r0
+        .into_iter()
+        .chain(r1)
+        .chain(r2)
+        .chain(translate)
+        .chain(halfsize)
         .any(|value| !value.is_finite())
         || halfsize.into_iter().any(|value| value < 0.0)
     {
@@ -2655,7 +2675,10 @@ fn read_bone_shape(cur: &mut ByteCursor<'_>) -> Result<BoneShape, FormatError> {
     let cylinder_direction = cur.read_f32_3()?;
     let cylinder_height = cur.read_f32()?;
     let cylinder_radius = cur.read_f32()?;
-    if sphere_center.into_iter().chain(cylinder_center).chain(cylinder_direction)
+    if sphere_center
+        .into_iter()
+        .chain(cylinder_center)
+        .chain(cylinder_direction)
         .chain([sphere_radius, cylinder_height, cylinder_radius])
         .any(|value| !value.is_finite())
         || sphere_radius < 0.0
@@ -2686,10 +2709,16 @@ fn validate_bone_hierarchy(bones: &[OgfBone]) -> Result<(), FormatError> {
         let mut current = Some(start);
         while let Some(index) = current {
             if index >= bones.len() {
-                return Err(FormatError::InvalidValue("OGF bone parent index is out of range"));
+                return Err(FormatError::InvalidValue(
+                    "OGF bone parent index is out of range",
+                ));
             }
             match state[index] {
-                1 => return Err(FormatError::InvalidValue("OGF skeleton contains a bone-parent cycle")),
+                1 => {
+                    return Err(FormatError::InvalidValue(
+                        "OGF skeleton contains a bone-parent cycle",
+                    ));
+                }
                 2 => break,
                 _ => {
                     state[index] = 1;
@@ -2740,7 +2769,9 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
         let parent_name = bones[idx].parent_name.clone();
         if parent_name.is_empty() {
             if root_bone.is_some() {
-                return Err(FormatError::InvalidValue("multiple root bones in OGF skeleton"));
+                return Err(FormatError::InvalidValue(
+                    "multiple root bones in OGF skeleton",
+                ));
             }
             root_bone = Some(idx as u16);
         } else {
@@ -2782,7 +2813,9 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
             let mass = ikc.read_f32()?;
             let center_of_mass = ikc.read_f32_3()?;
             let invalid_limit = limits.iter().any(|limit| {
-                limit.limit.iter()
+                limit
+                    .limit
+                    .iter()
                     .chain([&limit.spring_factor, &limit.damping_factor])
                     .any(|value| !value.is_finite())
             });
@@ -2792,7 +2825,10 @@ fn parse_skeleton_if_present(reader: &ChunkReader<'_>) -> Result<Option<OgfSkele
                 || !break_force.is_finite()
                 || !break_torque.is_finite()
                 || !friction.is_finite()
-                || bind_rotation_xyz.into_iter().chain(bind_translation).chain(center_of_mass)
+                || bind_rotation_xyz
+                    .into_iter()
+                    .chain(bind_translation)
+                    .chain(center_of_mass)
                     .any(|value| !value.is_finite())
                 || !mass.is_finite()
                 || mass < 0.0
@@ -3148,12 +3184,9 @@ pub fn pack_lod_imposter_batches(
                 cur_count = 1;
             }
 
-            let quad = item.lod_def.build_imposter_quad(
-                camera_pos,
-                item.bsphere,
-                item.ssa,
-                thresholds,
-            );
+            let quad =
+                item.lod_def
+                    .build_imposter_quad(camera_pos, item.bsphere, item.ssa, thresholds);
             vertices.extend_from_slice(&quad);
         }
 
@@ -3608,10 +3641,7 @@ mod tests {
     fn rejects_excessively_deep_child_hierarchies() {
         let mut nested = {
             let mut writer = ChunkWriter::new();
-            writer.write_chunk(
-                OGF_HEADER,
-                &build_header_chunk(OgfVisualType::Normal, 0),
-            );
+            writer.write_chunk(OGF_HEADER, &build_header_chunk(OgfVisualType::Normal, 0));
             writer.into_bytes()
         };
 
@@ -3619,10 +3649,7 @@ mod tests {
             let mut children = ChunkWriter::new();
             children.write_chunk(0, &nested);
             let mut parent = ChunkWriter::new();
-            parent.write_chunk(
-                OGF_HEADER,
-                &build_header_chunk(OgfVisualType::Hierarchy, 0),
-            );
+            parent.write_chunk(OGF_HEADER, &build_header_chunk(OgfVisualType::Hierarchy, 0));
             parent.write_chunk(ogf_chunks::OGF_CHILDREN, &children.into_bytes());
             nested = parent.into_bytes();
         }
@@ -3796,7 +3823,8 @@ mod tests {
         root.write_chunk(OGF_S_USERDATA, b"[custom]\nkey = value\n\0");
 
         let ogf_bytes = root.into_bytes();
-        let model = OgfModel::parse(&ogf_bytes).expect("skeletal OGF with compressed bone chunks must parse");
+        let model = OgfModel::parse(&ogf_bytes)
+            .expect("skeletal OGF with compressed bone chunks must parse");
         assert_eq!(model.header.visual_type, OgfVisualType::SkeletonAnim);
         assert_eq!(model.children.len(), 1);
 
@@ -3893,11 +3921,24 @@ mod tests {
         gw.write_chunk(OGF_GCONTAINER, &gcont);
         let gmodel = OgfModel::parse(&gw.into_bytes()).unwrap();
         let gc = gmodel.gcontainer.unwrap();
-        assert_eq!((gc.vb_id, gc.vb_base, gc.vb_count, gc.ib_id, gc.ib_base, gc.ib_count), (1, 100, 32, 2, 200, 48));
+        assert_eq!(
+            (
+                gc.vb_id,
+                gc.vb_base,
+                gc.vb_count,
+                gc.ib_id,
+                gc.ib_base,
+                gc.ib_count
+            ),
+            (1, 100, 32, 2, 200, 48)
+        );
 
         // 1W, 3W, and 4W skeletal vertex streams & unified weight complement checks
         let mut w1 = ChunkWriter::new();
-        w1.write_chunk(OGF_HEADER, &build_header_chunk(OgfVisualType::SkeletonGeomdefSt, 0));
+        w1.write_chunk(
+            OGF_HEADER,
+            &build_header_chunk(OgfVisualType::SkeletonGeomdefSt, 0),
+        );
         let mut b1 = Vec::new();
         b1.extend_from_slice(&skel_vert_type::FVF_1L.to_le_bytes());
         b1.extend_from_slice(&1u32.to_le_bytes());
@@ -3915,7 +3956,10 @@ mod tests {
         assert_eq!(u1[0].bone_weights, [1.0, 0.0, 0.0, 0.0]);
 
         let mut w3 = ChunkWriter::new();
-        w3.write_chunk(OGF_HEADER, &build_header_chunk(OgfVisualType::SkeletonGeomdefSt, 0));
+        w3.write_chunk(
+            OGF_HEADER,
+            &build_header_chunk(OgfVisualType::SkeletonGeomdefSt, 0),
+        );
         let mut b3 = Vec::new();
         b3.extend_from_slice(&skel_vert_type::FVF_3L.to_le_bytes());
         b3.extend_from_slice(&1u32.to_le_bytes());
@@ -3936,7 +3980,10 @@ mod tests {
         assert!((u3[0].bone_weights[2] - 0.2).abs() < 1e-6);
 
         let mut w4 = ChunkWriter::new();
-        w4.write_chunk(OGF_HEADER, &build_header_chunk(OgfVisualType::SkeletonGeomdefSt, 0));
+        w4.write_chunk(
+            OGF_HEADER,
+            &build_header_chunk(OgfVisualType::SkeletonGeomdefSt, 0),
+        );
         let mut b4 = Vec::new();
         b4.extend_from_slice(&skel_vert_type::FVF_4L.to_le_bytes());
         b4.extend_from_slice(&1u32.to_le_bytes());
@@ -4066,12 +4113,8 @@ mod tests {
         assert!((vz[1] + 1.0).abs() < 1e-6);
         assert!((vz[2] - 0.0).abs() < 1e-6);
 
-        let proj = crate::camera::matrix_build_projection(
-            std::f32::consts::FRAC_PI_2,
-            1.0,
-            1.0,
-            100.0,
-        );
+        let proj =
+            crate::camera::matrix_build_projection(std::f32::consts::FRAC_PI_2, 1.0, 1.0, 100.0);
         let ndc = matrix_transform_projected(&proj, [2.0, -2.0, 4.0]).unwrap();
         assert!((ndc[0] - 0.5).abs() < 1e-5);
         assert!((ndc[1] + 0.5).abs() < 1e-5);
@@ -4089,7 +4132,10 @@ mod tests {
         assert!((vx_z[1] - 1.0).abs() < 1e-6);
 
         let ms = matrix_scale(2.0, 3.0, 4.0);
-        assert_eq!(matrix_transform_point(&ms, [1.0, 2.0, -1.0]), [2.0, 6.0, -4.0]);
+        assert_eq!(
+            matrix_transform_point(&ms, [1.0, 2.0, -1.0]),
+            [2.0, 6.0, -4.0]
+        );
 
         let (up, right) = vector_generate_orthonormal_basis([0.0, 1.0, 0.0]);
         let dot_ju = up[0] * 0.0 + up[1] * 1.0 + up[2] * 0.0;
@@ -4097,11 +4143,8 @@ mod tests {
         let dot_ur = up[0] * right[0] + up[1] * right[1] + up[2] * right[2];
         assert!(dot_ju.abs() < 1e-6 && dot_jr.abs() < 1e-6 && dot_ur.abs() < 1e-6);
 
-        let view = crate::camera::matrix_build_camera(
-            [0.0, 0.0, -5.0],
-            [0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        );
+        let view =
+            crate::camera::matrix_build_camera([0.0, 0.0, -5.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let full = matrix_mul_44(&proj, &view);
         let origin_ndc = matrix_transform_projected(&full, [0.0, 0.0, 0.0]).unwrap();
         assert!(origin_ndc[0].abs() < 1e-6 && origin_ndc[1].abs() < 1e-6);
@@ -4284,8 +4327,14 @@ mod tests {
         assert!(!thresholds.should_discard(thresholds.r_ssa_discard * 2.0));
         assert!((thresholds.calc_lod(thresholds.r_ssa_glod_start) - 1.0).abs() < 1e-6);
         assert_eq!(thresholds.calc_lod(thresholds.r_ssa_glod_end), 0.0);
-        assert_eq!(thresholds.hardware_lod_factor(thresholds.r_ssa_glod_start), 7.0);
-        assert_eq!(thresholds.hardware_lod_factor(thresholds.r_ssa_glod_end), 1.0);
+        assert_eq!(
+            thresholds.hardware_lod_factor(thresholds.r_ssa_glod_start),
+            7.0
+        );
+        assert_eq!(
+            thresholds.hardware_lod_factor(thresholds.r_ssa_glod_end),
+            1.0
+        );
 
         let (ssa, dist_sq) = calc_ssa([0.0, 0.0, 0.0], [0.0, 0.0, 10.0], 2.0);
         assert!((dist_sq - 100.0).abs() < 1e-3);
@@ -4371,8 +4420,14 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(r_scope.primary, Some(VisualPrimaryBucket::ScopeCamAttachedOpaque));
-        assert_eq!(r_scope.distort_bucket, Some(VisualPrimaryBucket::HudDistort));
+        assert_eq!(
+            r_scope.primary,
+            Some(VisualPrimaryBucket::ScopeCamAttachedOpaque)
+        );
+        assert_eq!(
+            r_scope.distort_bucket,
+            Some(VisualPrimaryBucket::HudDistort)
+        );
 
         let water_flags = VisualRoutingFlags {
             is_water: true,
@@ -4400,40 +4455,79 @@ mod tests {
         assert_eq!(r_static.distort_bucket, Some(VisualPrimaryBucket::Distort));
 
         // LOD batch packing across multiple chunks and shader runs
-        assert_eq!(lod_shader_element_id(true), lod_shader_elements::SE_R1_LMODELS);
-        assert_eq!(lod_shader_element_id(false), lod_shader_elements::SE_R1_NORMAL_LQ);
+        assert_eq!(
+            lod_shader_element_id(true),
+            lod_shader_elements::SE_R1_LMODELS
+        );
+        assert_eq!(
+            lod_shader_element_id(false),
+            lod_shader_elements::SE_R1_NORMAL_LQ
+        );
 
         let facets: [OgfLodFacet; 8] = std::array::from_fn(|i| {
             let a = (i as f32) * std::f32::consts::FRAC_PI_4;
             let n = [a.cos(), 0.0, a.sin()];
             OgfLodFacet {
                 vertices: [
-                    OgfLodVertex { position: [-1.0, -1.0, 0.0], uv: [0.0, 1.0], rgb_hemi: 0x102030, sun: 12 },
-                    OgfLodVertex { position: [-1.0,  1.0, 0.0], uv: [0.0, 0.0], rgb_hemi: 0x102030, sun: 12 },
-                    OgfLodVertex { position: [ 1.0,  1.0, 0.0], uv: [1.0, 0.0], rgb_hemi: 0x102030, sun: 12 },
-                    OgfLodVertex { position: [ 1.0, -1.0, 0.0], uv: [1.0, 1.0], rgb_hemi: 0x102030, sun: 12 },
+                    OgfLodVertex {
+                        position: [-1.0, -1.0, 0.0],
+                        uv: [0.0, 1.0],
+                        rgb_hemi: 0x102030,
+                        sun: 12,
+                    },
+                    OgfLodVertex {
+                        position: [-1.0, 1.0, 0.0],
+                        uv: [0.0, 0.0],
+                        rgb_hemi: 0x102030,
+                        sun: 12,
+                    },
+                    OgfLodVertex {
+                        position: [1.0, 1.0, 0.0],
+                        uv: [1.0, 0.0],
+                        rgb_hemi: 0x102030,
+                        sun: 12,
+                    },
+                    OgfLodVertex {
+                        position: [1.0, -1.0, 0.0],
+                        uv: [1.0, 1.0],
+                        rgb_hemi: 0x102030,
+                        sun: 12,
+                    },
                 ],
                 normal: n,
             }
         });
-        let lod_def = OgfLodDef { facets, lod_factor: 1.0 };
-        let thresholds_lod = compute_screen_lod_thresholds(1920, 1080, 75.0, &ScreenLodConfig::default());
+        let lod_def = OgfLodDef {
+            facets,
+            lod_factor: 1.0,
+        };
+        let thresholds_lod =
+            compute_screen_lod_thresholds(1920, 1080, 75.0, &ScreenLodConfig::default());
         let inputs = [
             LodRenderInput {
                 shader_key: 10,
-                bsphere: OgfBSphere { center: [0.0, 0.0, 10.0], radius: 2.0 },
+                bsphere: OgfBSphere {
+                    center: [0.0, 0.0, 10.0],
+                    radius: 2.0,
+                },
                 ssa: 30.0,
                 lod_def: &lod_def,
             },
             LodRenderInput {
                 shader_key: 10,
-                bsphere: OgfBSphere { center: [5.0, 0.0, 10.0], radius: 2.0 },
+                bsphere: OgfBSphere {
+                    center: [5.0, 0.0, 10.0],
+                    radius: 2.0,
+                },
                 ssa: 32.0,
                 lod_def: &lod_def,
             },
             LodRenderInput {
                 shader_key: 20,
-                bsphere: OgfBSphere { center: [10.0, 0.0, 10.0], radius: 2.0 },
+                bsphere: OgfBSphere {
+                    center: [10.0, 0.0, 10.0],
+                    radius: 2.0,
+                },
                 ssa: 35.0,
                 lod_def: &lod_def,
             },
@@ -4448,10 +4542,26 @@ mod tests {
 
         // DSGraph texture list sorting (SSA split vs lex-only)
         let tex_nodes = vec![
-            DsgraphTextureNode { texture_ids: vec![5, 2], ssa: 1.0, payload: 0 },
-            DsgraphTextureNode { texture_ids: vec![2, 9], ssa: 50.0, payload: 1 },
-            DsgraphTextureNode { texture_ids: vec![1, 4], ssa: 2.0, payload: 2 },
-            DsgraphTextureNode { texture_ids: vec![8, 1], ssa: 100.0, payload: 3 },
+            DsgraphTextureNode {
+                texture_ids: vec![5, 2],
+                ssa: 1.0,
+                payload: 0,
+            },
+            DsgraphTextureNode {
+                texture_ids: vec![2, 9],
+                ssa: 50.0,
+                payload: 1,
+            },
+            DsgraphTextureNode {
+                texture_ids: vec![1, 4],
+                ssa: 2.0,
+                payload: 2,
+            },
+            DsgraphTextureNode {
+                texture_ids: vec![8, 1],
+                ssa: 100.0,
+                payload: 3,
+            },
         ];
         let sorted_ssa = sort_dsgraph_texture_nodes(tex_nodes.clone(), true, 10.0);
         let order_ssa: Vec<usize> = sorted_ssa.iter().map(|n| n.payload).collect();
@@ -4509,15 +4619,30 @@ mod tests {
 
         let ui3d = dsgraph_pass_schedule(DsgraphPassGroup::Ui3d);
         assert_eq!(ui3d.len(), 3);
-        assert!(ui3d.iter().all(|s| s.projection == DsgraphProjectionKind::Ui3dIcons));
+        assert!(
+            ui3d.iter()
+                .all(|s| s.projection == DsgraphProjectionKind::Ui3dIcons)
+        );
 
         let scope_sorted = dsgraph_pass_schedule(DsgraphPassGroup::ScopeSorted {
             has_scope_cam_attached: true,
         });
-        assert_eq!(scope_sorted[0].bucket, DsgraphQueueBucket::MapScopeHudSorted);
-        assert_eq!(scope_sorted[0].traverse_order, DsgraphTraverseOrder::RightToLeft);
-        assert_eq!(scope_sorted[1].bucket, DsgraphQueueBucket::MapScopeCamAttachedSorted);
-        assert_eq!(scope_sorted[1].traverse_order, DsgraphTraverseOrder::LeftToRight);
+        assert_eq!(
+            scope_sorted[0].bucket,
+            DsgraphQueueBucket::MapScopeHudSorted
+        );
+        assert_eq!(
+            scope_sorted[0].traverse_order,
+            DsgraphTraverseOrder::RightToLeft
+        );
+        assert_eq!(
+            scope_sorted[1].bucket,
+            DsgraphQueueBucket::MapScopeCamAttachedSorted
+        );
+        assert_eq!(
+            scope_sorted[1].traverse_order,
+            DsgraphTraverseOrder::LeftToRight
+        );
 
         let distort = dsgraph_pass_schedule(DsgraphPassGroup::Distort);
         assert_eq!(distort[0].bucket, DsgraphQueueBucket::MapDistort);
@@ -4540,10 +4665,16 @@ mod tests {
             render_hud: true,
         });
         assert_eq!(emissive.len(), 4);
-        assert_eq!(emissive[0].traverse_order, DsgraphTraverseOrder::LeftToRight);
+        assert_eq!(
+            emissive[0].traverse_order,
+            DsgraphTraverseOrder::LeftToRight
+        );
         assert!(emissive[0].clear_after);
         assert_eq!(emissive[3].bucket, DsgraphQueueBucket::MapHudSorted);
-        assert_eq!(emissive[3].traverse_order, DsgraphTraverseOrder::RightToLeft);
+        assert_eq!(
+            emissive[3].traverse_order,
+            DsgraphTraverseOrder::RightToLeft
+        );
         assert!(!emissive[3].clear_after);
 
         let custom_p = build_custom_fov_projection(90.0, 9.0 / 16.0, 250.0);
@@ -4555,7 +4686,6 @@ mod tests {
         assert!((custom_p[3][2] + crate::weather::R_VIEWPORT_NEAR * expected_m22).abs() < 1e-5);
     }
 }
-
 
 #[cfg(test)]
 mod ogf_bone_hierarchy_validation_tests {
@@ -4604,7 +4734,9 @@ mod ogf_bone_geometry_validation_tests {
         for _ in 0..15 {
             shape_bytes.extend_from_slice(&0.0f32.to_le_bytes());
         }
-        for value in [0.0f32, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        for value in [
+            0.0f32, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
+        ] {
             shape_bytes.extend_from_slice(&value.to_le_bytes());
         }
         assert!(read_bone_shape(&mut ByteCursor::new(&shape_bytes)).is_err());
@@ -4633,8 +4765,14 @@ mod ogf_lod_numeric_validation_tests {
             format_version: OGF_FORMAT_VERSION,
             visual_type: OgfVisualType::Normal,
             shader_id: 0,
-            bbox: OgfBBox { min: [0.0; 3], max: [1.0; 3] },
-            bsphere: OgfBSphere { center: [0.0; 3], radius: 1.0 },
+            bbox: OgfBBox {
+                min: [0.0; 3],
+                max: [1.0; 3],
+            },
+            bsphere: OgfBSphere {
+                center: [0.0; 3],
+                radius: 1.0,
+            },
         };
         let mut bytes = vec![0u8; OGF_LODDEF2_SIZE];
         bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
@@ -4657,23 +4795,18 @@ mod ogf_header_numeric_validation_tests {
 
     #[test]
     fn rejects_non_finite_and_inverted_ogf_bounds() {
-        assert!(parse_header(&header_bytes(
-            [f32::NAN, 0.0, 0.0],
-            [1.0; 3],
-            [0.0; 3],
-            1.0,
-        )).is_err());
-        assert!(parse_header(&header_bytes(
-            [0.0; 3],
-            [1.0; 3],
-            [0.0; 3],
-            f32::INFINITY,
-        )).is_err());
-        assert!(parse_header(&header_bytes(
-            [2.0, 0.0, 0.0],
-            [1.0, 1.0, 1.0],
-            [0.0; 3],
-            1.0,
-        )).is_err());
+        assert!(
+            parse_header(&header_bytes([f32::NAN, 0.0, 0.0], [1.0; 3], [0.0; 3], 1.0,)).is_err()
+        );
+        assert!(parse_header(&header_bytes([0.0; 3], [1.0; 3], [0.0; 3], f32::INFINITY,)).is_err());
+        assert!(
+            parse_header(&header_bytes(
+                [2.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+                [0.0; 3],
+                1.0,
+            ))
+            .is_err()
+        );
     }
 }

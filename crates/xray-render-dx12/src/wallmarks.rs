@@ -3,15 +3,17 @@
 //! Projects static decal geometry (bullet holes, blood splatters, explosion burns)
 //! directly onto level geometry with depth bias, alpha blending, and distance/TTL fade.
 
-use windows::core::{Error, Result as WinResult, HRESULT};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 use xray_formats::hom::ClipFrustum;
-use xray_formats::particles::{StaticWallmarkBatch, StaticWallmarkPool, StaticWallmarkRecord, WallmarkVertex};
+use xray_formats::particles::{
+    StaticWallmarkBatch, StaticWallmarkPool, StaticWallmarkRecord, WallmarkVertex,
+};
 
 fn failure() -> Error {
     Error::from_hresult(HRESULT(0x80004005u32 as i32))
@@ -279,7 +281,14 @@ impl WallmarkRenderer {
         width: u32,
         height: u32,
     ) {
-        if vertex_count == 0 || width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 || camera_va == 0 || vertices_va == 0 {
+        if vertex_count == 0
+            || width == 0
+            || height == 0
+            || width > i32::MAX as u32
+            || height > i32::MAX as u32
+            || camera_va == 0
+            || vertices_va == 0
+        {
             return;
         }
 

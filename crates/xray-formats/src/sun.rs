@@ -8,8 +8,8 @@
 use crate::camera::{matrix_build_camera_dir, matrix_build_projection};
 use crate::hom::{ClipFrustum, Plane};
 use crate::ogf::{
-    matrix_mul_44, matrix_scale, matrix_transform_point, matrix_transform_projected, XRayMatrix,
-    XRAY_IDENTITY_MATRIX,
+    XRAY_IDENTITY_MATRIX, XRayMatrix, matrix_mul_44, matrix_scale, matrix_transform_point,
+    matrix_transform_projected,
 };
 use crate::skinning::matrix_transform_dir;
 use crate::weather::dir_from_hp;
@@ -135,7 +135,10 @@ pub fn matrix_invert_44(m: &XRayMatrix) -> Option<XRayMatrix> {
             ((m[2][0] * s3 - m[2][1] * s1 + m[2][2] * s0) * inv_det) as f32,
         ],
     ];
-    out.iter().flatten().all(|value| value.is_finite()).then_some(out)
+    out.iter()
+        .flatten()
+        .all(|value| value.is_finite())
+        .then_some(out)
 }
 
 /// Build an off-center left-handed orthographic projection matrix for `[0, 1]` D3D depth
@@ -275,11 +278,7 @@ impl FixedConvexVolume {
             break;
         }
 
-        if valid {
-            Some(orient)
-        } else {
-            None
-        }
+        if valid { Some(orient) } else { None }
     }
 
     /// Compute shadow-caster culling planes, aligned light shift, and advance `view_frustum_rays`
@@ -293,15 +292,27 @@ impl FixedConvexVolume {
         let mut translation = [0.0f32; 3];
 
         let rays_finite = self.view_frustum_rays.iter().all(|ray| {
-            ray.origin.iter().chain(ray.dir.iter()).all(|value| value.is_finite())
+            ray.origin
+                .iter()
+                .chain(ray.dir.iter())
+                .all(|value| value.is_finite())
         });
         if !map_size.is_finite()
             || map_size <= 0.0
             || !rays_finite
-            || !self.view_ray.origin.iter().chain(self.view_ray.dir.iter())
-                .chain(self.light_ray.origin.iter()).chain(self.light_ray.dir.iter())
+            || !self
+                .view_ray
+                .origin
+                .iter()
+                .chain(self.view_ray.dir.iter())
+                .chain(self.light_ray.origin.iter())
+                .chain(self.light_ray.dir.iter())
                 .all(|value| value.is_finite())
-            || !self.light_cuboid_points.iter().flatten().all(|value| value.is_finite())
+            || !self
+                .light_cuboid_points
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
         {
             return (dest, translation);
         }
@@ -796,12 +807,20 @@ pub fn compute_sun_cascades(
     sunshafts_active: bool,
 ) -> Vec<SunCascadeResult> {
     if config.cascades.is_empty()
-        || !cam_pos.iter().chain(cam_dir.iter()).chain(sun_pos.iter()).chain(sun_dir.iter())
+        || !cam_pos
+            .iter()
+            .chain(cam_dir.iter())
+            .chain(sun_pos.iter())
+            .chain(sun_dir.iter())
             .all(|value| value.is_finite())
         || config.cascades.iter().any(|cascade| {
             !cascade.size.is_finite() || cascade.size <= 0.0 || !cascade.bias.is_finite()
         })
-        || !view.iter().flatten().chain(proj.iter().flatten()).all(|value| value.is_finite())
+        || !view
+            .iter()
+            .flatten()
+            .chain(proj.iter().flatten())
+            .all(|value| value.is_finite())
     {
         return Vec::new();
     }
@@ -825,14 +844,22 @@ pub fn compute_sun_cascades(
     let build_initial_rays = || -> Vec<SunRay> {
         let mut rays = Vec::with_capacity(4);
         for p in 0..4 {
-            let near_p =
-                matrix_transform_projected(&full_inv, SUN_FRUSTUM_CORNERS[SUN_FRUSTUM_FACETABLE[4][p]])
-                    .unwrap_or(cam_pos);
-            let far_p =
-                matrix_transform_projected(&full_inv, SUN_FRUSTUM_CORNERS[SUN_FRUSTUM_FACETABLE[5][p]])
-                    .unwrap_or(near_p);
+            let near_p = matrix_transform_projected(
+                &full_inv,
+                SUN_FRUSTUM_CORNERS[SUN_FRUSTUM_FACETABLE[4][p]],
+            )
+            .unwrap_or(cam_pos);
+            let far_p = matrix_transform_projected(
+                &full_inv,
+                SUN_FRUSTUM_CORNERS[SUN_FRUSTUM_FACETABLE[5][p]],
+            )
+            .unwrap_or(near_p);
             let edge = normalize3_or(
-                [far_p[0] - near_p[0], far_p[1] - near_p[1], far_p[2] - near_p[2]],
+                [
+                    far_p[0] - near_p[0],
+                    far_p[1] - near_p[1],
+                    far_p[2] - near_p[2],
+                ],
                 view_ray.dir,
             );
             rays.push(SunRay {
@@ -860,8 +887,14 @@ pub fn compute_sun_cascades(
 
         let mdir_view = matrix_build_camera_dir(sun_pos, l_dir, l_up);
         let half = cascade.size * 0.5;
-        let mdir_project =
-            matrix_ortho_off_center_lh(-half, half, -half, half, 0.1, (dist_top + cascade.size).max(1.0));
+        let mdir_project = matrix_ortho_off_center_lh(
+            -half,
+            half,
+            -half,
+            half,
+            0.1,
+            (dist_top + cascade.size).max(1.0),
+        );
         let base_cull = matrix_mul_44(&mdir_project, &mdir_view);
         let base_inv = matrix_invert_44(&base_cull).unwrap_or(XRAY_IDENTITY_MATRIX);
 
@@ -875,8 +908,7 @@ pub fn compute_sun_cascades(
             },
         );
 
-        let (cull_planes, light_xz_shift) =
-            cuboid.compute_caster_model_fixed(cascade.size, reset);
+        let (cull_planes, light_xz_shift) = cuboid.compute_caster_model_fixed(cascade.size, reset);
 
         current_rays = cuboid.view_frustum_rays;
 
@@ -887,12 +919,8 @@ pub fn compute_sun_cascades(
         ];
         let shifted_view = matrix_build_camera_dir(cam_shifted, l_dir, l_up);
         let shifted_xform = matrix_mul_44(&mdir_project, &shifted_view);
-        let snapped = snap_sun_cascade_to_texels(
-            &shifted_xform,
-            cam_pos,
-            light_xz_shift,
-            smap_size,
-        );
+        let snapped =
+            snap_sun_cascade_to_texels(&shifted_xform, cam_pos, light_xz_shift, smap_size);
 
         let cull_cop = [
             cam_pos[0] - l_dir[0] * TWEAK_COP_INITIAL_OFFS,
@@ -1112,18 +1140,33 @@ pub fn compute_rain_shadow_setup(
     };
     if !rain_factor.is_finite()
         || rain_factor < EPS_L
-        || !cam_pos.iter().chain(cam_dir.iter()).all(|value| value.is_finite())
-        || ![
-            fov_deg, aspect, viewport_near, cfg.near, cfg.far,
-        ].iter().all(|value| value.is_finite())
+        || !cam_pos
+            .iter()
+            .chain(cam_dir.iter())
+            .all(|value| value.is_finite())
+        || ![fov_deg, aspect, viewport_near, cfg.near, cfg.far]
+            .iter()
+            .all(|value| value.is_finite())
         || !(0.0 < fov_deg && fov_deg < 180.0)
         || aspect <= 0.0
         || viewport_near <= 0.0
         || cfg.near < 0.0
         || cfg.far <= cfg.near
-        || !view.iter().flatten().chain(inv_view.iter().flatten())
-            .chain(full_transform.iter().flatten()).all(|value| value.is_finite())
+        || !view
+            .iter()
+            .flatten()
+            .chain(inv_view.iter().flatten())
+            .chain(full_transform.iter().flatten())
+            .all(|value| value.is_finite())
     {
+        return None;
+    }
+
+    // Finite but huge camera coordinates can saturate intermediate offsets
+    // (e.g. `f32::MAX + 10_000.0 == f32::MAX`) and silently corrupt the rain
+    // shadow projection; reject magnitudes where offsets cannot be represented.
+    const MAX_SAFE_CAM_COORD: f32 = f32::MAX / 16.0;
+    if cam_pos.iter().any(|coord| coord.abs() > MAX_SAFE_CAM_COORD) {
         return None;
     }
 
@@ -1283,16 +1326,34 @@ pub fn compute_rain_shadow_setup(
     let finite = result.rain_factor.is_finite()
         && result.bounding_sphere_radius.is_finite()
         && result.cull_cop.iter().all(|value| value.is_finite())
-        && result.cull_xform.iter().flatten().all(|value| value.is_finite())
-        && result.m_shadow.iter().flatten().all(|value| value.is_finite())
-        && result.m_sunmask.iter().flatten().all(|value| value.is_finite())
-        && result.l_dynamic_dir.iter().chain(result.world_x.iter())
-            .chain(result.world_z.iter()).chain(result.rain_falloff.iter())
+        && result
+            .cull_xform
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+        && result
+            .m_shadow
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+        && result
+            .m_sunmask
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+        && result
+            .l_dynamic_dir
+            .iter()
+            .chain(result.world_x.iter())
+            .chain(result.world_z.iter())
+            .chain(result.rain_falloff.iter())
             .all(|value| value.is_finite())
         && result.clip_d_z.is_finite()
-        && result.cull_frustum.planes.iter().all(|plane| {
-            plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
-        });
+        && result
+            .cull_frustum
+            .planes
+            .iter()
+            .all(|plane| plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite());
     finite.then_some(result)
 }
 
@@ -1358,8 +1419,7 @@ pub fn compute_direct_mask_dir(
     view: &XRayMatrix,
 ) -> [f32; 4] {
     let l_dir = normalize3_or(matrix_transform_dir(view, sun_dir_world), [0.0, 0.0, 1.0]);
-    let intensity =
-        0.3 * sun_color_rgb[0] + 0.48 * sun_color_rgb[1] + 0.22 * sun_color_rgb[2];
+    let intensity = 0.3 * sun_color_rgb[0] + 0.48 * sun_color_rgb[1] + 0.22 * sun_color_rgb[2];
     let scale = -(intensity.max(0.0) + EPS).sqrt();
     [l_dir[0] * scale, l_dir[1] * scale, l_dir[2] * scale, 0.0]
 }
@@ -1796,9 +1856,11 @@ mod tests {
             }],
         };
         let planes = volume.compute_caster_model([0.0, -1.0, 0.0]);
-        assert!(planes.iter().all(|plane| {
-            plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
-        }));
+        assert!(
+            planes.iter().all(|plane| {
+                plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite()
+            })
+        );
         assert!(volume.compute_caster_model([f32::NAN, 0.0, 0.0]).is_empty());
     }
 
@@ -1824,17 +1886,20 @@ mod tests {
     fn sun_cascades_and_rain_setup_reject_invalid_configuration() {
         let mut config = SunCascadeConfig::default();
         config.cascades[0].size = f32::NAN;
-        assert!(compute_sun_cascades(
-            &config,
-            [0.0; 3],
-            [0.0, 0.0, 1.0],
-            &XRAY_IDENTITY_MATRIX,
-            &XRAY_IDENTITY_MATRIX,
-            [0.0; 3],
-            [0.0, -1.0, 0.0],
-            2048,
-            false,
-        ).is_empty());
+        assert!(
+            compute_sun_cascades(
+                &config,
+                [0.0; 3],
+                [0.0, 0.0, 1.0],
+                &XRAY_IDENTITY_MATRIX,
+                &XRAY_IDENTITY_MATRIX,
+                [0.0; 3],
+                [0.0, -1.0, 0.0],
+                2048,
+                false,
+            )
+            .is_empty()
+        );
 
         let rain = compute_rain_shadow_setup(
             1.0,
@@ -1861,7 +1926,10 @@ mod tests {
             light_cuboid_points: [[0.0; 3]; 8],
             light_cuboid_polys: [(
                 [0, 1, 2, 3],
-                Plane { n: [0.0, 1.0, 0.0], d: 0.0 },
+                Plane {
+                    n: [0.0, 1.0, 0.0],
+                    d: 0.0,
+                },
             ); 4],
         };
         let original_rays = volume.view_frustum_rays.clone();
@@ -1895,10 +1963,7 @@ mod tests {
         for (r, row) in prod.iter().enumerate() {
             for (c, &val) in row.iter().enumerate() {
                 let expected = if r == c { 1.0 } else { 0.0 };
-                assert!(
-                    (val - expected).abs() < 1e-3,
-                    "prod[{r}][{c}] = {val}",
-                );
+                assert!((val - expected).abs() < 1e-3, "prod[{r}][{c}] = {val}",);
             }
         }
 
@@ -1976,28 +2041,16 @@ mod tests {
         assert!((clouds.w_shift - (-0.0005 - 0.005 * 0.5 * 2.0)).abs() < 1e-6);
         assert_ne!(c0[3][1], c1[3][1]);
     }
-    
-        #[test]
+
+    #[test]
     fn diagnostic_fixed_cascade_culling_samples() {
         let cam_pos = [0.0, 1.7, 0.0];
         let cam_dir = [0.0, 0.0, 1.0];
 
-        let view = matrix_build_camera_dir(
-            cam_pos,
-            cam_dir,
-            [0.0, 1.0, 0.0],
-        );
-        let proj = matrix_build_projection(
-            75.0f32.to_radians(),
-            9.0 / 16.0,
-            0.2,
-            300.0,
-        );
+        let view = matrix_build_camera_dir(cam_pos, cam_dir, [0.0, 1.0, 0.0]);
+        let proj = matrix_build_projection(75.0f32.to_radians(), 9.0 / 16.0, 0.2, 300.0);
 
-        let sun_dir = normalize3_or(
-            [0.4, -0.7, 0.5],
-            [0.0, -1.0, 0.0],
-        );
+        let sun_dir = normalize3_or([0.4, -0.7, 0.5], [0.0, -1.0, 0.0]);
 
         let cascades = compute_sun_cascades(
             &SunCascadeConfig::default(),
@@ -2043,18 +2096,12 @@ mod tests {
                 cascade.cull_frustum.planes.len(),
             );
 
-            for (plane_index, plane) in
-                cascade.cull_frustum.planes.iter().enumerate()
-            {
+            for (plane_index, plane) in cascade.cull_frustum.planes.iter().enumerate() {
                 let normal_len = dot3(plane.n, plane.n).sqrt();
 
                 println!(
                     "[csm-plane] c={} p={} n={:?} d={:.5} normal_len={:.5}",
-                    cascade_index,
-                    plane_index,
-                    plane.n,
-                    plane.d,
-                    normal_len,
+                    cascade_index, plane_index, plane.n, plane.d, normal_len,
                 );
 
                 assert!(plane.n.iter().all(|v| v.is_finite()));
@@ -2074,11 +2121,7 @@ mod tests {
 
                 println!(
                     "[csm-sample] c={} name={} point={:?} accepted={} distances={:?}",
-                    cascade_index,
-                    name,
-                    point,
-                    accepted,
-                    distances,
+                    cascade_index, name, point, accepted, distances,
                 );
             }
         }
@@ -2092,20 +2135,22 @@ mod tests {
         let full = matrix_mul_44(&proj, &view);
 
         let cfg = RainWetSurfConfig::default();
-        assert!(compute_rain_shadow_setup(
-            0.0,
-            0.8,
-            [10.0, 2.0, -5.0],
-            [0.0, 0.0, 1.0],
-            67.5,
-            9.0 / 16.0,
-            0.2,
-            &view,
-            &inv_view,
-            &full,
-            &cfg,
-        )
-        .is_none());
+        assert!(
+            compute_rain_shadow_setup(
+                0.0,
+                0.8,
+                [10.0, 2.0, -5.0],
+                [0.0, 0.0, 1.0],
+                67.5,
+                9.0 / 16.0,
+                0.2,
+                &view,
+                &inv_view,
+                &full,
+                &cfg,
+            )
+            .is_none()
+        );
 
         let rain = compute_rain_shadow_setup(
             0.65,
@@ -2183,7 +2228,11 @@ mod tests {
         assert_eq!(sun_pass_elements::SE_SUN_LUMINANCE, 3);
         assert_eq!(SUN_FAR_LIMIT_DEFAULT, 100.0);
         assert_eq!(ACCUM_DIRECT_CUBOID_INDICES.len(), 36);
-        assert!(ACCUM_DIRECT_CUBOID_INDICES.iter().all(|&i| (i as usize) < 8));
+        assert!(
+            ACCUM_DIRECT_CUBOID_INDICES
+                .iter()
+                .all(|&i| (i as usize) < 8)
+        );
 
         let view = matrix_build_camera_dir([0.0, 1.7, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
         let proj = matrix_build_projection(75.0f32.to_radians(), 9.0 / 16.0, 0.2, 300.0);
@@ -2210,8 +2259,14 @@ mod tests {
         assert!((vsp2[0] - 0.6).abs() < 1e-5);
         assert!((vsp2[1] - 0.8).abs() < 1e-5);
 
-        let db_near =
-            compute_accum_direct_depth_bounds(true, 12.0, SUN_FAR_LIMIT_DEFAULT, [0.0, 1.7, 0.0], [0.0, 0.0, 1.0], &full);
+        let db_near = compute_accum_direct_depth_bounds(
+            true,
+            12.0,
+            SUN_FAR_LIMIT_DEFAULT,
+            [0.0, 1.7, 0.0],
+            [0.0, 0.0, 1.0],
+            &full,
+        );
         let db_far = compute_accum_direct_depth_bounds(
             false,
             12.0,
@@ -2282,8 +2337,7 @@ mod tests {
             for row in 0..4 {
                 for column in 0..4 {
                     assert_eq!(
-                        gpu.cascade_view_proj[cascade][row][column],
-                        slot.view_proj[column][row],
+                        gpu.cascade_view_proj[cascade][row][column], slot.view_proj[column][row],
                         "cascade {cascade} GPU matrix must transpose the X-Ray row-vector matrix",
                     );
                 }

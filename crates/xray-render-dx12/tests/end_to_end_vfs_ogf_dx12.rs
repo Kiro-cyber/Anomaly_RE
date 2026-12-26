@@ -13,14 +13,14 @@ use windows::core::w;
 
 use xray_formats::chunk::ChunkWriter;
 use xray_formats::ogf::ogf_chunks::*;
-use xray_formats::ogf::{fvf_flags, OgfVertices, OgfVisualType};
+use xray_formats::ogf::{OgfVertices, OgfVisualType, fvf_flags};
 use xray_formats::vfs_bridge::load_ogf_from_vfs;
 use xray_render_dx12::geometry_abi::{CameraConstants, XRayVertex};
 use xray_render_dx12::renderer::Dx12Renderer;
 use xray_render_dx12::texture::{
-    DDPF_FOURCC, DDSD_HEIGHT, DDSD_PIXELFORMAT, DDSD_WIDTH, DDS_MAGIC, FOURCC_DXT1,
+    DDPF_FOURCC, DDS_MAGIC, DDSD_HEIGHT, DDSD_PIXELFORMAT, DDSD_WIDTH, FOURCC_DXT1,
 };
-use xray_vfs::{compress_lzo1x, compute_crc32, VirtualFileSystem};
+use xray_vfs::{VirtualFileSystem, compress_lzo1x, compute_crc32};
 
 struct TestWindow(HWND);
 impl Drop for TestWindow {
@@ -146,7 +146,8 @@ fn test_end_to_end_vfs_streaming_ogf_dds_render() {
     let archive_path = temp_dir.join("gamedata.db0");
     let mut file = File::create(&archive_path).unwrap();
     file.write_all(&1u32.to_le_bytes()).unwrap(); // Chunk 1 ID
-    file.write_all(&(chunk1.len() as u32).to_le_bytes()).unwrap();
+    file.write_all(&(chunk1.len() as u32).to_le_bytes())
+        .unwrap();
     file.write_all(&chunk1).unwrap();
     for (_, _, comp) in &entries {
         file.write_all(comp).unwrap();
@@ -167,7 +168,9 @@ fn test_end_to_end_vfs_streaming_ogf_dds_render() {
 
     // 6. Stream DDS texture directly from VFS using model's texture path
     let tex_vpath = format!("textures\\{}.dds", tex_link.texture);
-    let dds_bytes = vfs.read_bytes(&tex_vpath).expect("Failed to read DDS from VFS");
+    let dds_bytes = vfs
+        .read_bytes(&tex_vpath)
+        .expect("Failed to read DDS from VFS");
 
     // 7. Initialize DirectX 12 hardware renderer
     let mut renderer = Dx12Renderer::new(1).expect("Failed to initialize DX12 Renderer");

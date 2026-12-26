@@ -211,11 +211,7 @@ impl EngineInput {
     /// Check if virtual key is currently held down
     #[inline]
     pub fn is_key_down(&self, vk: usize) -> bool {
-        if vk < 256 {
-            self.key_down[vk]
-        } else {
-            false
-        }
+        if vk < 256 { self.key_down[vk] } else { false }
     }
 
     /// Check if virtual key was pressed down this frame
@@ -401,7 +397,6 @@ impl EngineInput {
     }
 }
 
-
 #[cfg(test)]
 mod finite_input_tests {
     use super::*;
@@ -420,7 +415,6 @@ mod finite_input_tests {
         assert_eq!(input.wheel_delta(), 0.0);
         assert_eq!(input.sensitivity(), 0.002);
     }
-
 
     #[test]
     fn finite_mouse_values_that_overflow_accumulators_are_ignored() {

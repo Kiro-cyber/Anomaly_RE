@@ -14,9 +14,7 @@ use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use xray_engine::{
-    EngineConfig, EngineRuntime, NetworkSession, WindowConfig,
-};
+use xray_engine::{EngineConfig, EngineRuntime, NetworkSession, WindowConfig};
 use xray_net::{ClientSession, HostSession};
 use xray_vfs::{ModManager, VirtualFileSystem};
 
@@ -75,7 +73,7 @@ fn print_usage() {
            xray-engine [OPTIONS]\n\
          \n\
          OPTIONS:\n\
-           -fsltx <path>         Path to fsgame.ltx (default: ./fsgame.ltx if present)\n\
+           -fsltx <path>         Path to fsgame.ltx (default: auto-detected Anomaly install)\n\
            -level <name>         Level name or vpath (e.g. l01_escape or levels/l01_escape)\n\
            -save <name>          Saved game name or .scop vpath (e.g. quicksave)\n\
            -connect <ip[:port]>  Connect to co-op host (default port {DEFAULT_COOP_PORT})\n\
@@ -150,7 +148,9 @@ where
                     .parse::<u32>()
                     .map_err(|_| format!("invalid width '{val}'"))?;
                 if width > MAX_RENDER_DIMENSION {
-                    return Err(format!("width must not exceed {MAX_RENDER_DIMENSION} pixels"));
+                    return Err(format!(
+                        "width must not exceed {MAX_RENDER_DIMENSION} pixels"
+                    ));
                 }
                 parsed.width = width.max(64);
             }
@@ -160,7 +160,9 @@ where
                     .parse::<u32>()
                     .map_err(|_| format!("invalid height '{val}'"))?;
                 if height > MAX_RENDER_DIMENSION {
-                    return Err(format!("height must not exceed {MAX_RENDER_DIMENSION} pixels"));
+                    return Err(format!(
+                        "height must not exceed {MAX_RENDER_DIMENSION} pixels"
+                    ));
                 }
                 parsed.height = height.max(64);
             }
@@ -238,18 +240,31 @@ pub fn parse_fsgame_layout(fsltx_path: &Path) -> Result<FsLayout, Box<dyn std::e
             } else if root_tok.starts_with('$') {
                 None
             } else {
-                let root_path = PathBuf::from(root_tok.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
-                Some(if root_path.is_absolute() { root_path } else { layout.root_dir.join(root_path) })
+                let root_path =
+                    PathBuf::from(root_tok.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
+                Some(if root_path.is_absolute() {
+                    root_path
+                } else {
+                    layout.root_dir.join(root_path)
+                })
             };
             let Some(base) = base else {
                 continue;
             };
             let sub_path = PathBuf::from(sub.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR));
-            if sub_path.components().any(|component| matches!(component,
-                std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)
-            )) {
-                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
-                    format!("fsgame.ltx path for {key} escapes its configured root")).into());
+            if sub_path.components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            }) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("fsgame.ltx path for {key} escapes its configured root"),
+                )
+                .into());
             }
             base.join(sub_path)
         } else {
@@ -272,15 +287,189 @@ pub fn parse_fsgame_layout(fsltx_path: &Path) -> Result<FsLayout, Box<dyn std::e
     Ok(layout)
 }
 
-/// Mount `VirtualFileSystem` from `-fsltx` (or `./fsgame.ltx` / cwd fallback).
-pub fn mount_vfs_from_args(args: &LaunchArgs) -> Result<VirtualFileSystem, Box<dyn std::error::Error>> {
+/// True when `dir` looks like a playable S.T.A.L.K.E.R. install (Anomaly-style
+/// `fsgame.ltx` plus `db/*.db0` archives or a loose `gamedata/` directory).
+pub fn is_anomaly_game_root(dir: &Path) -> bool {
+    if !dir.join("fsgame.ltx").is_file() {
+        return false;
+    }
+    if dir.join("gamedata").is_dir() {
+        return true;
+    }
+    let has_db_archive = |candidate: &Path| {
+        candidate.is_file()
+            && candidate
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    let lower = ext.to_ascii_lowercase();
+                    ["db", "xdb"].iter().any(|prefix| {
+                        lower.strip_prefix(prefix).is_some_and(|suffix| {
+                            !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit())
+                        })
+                    })
+                })
+    };
+    let db_dir = dir.join("db");
+    if db_dir.is_dir()
+        && fs::read_dir(&db_dir)
+            .map(|entries| entries.flatten().any(|entry| has_db_archive(&entry.path())))
+            .unwrap_or(false)
+    {
+        return true;
+    }
+    fs::read_dir(dir)
+        .map(|entries| entries.flatten().any(|entry| has_db_archive(&entry.path())))
+        .unwrap_or(false)
+}
+
+fn env_existing_file(path: PathBuf) -> Option<PathBuf> {
+    path.is_file().then_some(path)
+}
+
+fn launcher_game_root_candidates() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Ok(env_root) = env::var("ANOMALY_RE_GAME_ROOT") {
+        roots.push(PathBuf::from(env_root));
+    }
+    let mut config_paths = vec![PathBuf::from("anomaly_re_launcher.cfg")];
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        config_paths.push(dir.join("anomaly_re_launcher.cfg"));
+    }
+    for path in config_paths {
+        if let Ok(text) = fs::read_to_string(path)
+            && let Some(cfg) = xray_engine::LauncherConfig::parse(&text)
+        {
+            roots.push(cfg.game_root);
+        }
+    }
+    roots
+}
+
+fn scan_drive_for_anomaly_root(drive_root: &Path) -> Option<PathBuf> {
+    const MAX_DEPTH: u32 = 4;
+    const MAX_DIRS: usize = 8000;
+    const SKIP_DIRS: &[&str] = &[
+        "windows",
+        "$recycle.bin",
+        "system volume information",
+        "programdata",
+        "recovery",
+        "perflogs",
+        "msocache",
+        "windows.old",
+        "documents and settings",
+        "config.msi",
+        "$winreagent",
+    ];
+    let mut frontier = vec![(drive_root.to_path_buf(), 0u32)];
+    let mut visited = 0usize;
+    while !frontier.is_empty() && visited < MAX_DIRS {
+        let mut next = Vec::new();
+        for (dir, depth) in frontier {
+            visited += 1;
+            if is_anomaly_game_root(&dir) {
+                return Some(dir);
+            }
+            if depth >= MAX_DEPTH {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let is_dir = entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink());
+                if !is_dir {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if SKIP_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                next.push((entry.path(), depth + 1));
+                if visited + next.len() >= MAX_DIRS {
+                    break;
+                }
+            }
+        }
+        frontier = next;
+    }
+    None
+}
+
+/// Locate `fsgame.ltx` automatically when the engine is started without `-fsltx`
+/// (e.g. double-clicked from Explorer outside the Anomaly directory).
+pub fn resolve_default_fsltx() -> Option<PathBuf> {
+    if let Ok(env_path) = env::var("ANOMALY_RE_FSLTX")
+        && let Some(path) = env_existing_file(PathBuf::from(env_path))
+    {
+        return Some(path);
+    }
+
+    let mut direct = Vec::new();
+    if let Ok(cwd) = env::current_dir() {
+        direct.push(cwd.join("fsgame.ltx"));
+    }
+    if let Ok(exe) = env::current_exe() {
+        let mut cursor = exe.parent().map(Path::to_path_buf);
+        for _ in 0..5 {
+            let Some(dir) = cursor else { break };
+            direct.push(dir.join("fsgame.ltx"));
+            cursor = dir.parent().map(Path::to_path_buf);
+        }
+    }
+    for path in direct {
+        if let Some(found) = env_existing_file(path)
+            && found.parent().is_some_and(is_anomaly_game_root)
+        {
+            return Some(found);
+        }
+    }
+
+    for root in launcher_game_root_candidates() {
+        if is_anomaly_game_root(&root) {
+            let fsltx = root.join("fsgame.ltx");
+            if fsltx.is_file() {
+                return Some(fsltx);
+            }
+        }
+    }
+
+    // Search fixed-looking drive letters, preferring non-system drives first.
+    let mut letters: Vec<char> = ('D'..='Z').collect();
+    letters.push('C');
+    for letter in letters {
+        let drive_root = PathBuf::from(format!("{letter}:\\"));
+        if !drive_root.is_dir() {
+            continue;
+        }
+        if let Some(root) = scan_drive_for_anomaly_root(&drive_root) {
+            return Some(root.join("fsgame.ltx"));
+        }
+    }
+    None
+}
+
+/// Mount `VirtualFileSystem` from `-fsltx` (or auto-detected install / cwd fallback).
+pub fn mount_vfs_from_args(
+    args: &LaunchArgs,
+) -> Result<VirtualFileSystem, Box<dyn std::error::Error>> {
     let fsltx_candidate = match &args.fsltx {
-        Some(p) => p.clone(),
-        None => PathBuf::from("fsgame.ltx"),
+        Some(p) => Some(p.clone()),
+        None => resolve_default_fsltx(),
     };
 
-    let layout = if args.fsltx.is_some() || fsltx_candidate.is_file() {
-        parse_fsgame_layout(&fsltx_candidate)?
+    let layout = if let Some(path) = &fsltx_candidate
+        && (args.fsltx.is_some() || path.is_file())
+    {
+        if args.fsltx.is_none() {
+            eprintln!("[engine] Using fsgame.ltx: {}", path.display());
+        }
+        parse_fsgame_layout(path)?
     } else {
         FsLayout {
             root_dir: env::current_dir()?,
@@ -384,9 +573,13 @@ fn run_engine(args: LaunchArgs) -> Result<(), Box<dyn std::error::Error>> {
 
     let preferences = env::var_os("LOCALAPPDATA")
         .map(|dir| PathBuf::from(dir).join("X-Ray Anomaly").join("extras.ltx"));
-    let mut runtime = EngineRuntime::new_with_preferences(config, !args.headless, preferences.as_deref())?;
-    if !args.headless && args.level.is_none() && args.save.is_none()
-        && args.connect.is_none() && args.host_port.is_none()
+    let mut runtime =
+        EngineRuntime::new_with_preferences(config, !args.headless, preferences.as_deref())?;
+    if !args.headless
+        && args.level.is_none()
+        && args.save.is_none()
+        && args.connect.is_none()
+        && args.host_port.is_none()
     {
         runtime.attach_title_vfs(Arc::clone(&vfs))?;
     } else {
@@ -421,7 +614,11 @@ fn run_engine(args: LaunchArgs) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if args.level.is_some() || save_vpath.is_some() {
-        runtime.start_game_from_vfs(&vfs, args.level.as_deref().map(resolve_level_dir), save_vpath.as_deref())?;
+        runtime.start_game_from_vfs(
+            &vfs,
+            args.level.as_deref().map(resolve_level_dir),
+            save_vpath.as_deref(),
+        )?;
     } else if !args.headless && runtime.network.is_none() {
         runtime.show_main_menu();
     }
@@ -556,7 +753,8 @@ mod tests {
         fs::write(
             &fsltx,
             "$game_data$ = false | true | $fs_root$ | ..\\outside\\gamedata\\\n",
-        ).unwrap();
+        )
+        .unwrap();
         assert!(parse_fsgame_layout(&fsltx).is_err());
         let _ = fs::remove_dir_all(&root);
     }
@@ -569,7 +767,11 @@ mod tests {
             .as_nanos();
         let root = std::env::temp_dir().join(format!("xray_mod_mount_{nonce}"));
         let base = root.join("gamedata").join("configs");
-        let mod_configs = root.join("mods").join("LooseMod").join("gamedata").join("configs");
+        let mod_configs = root
+            .join("mods")
+            .join("LooseMod")
+            .join("gamedata")
+            .join("configs");
         fs::create_dir_all(&base).unwrap();
         fs::create_dir_all(&mod_configs).unwrap();
         fs::write(base.join("mod_test.ltx"), b"base").unwrap();
@@ -582,7 +784,36 @@ mod tests {
             ..Default::default()
         };
         let vfs = mount_vfs_from_args(&args).expect("mount game root and loose mods");
-        assert_eq!(vfs.read_bytes("configs/mod_test.ltx").unwrap(), b"mod override");
+        assert_eq!(
+            vfs.read_bytes("configs/mod_test.ltx").unwrap(),
+            b"mod override"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn detects_anomaly_install_root_variants() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xray_root_detect_{nonce}"));
+        let with_db = root.join("with_db");
+        fs::create_dir_all(with_db.join("db")).unwrap();
+        fs::write(with_db.join("fsgame.ltx"), "").unwrap();
+        fs::write(with_db.join("db").join("files.db0"), b"archive").unwrap();
+        assert!(is_anomaly_game_root(&with_db));
+
+        let loose = root.join("loose");
+        fs::create_dir_all(loose.join("gamedata")).unwrap();
+        fs::write(loose.join("fsgame.ltx"), "").unwrap();
+        assert!(is_anomaly_game_root(&loose));
+
+        let empty = root.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        fs::write(empty.join("fsgame.ltx"), "").unwrap();
+        assert!(!is_anomaly_game_root(&empty));
 
         let _ = fs::remove_dir_all(&root);
     }

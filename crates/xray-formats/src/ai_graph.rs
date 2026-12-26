@@ -214,7 +214,11 @@ impl LevelGraph {
             min: cur.read_f32_3()?,
             max: cur.read_f32_3()?,
         };
-        if box_aabb.min.into_iter().chain(box_aabb.max).any(|value| !value.is_finite())
+        if box_aabb
+            .min
+            .into_iter()
+            .chain(box_aabb.max)
+            .any(|value| !value.is_finite())
             || (0..3).any(|axis| box_aabb.min[axis] > box_aabb.max[axis])
         {
             return Err(FormatError::InvalidValue("invalid level.ai bounding box"));
@@ -222,9 +226,13 @@ impl LevelGraph {
         let guid = [cur.read_u64()?, cur.read_u64()?];
 
         let grid_dimension = |extent: f64| -> Result<u32, FormatError> {
-            let cells = (extent / (cell_size as f64) + EPS_L as f64 + 1.5).floor().max(1.0);
+            let cells = (extent / (cell_size as f64) + EPS_L as f64 + 1.5)
+                .floor()
+                .max(1.0);
             if !cells.is_finite() || cells > u32::MAX as f64 {
-                return Err(FormatError::InvalidValue("level.ai grid dimension exceeds u32"));
+                return Err(FormatError::InvalidValue(
+                    "level.ai grid dimension exceeds u32",
+                ));
             }
             Ok(cells as u32)
         };
@@ -242,7 +250,11 @@ impl LevelGraph {
             column_length,
         };
 
-        let record_size = if version == XRAI_CURRENT_VERSION { 23 } else { 25 };
+        let record_size = if version == XRAI_CURRENT_VERSION {
+            23
+        } else {
+            25
+        };
         let need = (vertex_count as usize)
             .checked_mul(record_size)
             .ok_or(FormatError::UnexpectedEof)?;
@@ -252,7 +264,10 @@ impl LevelGraph {
             for rec in raw_vertices.as_chunks::<23>().0 {
                 let d = &rec[0..12];
                 let links = [
-                    normalize_link(read_u32_le_unaligned(d, 0) & 0x007F_FFFF, INVALID_AI_LINK_V10),
+                    normalize_link(
+                        read_u32_le_unaligned(d, 0) & 0x007F_FFFF,
+                        INVALID_AI_LINK_V10,
+                    ),
                     normalize_link(
                         (read_u32_le_unaligned(d, 2) >> 7) & 0x007F_FFFF,
                         INVALID_AI_LINK_V10,
@@ -310,9 +325,11 @@ impl LevelGraph {
             }
         }
 
-        if vertices.iter().flat_map(|vertex| vertex.links).any(|link| {
-            link != INVALID_AI_VERTEX && link >= vertex_count
-        }) {
+        if vertices
+            .iter()
+            .flat_map(|vertex| vertex.links)
+            .any(|link| link != INVALID_AI_VERTEX && link >= vertex_count)
+        {
             return Err(FormatError::InvalidValue(
                 "level.ai contains a link outside the vertex array",
             ));
@@ -607,7 +624,12 @@ impl LevelGraph {
 
     /// Bilinearly interpolate 4-direction cover nibbles at `angle_yaw_rad` (`[0, TAU)`)
     /// matching `CLevelGraph::cover_in_direction` (`level_graph_vertex.cpp:513-538`).
-    pub fn cover_in_direction(&self, vertex_id: u32, angle_yaw_rad: f32, high_cover: bool) -> Option<f32> {
+    pub fn cover_in_direction(
+        &self,
+        vertex_id: u32,
+        angle_yaw_rad: f32,
+        high_cover: bool,
+    ) -> Option<f32> {
         let v = self.vertices.get(vertex_id as usize)?;
         let c = [0, 1, 2, 3].map(|dir| {
             let (hi, lo) = v.cover(dir);
@@ -846,7 +868,10 @@ impl LevelGraph {
                 {
                     continue;
                 }
-                if workspace.vertices.relax(next, cur, tentative_g, tentative_g) {
+                if workspace
+                    .vertices
+                    .relax(next, cur, tentative_g, tentative_g)
+                {
                     workspace.push_or_decrease_open(next, tentative_g, !was_visited, params);
                 }
             }
@@ -919,7 +944,10 @@ impl LevelGraph {
                 {
                     continue;
                 }
-                if workspace.vertices.relax(next, cur, tentative_g, tentative_g) {
+                if workspace
+                    .vertices
+                    .relax(next, cur, tentative_g, tentative_g)
+                {
                     workspace.push_or_decrease_open(next, tentative_g, !was_visited, params);
                 }
             }
@@ -984,8 +1012,7 @@ impl LevelGraph {
                 if !segment_aabb_2d_intersects([sx, sz], [dx, dz], [min_x, min_z], [max_x, max_z]) {
                     continue;
                 }
-                let next_sqr =
-                    (np[0] - finish_pos[0]).powi(2) + (np[2] - finish_pos[2]).powi(2);
+                let next_sqr = (np[0] - finish_pos[0]).powi(2) + (np[2] - finish_pos[2]).powi(2);
                 if next_sqr > cur_sqr + 1e-6 {
                     continue;
                 }
@@ -1024,7 +1051,11 @@ impl LevelGraph {
         finish_pos: [f32; 3],
         add_first_point: bool,
     ) -> Option<(Vec<u32>, Vec<[f32; 3]>)> {
-        if !start_pos.iter().chain(finish_pos.iter()).all(|value| value.is_finite()) {
+        if !start_pos
+            .iter()
+            .chain(finish_pos.iter())
+            .all(|value| value.is_finite())
+        {
             return None;
         }
         let count = self.vertices.len() as u32;
@@ -1078,8 +1109,7 @@ impl LevelGraph {
                 if !segment_aabb_2d_intersects([sx, sz], [dx, dz], [min_x, min_z], [max_x, max_z]) {
                     continue;
                 }
-                let next_sqr =
-                    (np[0] - finish_pos[0]).powi(2) + (np[2] - finish_pos[2]).powi(2);
+                let next_sqr = (np[0] - finish_pos[0]).powi(2) + (np[2] - finish_pos[2]).powi(2);
                 if next_sqr > cur_sqr + 1e-6 {
                     continue;
                 }
@@ -1091,12 +1121,9 @@ impl LevelGraph {
                     2 => ([min_x, min_z], [min_x, max_z]),
                     _ => ([max_x, max_z], [min_x, max_z]),
                 };
-                let Some([ix, iz]) = segment_segment_2d_intersect(
-                    [sx, sz],
-                    [finish_pos[0], finish_pos[2]],
-                    e0,
-                    e1,
-                ) else {
+                let Some([ix, iz]) =
+                    segment_segment_2d_intersect([sx, sz], [finish_pos[0], finish_pos[2]], e0, e1)
+                else {
                     continue;
                 };
                 let iy = self.vertex_plane_y(cur_id, ix, iz).unwrap_or(np[1]);
@@ -1479,7 +1506,8 @@ impl Default for BucketPriorityQueue {
 impl BucketPriorityQueue {
     pub fn new(bucket_count: usize, min_val: f32, max_val: f32) -> Self {
         let bcnt = bucket_count.max(2);
-        let (min_val, max_val) = if min_val.is_finite() && max_val.is_finite() && max_val >= min_val {
+        let (min_val, max_val) = if min_val.is_finite() && max_val.is_finite() && max_val >= min_val
+        {
             (min_val, max_val)
         } else {
             (0.0, 1.0)
@@ -1503,7 +1531,8 @@ impl BucketPriorityQueue {
     }
 
     pub fn configure_range(&mut self, min_val: f32, max_val: f32) {
-        let (min_val, max_val) = if min_val.is_finite() && max_val.is_finite() && max_val >= min_val {
+        let (min_val, max_val) = if min_val.is_finite() && max_val.is_finite() && max_val >= min_val
+        {
             (min_val, max_val)
         } else {
             (0.0, 1.0)
@@ -1593,6 +1622,9 @@ impl BucketPriorityQueue {
     }
 
     pub fn push_or_decrease(&mut self, handle: u32, priority: f32) {
+        if !priority.is_finite() {
+            return;
+        }
         self.ensure_handle(handle);
         let idx = handle as usize;
         if self.bucket_of[idx] != u32::MAX {
@@ -1930,13 +1962,7 @@ impl AiSearchWorkspace {
     }
 
     #[inline]
-    fn push_or_decrease_open(
-        &mut self,
-        id: u32,
-        f: f32,
-        _is_new: bool,
-        params: &AiSearchParams,
-    ) {
+    fn push_or_decrease_open(&mut self, id: u32, f: f32, _is_new: bool, params: &AiSearchParams) {
         self.push_open(id, f, params);
     }
 
@@ -2077,7 +2103,10 @@ impl LevelCrossTable {
         })
     }
 
-    fn parse_cells(bytes: &[u8], expected_count: usize) -> Result<Vec<CrossTableCell>, FormatError> {
+    fn parse_cells(
+        bytes: &[u8],
+        expected_count: usize,
+    ) -> Result<Vec<CrossTableCell>, FormatError> {
         let need = expected_count
             .checked_mul(6)
             .ok_or(FormatError::UnexpectedEof)?;
@@ -2225,7 +2254,9 @@ impl GameGraph {
             let name = cur.read_zstring()?;
             let offset = cur.read_f32_3()?;
             if offset.into_iter().any(|value| !value.is_finite()) {
-                return Err(FormatError::InvalidValue("game.graph level offset is not finite"));
+                return Err(FormatError::InvalidValue(
+                    "game.graph level offset is not finite",
+                ));
             }
             let id = cur.read_u8()?;
             let section = cur.read_zstring()?;
@@ -2257,8 +2288,14 @@ impl GameGraph {
             let mut vc = ByteCursor::new(rec);
             let local_point = vc.read_f32_3()?;
             let global_point = vc.read_f32_3()?;
-            if local_point.into_iter().chain(global_point).any(|value| !value.is_finite()) {
-                return Err(FormatError::InvalidValue("game.graph vertex contains a non-finite position"));
+            if local_point
+                .into_iter()
+                .chain(global_point)
+                .any(|value| !value.is_finite())
+            {
+                return Err(FormatError::InvalidValue(
+                    "game.graph vertex contains a non-finite position",
+                ));
             }
             let packed = vc.read_u32()?;
             let level_id = (packed & 0xFF) as u8;
@@ -2719,9 +2756,31 @@ mod tests {
         write_ai_header(&mut buf, XRAI_CURRENT_VERSION, 3, 1.0);
         let plane_up = pv_compress_normal([0.0, 1.0, 0.0]);
         let nodes = [
-            ([1, INVALID_AI_LINK_V10, INVALID_AI_LINK_V10, INVALID_AI_LINK_V10], 0u32, 0u16),
-            ([2, 0, INVALID_AI_LINK_V10, INVALID_AI_LINK_V10], 7u32, 32767u16),
-            ([INVALID_AI_LINK_V10, 1, INVALID_AI_LINK_V10, INVALID_AI_LINK_V10], 8u32, 32767u16),
+            (
+                [
+                    1,
+                    INVALID_AI_LINK_V10,
+                    INVALID_AI_LINK_V10,
+                    INVALID_AI_LINK_V10,
+                ],
+                0u32,
+                0u16,
+            ),
+            (
+                [2, 0, INVALID_AI_LINK_V10, INVALID_AI_LINK_V10],
+                7u32,
+                32767u16,
+            ),
+            (
+                [
+                    INVALID_AI_LINK_V10,
+                    1,
+                    INVALID_AI_LINK_V10,
+                    INVALID_AI_LINK_V10,
+                ],
+                8u32,
+                32767u16,
+            ),
         ];
         for (links, xz, y) in nodes {
             buf.extend_from_slice(&pack_links_v10(links));
@@ -2903,7 +2962,9 @@ mod tests {
             }
             assert!(matches!(
                 LevelGraph::parse(&bytes),
-                Err(FormatError::InvalidValue("level.ai contains a link outside the vertex array"))
+                Err(FormatError::InvalidValue(
+                    "level.ai contains a link outside the vertex array"
+                ))
             ));
         }
     }
@@ -2914,8 +2975,26 @@ mod tests {
         write_ai_header(&mut buf, XRAI_LARGE_VERSION, 2, 1.0);
         let plane = pv_compress_normal([0.0, 1.0, 0.0]);
         let nodes = [
-            ([1, INVALID_AI_LINK_V13, INVALID_AI_LINK_V13, INVALID_AI_LINK_V13], 0x0010_0001u32, 0u16),
-            ([0, INVALID_AI_LINK_V13, INVALID_AI_LINK_V13, INVALID_AI_LINK_V13], 0x0010_0002u32, 1000u16),
+            (
+                [
+                    1,
+                    INVALID_AI_LINK_V13,
+                    INVALID_AI_LINK_V13,
+                    INVALID_AI_LINK_V13,
+                ],
+                0x0010_0001u32,
+                0u16,
+            ),
+            (
+                [
+                    0,
+                    INVALID_AI_LINK_V13,
+                    INVALID_AI_LINK_V13,
+                    INVALID_AI_LINK_V13,
+                ],
+                0x0010_0002u32,
+                1000u16,
+            ),
         ];
         for (links, xz, y) in nodes {
             buf.extend_from_slice(&pack_links_v13(links));
@@ -2957,7 +3036,10 @@ mod tests {
         cw.write_chunk(1, &gct_cells);
         let gct_bytes = cw.into_bytes();
         let gct = LevelCrossTable::parse(&gct_bytes).unwrap();
-        assert_eq!(gct.game_vertex_for_level_vertex(1).unwrap().game_vertex_id, 2);
+        assert_eq!(
+            gct.game_vertex_for_level_vertex(1).unwrap().game_vertex_id,
+            2
+        );
 
         // Build game.graph: 3 vertices across 2 levels, edges 0->1 (5.0), 1->2 (3.0), 0->2 (20.0)
         let mut gg = Vec::new();
@@ -2981,9 +3063,36 @@ mod tests {
         let verts_bytes_base = 3usize * 42;
         let dp_bytes_base = verts_bytes_base + 3 * 6;
         let verts_spec = [
-            ([0.0f32, 0.0, 0.0], [0.0f32, 0.0, 0.0], 1u8, 10u32, verts_bytes_base as u32, dp_bytes_base as u32, 2u8, 1u8),
-            ([10.0, 0.0, 0.0], [10.0, 0.0, 0.0], 1, 20, (verts_bytes_base + 12) as u32, dp_bytes_base as u32, 1, 0),
-            ([15.0, 0.0, 0.0], [15.0, 0.0, 0.0], 2, 30, (verts_bytes_base + 18) as u32, dp_bytes_base as u32, 0, 0),
+            (
+                [0.0f32, 0.0, 0.0],
+                [0.0f32, 0.0, 0.0],
+                1u8,
+                10u32,
+                verts_bytes_base as u32,
+                dp_bytes_base as u32,
+                2u8,
+                1u8,
+            ),
+            (
+                [10.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                1,
+                20,
+                (verts_bytes_base + 12) as u32,
+                dp_bytes_base as u32,
+                1,
+                0,
+            ),
+            (
+                [15.0, 0.0, 0.0],
+                [15.0, 0.0, 0.0],
+                2,
+                30,
+                (verts_bytes_base + 18) as u32,
+                dp_bytes_base as u32,
+                0,
+                0,
+            ),
         ];
         for (lp, gp, lid, lvid, eo, po, nc, dpc) in verts_spec {
             for f in lp {
@@ -3025,7 +3134,10 @@ mod tests {
         assert_eq!(parsed.vertices[0].level_vertex_id, 10);
         assert_eq!(parsed.vertex_death_points(0).len(), 1);
         assert!(parsed.cross_table_for_level(1).is_some());
-        assert_eq!(parsed.nearest_vertex_on_level(1, [9.5, 0.0, 0.0]), Some((1, 0.5)));
+        assert_eq!(
+            parsed.nearest_vertex_on_level(1, [9.5, 0.0, 0.0]),
+            Some((1, 0.5))
+        );
 
         let (path, dist) = parsed.find_game_path(0, 2).unwrap();
         assert_eq!(path, vec![0, 1, 2]);
@@ -3042,9 +3154,8 @@ mod tests {
         // 1) Binary roundtrip for v10 & v13 level.ai + 4-node diamond/obstacle graph
         // Grid: cell_size=1.0, min=(0,0,0), max=(2,5,2) -> row_length = floor(2+0.001+1.5) = 3
         // Nodes: 0@(0,0), 1@(1,0) [xz=3], 2@(2,0) [xz=6], 3@(0,1) [xz=1], 4@(1,1) [xz=4], 5@(2,1) [xz=7]
-        let make_links = |links: [Option<u32>; 4]| -> [u32; 4] {
-            links.map(|o| o.unwrap_or(INVALID_AI_VERTEX))
-        };
+        let make_links =
+            |links: [Option<u32>; 4]| -> [u32; 4] { links.map(|o| o.unwrap_or(INVALID_AI_VERTEX)) };
         let plane_up = pv_compress_normal([0.0, 1.0, 0.0]);
         let header = AiGraphHeader {
             version: XRAI_CURRENT_VERSION,
@@ -3286,15 +3397,18 @@ mod tests {
             death_points: Vec::new(),
             cross_tables: Vec::new(),
         };
-        let (p_direct, d_direct) = gg.find_game_path_filtered(0, 2, &[[10, 255, 255, 255]]).unwrap();
+        let (p_direct, d_direct) = gg
+            .find_game_path_filtered(0, 2, &[[10, 255, 255, 255]])
+            .unwrap();
         assert_eq!(p_direct, vec![0, 2]);
         assert!((d_direct - 15.0).abs() < 1e-5);
-        let (p_all, d_all) = gg.find_game_path_filtered(0, 2, &[[255, 255, 255, 255]]).unwrap();
+        let (p_all, d_all) = gg
+            .find_game_path_filtered(0, 2, &[[255, 255, 255, 255]])
+            .unwrap();
         assert_eq!(p_all, vec![0, 1, 2]);
         assert!((d_all - 4.0).abs() < 1e-5);
     }
 }
-
 
 #[cfg(test)]
 mod cover_numeric_validation_tests {
@@ -3303,7 +3417,10 @@ mod cover_numeric_validation_tests {
     #[test]
     fn cover_interpolation_rejects_non_finite_inputs() {
         assert_eq!(cover_in_direction_nibbles(f32::NAN, [0.0; 4]), 0.0);
-        assert_eq!(cover_in_direction_nibbles(0.0, [0.0, f32::INFINITY, 0.0, 0.0]), 0.0);
+        assert_eq!(
+            cover_in_direction_nibbles(0.0, [0.0, f32::INFINITY, 0.0, 0.0]),
+            0.0
+        );
     }
 }
 
@@ -3341,14 +3458,17 @@ mod graph_numeric_validation_tests {
         params.heuristic_weight = f32::INFINITY;
         assert!(!valid_search_params(&params));
 
-        params = AiSearchParams { use_bucket_queue: true, bucket_max_value: f32::NAN, ..Default::default() };
+        params = AiSearchParams {
+            use_bucket_queue: true,
+            bucket_max_value: f32::NAN,
+            ..Default::default()
+        };
         assert!(!valid_search_params(&params));
 
         params = AiSearchParams::default();
         assert!(valid_search_params(&params));
     }
 
-    
     #[test]
     fn packed_normal_compression_rejects_non_finite_components() {
         for normal in [
@@ -3359,9 +3479,6 @@ mod graph_numeric_validation_tests {
             assert_eq!(pv_compress_normal(normal), 0);
         }
     }
-
-    
-    use super::*;
 
     fn game_graph_header(vertex_count: u16, edge_count: u32, death_point_count: u32) -> Vec<u8> {
         let mut bytes = vec![0u8];

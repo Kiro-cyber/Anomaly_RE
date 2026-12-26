@@ -7,7 +7,10 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{Error, HRESULT, Result as WinResult, s};
 
-use crate::geometry_abi::{CameraConstants, MeshHandle, MeshRegistry, float_components_are_finite, indices_in_bounds, matrices_are_finite};
+use crate::geometry_abi::{
+    CameraConstants, MeshHandle, MeshRegistry, float_components_are_finite, indices_in_bounds,
+    matrices_are_finite,
+};
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
 fn failure() -> Error {
@@ -15,17 +18,16 @@ fn failure() -> Error {
 }
 
 fn valid_render_extent(width: u32, height: u32) -> bool {
-    width > 0
-        && height > 0
-        && width <= i32::MAX as u32
-        && height <= i32::MAX as u32
+    width > 0 && height > 0 && width <= i32::MAX as u32 && height <= i32::MAX as u32
 }
 
 fn valid_render_viewport(viewport: [u32; 4]) -> bool {
     let [x, y, width, height] = viewport;
     valid_render_extent(width, height)
-        && x.checked_add(width).is_some_and(|right| right <= i32::MAX as u32)
-        && y.checked_add(height).is_some_and(|bottom| bottom <= i32::MAX as u32)
+        && x.checked_add(width)
+            .is_some_and(|right| right <= i32::MAX as u32)
+        && y.checked_add(height)
+            .is_some_and(|bottom| bottom <= i32::MAX as u32)
 }
 
 fn valid_upload_sizes(vertex_size: usize, index_size: usize, stride: u32) -> bool {
@@ -54,7 +56,13 @@ fn valid_static_mesh_ranges(
     })
 }
 
-fn valid_mesh_upload(vertex_size: usize, index_size: usize, count: u32, format: u32, stride: u32) -> bool {
+fn valid_mesh_upload(
+    vertex_size: usize,
+    index_size: usize,
+    count: u32,
+    format: u32,
+    stride: u32,
+) -> bool {
     let index_stride = match format {
         crate::geometry_abi::INDEX_FORMAT_U16 => std::mem::size_of::<u16>(),
         crate::geometry_abi::INDEX_FORMAT_U32 => std::mem::size_of::<u32>(),
@@ -98,13 +106,34 @@ mod upload_validation_tests {
         let vertices = vec![0u8; 4 * 44];
         let indices = [0u16, 1, 2, 3];
         let index_bytes = unsafe {
-            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), std::mem::size_of_val(&indices))
+            std::slice::from_raw_parts(
+                indices.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(&indices),
+            )
         };
-        assert!(valid_mesh_upload_data(&vertices, index_bytes, 3, INDEX_FORMAT_U16, 44));
-        assert!(!valid_mesh_upload_data(&vertices, index_bytes, 4, INDEX_FORMAT_U16, 44));
+        assert!(valid_mesh_upload_data(
+            &vertices,
+            index_bytes,
+            3,
+            INDEX_FORMAT_U16,
+            44
+        ));
+        assert!(!valid_mesh_upload_data(
+            &vertices,
+            index_bytes,
+            4,
+            INDEX_FORMAT_U16,
+            44
+        ));
 
-        let valid = StaticMeshRange { vertices: 0..3, indices: 0..3 };
-        let incomplete = StaticMeshRange { vertices: 0..4, indices: 0..4 };
+        let valid = StaticMeshRange {
+            vertices: 0..3,
+            indices: 0..3,
+        };
+        let incomplete = StaticMeshRange {
+            vertices: 0..4,
+            indices: 0..4,
+        };
         assert!(valid_static_mesh_ranges(4, &indices, &[valid]));
         assert!(!valid_static_mesh_ranges(4, &indices, &[incomplete]));
     }
@@ -114,19 +143,33 @@ mod upload_validation_tests {
         let vertices = vec![0u8; 3 * std::mem::size_of::<crate::geometry_abi::HudVertex>()];
         let indices = [0u16, 1, 2];
         let index_bytes = unsafe {
-            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), std::mem::size_of_val(&indices))
+            std::slice::from_raw_parts(
+                indices.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(&indices),
+            )
         };
         assert_eq!(vertices.len(), 3 * 56);
         assert!(valid_mesh_upload_data(
-            &vertices, index_bytes, 3, INDEX_FORMAT_U16, 56
+            &vertices,
+            index_bytes,
+            3,
+            INDEX_FORMAT_U16,
+            56
         ));
 
         let out_of_range = [0u16, 1, 3];
         let out_of_range_bytes = unsafe {
-            std::slice::from_raw_parts(out_of_range.as_ptr().cast::<u8>(), std::mem::size_of_val(&out_of_range))
+            std::slice::from_raw_parts(
+                out_of_range.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(&out_of_range),
+            )
         };
         assert!(!valid_mesh_upload_data(
-            &vertices, out_of_range_bytes, 3, INDEX_FORMAT_U16, 56
+            &vertices,
+            out_of_range_bytes,
+            3,
+            INDEX_FORMAT_U16,
+            56
         ));
     }
 
@@ -135,13 +178,28 @@ mod upload_validation_tests {
         let vertices = vec![0u8; 3 * 44];
         let indices = [0u32, 1, 2];
         let index_bytes = unsafe {
-            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), std::mem::size_of_val(&indices))
+            std::slice::from_raw_parts(
+                indices.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(&indices),
+            )
         };
-        assert!(valid_mesh_upload_data(&vertices, index_bytes, 3, INDEX_FORMAT_U32, 44));
+        assert!(valid_mesh_upload_data(
+            &vertices,
+            index_bytes,
+            3,
+            INDEX_FORMAT_U32,
+            44
+        ));
 
         let mut invalid_vertices = vertices;
         invalid_vertices[12..16].copy_from_slice(&f32::NAN.to_ne_bytes());
-        assert!(!valid_mesh_upload_data(&invalid_vertices, index_bytes, 3, INDEX_FORMAT_U32, 44));
+        assert!(!valid_mesh_upload_data(
+            &invalid_vertices,
+            index_bytes,
+            3,
+            INDEX_FORMAT_U32,
+            44
+        ));
     }
 }
 
@@ -414,18 +472,26 @@ impl GeometryPipeline {
                 return Err(failure());
             }
         };
-        let alpha_vs = compiler.compile(&ShaderCompileRequest::new(
-            source, "vs_hud_model_lq", ShaderTarget::Vertex6_0,
-        )).map_err(|error| {
-            eprintln!("[GeometryPipeline] HUD model vertex shader compile failed: {error:?}");
-            failure()
-        })?;
-        let alpha_ps = compiler.compile(&ShaderCompileRequest::new(
-            source, "ps_hud_model_lq", ShaderTarget::Pixel6_0,
-        )).map_err(|error| {
-            eprintln!("[GeometryPipeline] HUD model pixel shader compile failed: {error:?}");
-            failure()
-        })?;
+        let alpha_vs = compiler
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "vs_hud_model_lq",
+                ShaderTarget::Vertex6_0,
+            ))
+            .map_err(|error| {
+                eprintln!("[GeometryPipeline] HUD model vertex shader compile failed: {error:?}");
+                failure()
+            })?;
+        let alpha_ps = compiler
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "ps_hud_model_lq",
+                ShaderTarget::Pixel6_0,
+            ))
+            .map_err(|error| {
+                eprintln!("[GeometryPipeline] HUD model pixel shader compile failed: {error:?}");
+                failure()
+            })?;
         let layout = [
             (s!("POSITION"), DXGI_FORMAT_R32G32B32_FLOAT, 0),
             (s!("NORMAL"), DXGI_FORMAT_R32G32B32_FLOAT, 12),
@@ -547,7 +613,10 @@ impl GeometryPipeline {
         let pso = match pso {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("[GeometryPipeline] CreateGraphicsPipelineState (main) failed: {:?}", e);
+                eprintln!(
+                    "[GeometryPipeline] CreateGraphicsPipelineState (main) failed: {:?}",
+                    e
+                );
                 return Err(e);
             }
         };
@@ -559,7 +628,10 @@ impl GeometryPipeline {
         let depth_pso = match depth_pso {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("[GeometryPipeline] CreateGraphicsPipelineState (depth) failed: {:?}", e);
+                eprintln!(
+                    "[GeometryPipeline] CreateGraphicsPipelineState (depth) failed: {:?}",
+                    e
+                );
                 return Err(e);
             }
         };
@@ -571,7 +643,10 @@ impl GeometryPipeline {
         let equal_depth_pso = match equal_depth_pso {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("[GeometryPipeline] CreateGraphicsPipelineState (equal_depth) failed: {:?}", e);
+                eprintln!(
+                    "[GeometryPipeline] CreateGraphicsPipelineState (equal_depth) failed: {:?}",
+                    e
+                );
                 return Err(e);
             }
         };
@@ -690,14 +765,23 @@ impl GeometryState {
         if ranges.is_empty() {
             return Ok(Vec::new());
         }
-        let index_bytes = unsafe {
-            std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), index_size)
-        };
+        let index_bytes =
+            unsafe { std::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), index_size) };
         let (vertex_buffer, vertex_staging) = create_static_buffer(device, vertices)?;
         let (index_buffer, index_staging) = create_static_buffer(device, index_bytes)?;
         for (buffer, staging, size, state) in [
-            (&vertex_buffer, vertex_staging, vertex_size, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER),
-            (&index_buffer, index_staging, index_size, D3D12_RESOURCE_STATE_INDEX_BUFFER),
+            (
+                &vertex_buffer,
+                vertex_staging,
+                vertex_size,
+                D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+            ),
+            (
+                &index_buffer,
+                index_staging,
+                index_size,
+                D3D12_RESOURCE_STATE_INDEX_BUFFER,
+            ),
         ] {
             unsafe {
                 cmd.CopyBufferRegion(buffer, 0, &staging.0, 0, size as u64);
@@ -719,23 +803,29 @@ impl GeometryState {
 
         let vertex_address = unsafe { vertex_buffer.GetGPUVirtualAddress() };
         let index_address = unsafe { index_buffer.GetGPUVirtualAddress() };
-        ranges.iter().map(|range| {
-            self.meshes.insert(Mesh {
-                vertices: vertex_buffer.clone(),
-                indices: index_buffer.clone(),
-                vertex_view: D3D12_VERTEX_BUFFER_VIEW {
-                    BufferLocation: vertex_address + range.vertices.start as u64 * u64::from(stride),
-                    SizeInBytes: range.vertices.len() as u32 * stride,
-                    StrideInBytes: stride,
-                },
-                index_view: D3D12_INDEX_BUFFER_VIEW {
-                    BufferLocation: index_address + range.indices.start as u64 * 2,
-                    SizeInBytes: range.indices.len() as u32 * 2,
-                    Format: DXGI_FORMAT_R16_UINT,
-                },
-                index_count: range.indices.len() as u32,
-            }).ok_or_else(failure)
-        }).collect()
+        ranges
+            .iter()
+            .map(|range| {
+                self.meshes
+                    .insert(Mesh {
+                        vertices: vertex_buffer.clone(),
+                        indices: index_buffer.clone(),
+                        vertex_view: D3D12_VERTEX_BUFFER_VIEW {
+                            BufferLocation: vertex_address
+                                + range.vertices.start as u64 * u64::from(stride),
+                            SizeInBytes: range.vertices.len() as u32 * stride,
+                            StrideInBytes: stride,
+                        },
+                        index_view: D3D12_INDEX_BUFFER_VIEW {
+                            BufferLocation: index_address + range.indices.start as u64 * 2,
+                            SizeInBytes: range.indices.len() as u32 * 2,
+                            Format: DXGI_FORMAT_R16_UINT,
+                        },
+                        index_count: range.indices.len() as u32,
+                    })
+                    .ok_or_else(failure)
+            })
+            .collect()
     }
 
     pub fn destroy_mesh(&mut self, handle: MeshHandle) -> bool {
@@ -751,7 +841,9 @@ impl GeometryState {
     }
 
     pub fn camera_gpu_va(&self) -> Option<u64> {
-        self.camera.as_ref().map(|c| unsafe { c.0.GetGPUVirtualAddress() })
+        self.camera
+            .as_ref()
+            .map(|c| unsafe { c.0.GetGPUVirtualAddress() })
     }
 
     pub fn track_resource(&mut self, res: ID3D12Resource) {
@@ -933,16 +1025,8 @@ impl GeometryState {
             cmd.SetGraphicsRootSignature(&pipeline.root);
             cmd.SetDescriptorHeaps(&[Some(srv_heap.clone())]);
             cmd.SetGraphicsRootConstantBufferView(0, camera.0.GetGPUVirtualAddress());
-            cmd.SetGraphicsRootDescriptorTable(
-                1,
-                srv_heap.GetGPUDescriptorHandleForHeapStart(),
-            );
-            cmd.SetGraphicsRoot32BitConstants(
-                2,
-                12,
-                (push as *const PushDrawConstants).cast(),
-                0,
-            );
+            cmd.SetGraphicsRootDescriptorTable(1, srv_heap.GetGPUDescriptorHandleForHeapStart());
+            cmd.SetGraphicsRoot32BitConstants(2, 12, (push as *const PushDrawConstants).cast(), 0);
             cmd.SetGraphicsRootShaderResourceView(3, tf_buf.0.GetGPUVirtualAddress());
             cmd.SetGraphicsRootShaderResourceView(4, lt_buf.0.GetGPUVirtualAddress());
             cmd.RSSetViewports(&[D3D12_VIEWPORT {
@@ -957,7 +1041,9 @@ impl GeometryState {
                 right: width as i32,
                 bottom: height as i32,
             }]);
-            let dsv_ptr = dsv.as_ref().map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
+            let dsv_ptr = dsv
+                .as_ref()
+                .map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
             cmd.OMSetRenderTargets(1, Some(&rtv), false, dsv_ptr);
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             cmd.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
@@ -1037,16 +1123,8 @@ impl GeometryState {
             cmd.SetGraphicsRootSignature(&pipeline.root);
             cmd.SetDescriptorHeaps(&[Some(srv_heap.clone())]);
             cmd.SetGraphicsRootConstantBufferView(0, camera.0.GetGPUVirtualAddress());
-            cmd.SetGraphicsRootDescriptorTable(
-                1,
-                srv_heap.GetGPUDescriptorHandleForHeapStart(),
-            );
-            cmd.SetGraphicsRoot32BitConstants(
-                2,
-                12,
-                (push as *const PushDrawConstants).cast(),
-                0,
-            );
+            cmd.SetGraphicsRootDescriptorTable(1, srv_heap.GetGPUDescriptorHandleForHeapStart());
+            cmd.SetGraphicsRoot32BitConstants(2, 12, (push as *const PushDrawConstants).cast(), 0);
             cmd.SetGraphicsRootShaderResourceView(3, tf_buf.0.GetGPUVirtualAddress());
             cmd.SetGraphicsRootShaderResourceView(4, lt_buf.0.GetGPUVirtualAddress());
             // Canonical Monolith CRender::rmNear: D3D_VIEWPORT VP = {0, 0, w, h, 0.0f, 0.02f}
@@ -1063,7 +1141,9 @@ impl GeometryState {
                 right: width as i32,
                 bottom: height as i32,
             }]);
-            let dsv_ptr = dsv.as_ref().map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
+            let dsv_ptr = dsv
+                .as_ref()
+                .map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
             cmd.OMSetRenderTargets(1, Some(&rtv), false, dsv_ptr);
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             cmd.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
@@ -1146,7 +1226,8 @@ impl GeometryState {
         let default_tf = self.default_transform.as_ref().ok_or_else(failure)?;
         let tf_buf = self.transforms.as_ref().unwrap_or(default_tf);
 
-        self.recording_resources.extend([camera.0.clone(), tf_buf.0.clone()]);
+        self.recording_resources
+            .extend([camera.0.clone(), tf_buf.0.clone()]);
         let [vx, vy, vw, vh] = viewport;
         unsafe {
             cmd.SetPipelineState(&pipeline.depth_pso);
@@ -1172,12 +1253,21 @@ impl GeometryState {
             let mut current_transform = None;
             for &(handle, transform_index) in draws {
                 if current_transform != Some(transform_index) {
-                    let push = PushDrawConstants { transform_index, ..Default::default() };
-                    cmd.SetGraphicsRoot32BitConstants(2, 12, (&push as *const PushDrawConstants).cast(), 0);
+                    let push = PushDrawConstants {
+                        transform_index,
+                        ..Default::default()
+                    };
+                    cmd.SetGraphicsRoot32BitConstants(
+                        2,
+                        12,
+                        (&push as *const PushDrawConstants).cast(),
+                        0,
+                    );
                     current_transform = Some(transform_index);
                 }
                 let mesh = self.meshes.get(handle).ok_or_else(failure)?;
-                self.recording_resources.extend([mesh.vertices.clone(), mesh.indices.clone()]);
+                self.recording_resources
+                    .extend([mesh.vertices.clone(), mesh.indices.clone()]);
                 cmd.IASetVertexBuffers(0, Some(&[mesh.vertex_view]));
                 cmd.IASetIndexBuffer(Some(&mesh.index_view));
                 cmd.DrawIndexedInstanced(mesh.index_count, 1, 0, 0, 0);
@@ -1249,16 +1339,8 @@ impl GeometryState {
             cmd.SetGraphicsRootSignature(&pipeline.root);
             cmd.SetDescriptorHeaps(&[Some(srv_heap.clone())]);
             cmd.SetGraphicsRootConstantBufferView(0, camera.0.GetGPUVirtualAddress());
-            cmd.SetGraphicsRootDescriptorTable(
-                1,
-                srv_heap.GetGPUDescriptorHandleForHeapStart(),
-            );
-            cmd.SetGraphicsRoot32BitConstants(
-                2,
-                12,
-                (push as *const PushDrawConstants).cast(),
-                0,
-            );
+            cmd.SetGraphicsRootDescriptorTable(1, srv_heap.GetGPUDescriptorHandleForHeapStart());
+            cmd.SetGraphicsRoot32BitConstants(2, 12, (push as *const PushDrawConstants).cast(), 0);
             cmd.SetGraphicsRootShaderResourceView(3, tf_buf.0.GetGPUVirtualAddress());
             cmd.SetGraphicsRootShaderResourceView(4, lt_buf.0.GetGPUVirtualAddress());
             cmd.RSSetViewports(&[D3D12_VIEWPORT {
@@ -1343,10 +1425,7 @@ impl GeometryState {
             cmd.SetGraphicsRootSignature(gbuffer_root);
             cmd.SetDescriptorHeaps(&[Some(srv_heap.clone())]);
             cmd.SetGraphicsRootConstantBufferView(0, camera.0.GetGPUVirtualAddress());
-            cmd.SetGraphicsRootDescriptorTable(
-                1,
-                srv_heap.GetGPUDescriptorHandleForHeapStart(),
-            );
+            cmd.SetGraphicsRootDescriptorTable(1, srv_heap.GetGPUDescriptorHandleForHeapStart());
             cmd.SetGraphicsRoot32BitConstants(
                 2,
                 12,
@@ -1356,11 +1435,17 @@ impl GeometryState {
             cmd.SetGraphicsRootShaderResourceView(3, tf_buf.0.GetGPUVirtualAddress());
             cmd.SetGraphicsRootShaderResourceView(4, lt_buf.0.GetGPUVirtualAddress());
             cmd.SetGraphicsRoot32BitConstants(
-                5, surface_constants.len() as u32, surface_constants.as_ptr().cast(), 0,
+                5,
+                surface_constants.len() as u32,
+                surface_constants.as_ptr().cast(),
+                0,
             );
             if let Some(lighting) = forward_lighting {
                 cmd.SetGraphicsRootConstantBufferView(6, lighting);
-                cmd.SetGraphicsRootDescriptorTable(7, srv_heap.GetGPUDescriptorHandleForHeapStart());
+                cmd.SetGraphicsRootDescriptorTable(
+                    7,
+                    srv_heap.GetGPUDescriptorHandleForHeapStart(),
+                );
             }
             cmd.RSSetViewports(&[D3D12_VIEWPORT {
                 Width: width as f32,
@@ -1447,13 +1532,17 @@ mod camera_lifetime_tests {
         unsafe {
             assert_eq!(old.GetGPUVirtualAddress(), a);
             let mut bytes = std::ptr::null_mut();
-            old.Map(0, Some(&D3D12_RANGE { Begin: 0, End: 4 }), Some(&mut bytes)).unwrap();
+            old.Map(0, Some(&D3D12_RANGE { Begin: 0, End: 4 }), Some(&mut bytes))
+                .unwrap();
             assert_eq!(*bytes.cast::<f32>(), 0.0);
             old.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 }));
         }
         state.retire(1);
         assert_eq!(state.submitted_resources.len(), 1);
-        assert_eq!(unsafe { state.submitted_resources[0].1[0].GetGPUVirtualAddress() }, b);
+        assert_eq!(
+            unsafe { state.submitted_resources[0].1[0].GetGPUVirtualAddress() },
+            b
+        );
     }
 
     #[test]
@@ -1461,16 +1550,25 @@ mod camera_lifetime_tests {
         let renderer = crate::renderer::Dx12Renderer::new(2).expect("DX12 device required");
         let mut state = GeometryState::default();
         let camera = CameraConstants::default();
-        state.update_camera(&renderer.device_ctx.device, &camera).unwrap();
+        state
+            .update_camera(&renderer.device_ctx.device, &camera)
+            .unwrap();
         let sky_camera_va = state.camera_gpu_va().unwrap();
-        state.update_camera(&renderer.device_ctx.device, &camera).unwrap();
+        state
+            .update_camera(&renderer.device_ctx.device, &camera)
+            .unwrap();
         assert_ne!(state.camera_gpu_va().unwrap(), sky_camera_va);
         state.prepare_submission();
         state.tag_submission(7);
         state.retire(6);
-        assert!(state.submitted_resources.iter().flat_map(|(_, resources)| resources)
-            .any(|r| unsafe { r.GetGPUVirtualAddress() } == sky_camera_va),
-            "forward pass camera address must remain backed by a live resource");
+        assert!(
+            state
+                .submitted_resources
+                .iter()
+                .flat_map(|(_, resources)| resources)
+                .any(|r| unsafe { r.GetGPUVirtualAddress() } == sky_camera_va),
+            "forward pass camera address must remain backed by a live resource"
+        );
         state.retire(7);
         assert!(state.submitted_resources.is_empty());
     }
@@ -1478,7 +1576,7 @@ mod camera_lifetime_tests {
 
 #[cfg(test)]
 mod validation_tests {
-    use super::{valid_mesh_upload, valid_static_mesh_ranges, valid_upload_sizes, StaticMeshRange};
+    use super::{StaticMeshRange, valid_mesh_upload, valid_static_mesh_ranges, valid_upload_sizes};
 
     #[test]
     fn rejects_zero_stride_and_oversized_uploads() {
@@ -1487,19 +1585,79 @@ mod validation_tests {
         assert!(!valid_upload_sizes(129, 64, 32));
         assert!(valid_upload_sizes(0, 64, 32));
         assert!(valid_upload_sizes(128, 0, 32));
-        assert!(!valid_mesh_upload(0, 2, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
-        assert!(!valid_mesh_upload(16, 0, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
-        assert!(!valid_mesh_upload(10, 4, 2, crate::geometry_abi::INDEX_FORMAT_U16, 4));
-        assert!(!valid_mesh_upload(16, 3, 1, crate::geometry_abi::INDEX_FORMAT_U16, 4));
-        assert!(!valid_mesh_upload(16, 4, 3, crate::geometry_abi::INDEX_FORMAT_U16, 4));
+        assert!(!valid_mesh_upload(
+            0,
+            2,
+            1,
+            crate::geometry_abi::INDEX_FORMAT_U16,
+            4
+        ));
+        assert!(!valid_mesh_upload(
+            16,
+            0,
+            1,
+            crate::geometry_abi::INDEX_FORMAT_U16,
+            4
+        ));
+        assert!(!valid_mesh_upload(
+            10,
+            4,
+            2,
+            crate::geometry_abi::INDEX_FORMAT_U16,
+            4
+        ));
+        assert!(!valid_mesh_upload(
+            16,
+            3,
+            1,
+            crate::geometry_abi::INDEX_FORMAT_U16,
+            4
+        ));
+        assert!(!valid_mesh_upload(
+            16,
+            4,
+            3,
+            crate::geometry_abi::INDEX_FORMAT_U16,
+            4
+        ));
         assert!(!valid_mesh_upload(16, 4, 2, 99, 4));
-        assert!(valid_mesh_upload(16, 4, 2, crate::geometry_abi::INDEX_FORMAT_U16, 4));
-        let ranges = [StaticMeshRange { vertices: 0..3, indices: 0..3 }];
+        assert!(valid_mesh_upload(
+            16,
+            6,
+            3,
+            crate::geometry_abi::INDEX_FORMAT_U16,
+            4
+        ));
+        let ranges = [StaticMeshRange {
+            vertices: 0..3,
+            indices: 0..3,
+        }];
         assert!(valid_static_mesh_ranges(3, &[0, 1, 2], &ranges));
         assert!(!valid_static_mesh_ranges(3, &[0, 1, 3], &ranges));
-        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 0..2, indices: 0..3 }]));
-        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 2..1, indices: 0..1 }]));
-        assert!(!valid_static_mesh_ranges(3, &[0, 1, 2], &[StaticMeshRange { vertices: 0..1, indices: 2..1 }]));
+        assert!(!valid_static_mesh_ranges(
+            3,
+            &[0, 1, 2],
+            &[StaticMeshRange {
+                vertices: 0..2,
+                indices: 0..3
+            }]
+        ));
+        assert!(!valid_static_mesh_ranges(
+            3,
+            &[0, 1, 2],
+            &[StaticMeshRange {
+                vertices: 2..1,
+                indices: 0..1
+            }]
+        ));
+        assert!(!valid_static_mesh_ranges(
+            3,
+            &[0, 1, 2],
+            &[StaticMeshRange {
+                vertices: 0..1,
+                indices: 2..1
+            }]
+        ));
         #[cfg(target_pointer_width = "64")]
         {
             assert!(!valid_upload_sizes(u32::MAX as usize + 1, 64, 32));
@@ -1507,5 +1665,3 @@ mod validation_tests {
         }
     }
 }
-
-

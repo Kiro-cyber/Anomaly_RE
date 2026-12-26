@@ -134,14 +134,20 @@ fn normalize_include_path(path: &str) -> Result<String, FormatError> {
         || normalized.contains(':')
         || normalized.contains('\0')
     {
-        return Err(FormatError::InvalidValue("xml #include path is not relative"));
+        return Err(FormatError::InvalidValue(
+            "xml #include path is not relative",
+        ));
     }
 
     let mut components = Vec::new();
     for component in normalized.split('\\') {
         match component {
             "" | "." => {}
-            ".." => return Err(FormatError::InvalidValue("xml #include path traversal rejected")),
+            ".." => {
+                return Err(FormatError::InvalidValue(
+                    "xml #include path traversal rejected",
+                ));
+            }
             value => components.push(value),
         }
     }
@@ -222,14 +228,7 @@ fn expand_recursive<P: XmlFileProvider>(
                 matches.sort_by_key(|p| p.to_ascii_lowercase());
                 for matched in matches {
                     let matched = normalize_include_path(&matched)?;
-                    expand_recursive(
-                        provider,
-                        base_dir,
-                        &matched,
-                        out,
-                        active_stack,
-                        depth + 1,
-                    )?;
+                    expand_recursive(provider, base_dir, &matched, out, active_stack, depth + 1)?;
                 }
             } else {
                 let (resolved_path, _) =
@@ -309,7 +308,10 @@ impl XmlNode {
                 let t = raw.trim();
                 if t.eq_ignore_ascii_case("true") || t.eq_ignore_ascii_case("yes") || t == "1" {
                     true
-                } else if t.eq_ignore_ascii_case("false") || t.eq_ignore_ascii_case("no") || t == "0" {
+                } else if t.eq_ignore_ascii_case("false")
+                    || t.eq_ignore_ascii_case("no")
+                    || t == "0"
+                {
                     false
                 } else {
                     parse_c_int(t, i32::from(default)) != 0
@@ -496,7 +498,11 @@ fn parse_c_int(raw: &str, default: i32) -> i32 {
     }
     // `atoi`-like prefix scan for C compatibility
     let bytes = s.as_bytes();
-    let mut end = if matches!(bytes[0], b'+' | b'-') { 1 } else { 0 };
+    let mut end = if matches!(bytes[0], b'+' | b'-') {
+        1
+    } else {
+        0
+    };
     while end < bytes.len() && bytes[end].is_ascii_digit() {
         end += 1;
     }
@@ -565,7 +571,9 @@ struct XmlParser<'a> {
 
 impl<'a> XmlParser<'a> {
     fn new(src: &'a str) -> Self {
-        let start = src.strip_prefix('\u{FEFF}').map_or(0, |_| '\u{FEFF}'.len_utf8());
+        let start = src
+            .strip_prefix('\u{FEFF}')
+            .map_or(0, |_| '\u{FEFF}'.len_utf8());
         Self { src, pos: start }
     }
 
@@ -605,7 +613,9 @@ impl<'a> XmlParser<'a> {
             self.pos += rel + 2;
             Ok(())
         } else {
-            Err(FormatError::InvalidValue("unterminated XML processing instruction"))
+            Err(FormatError::InvalidValue(
+                "unterminated XML processing instruction",
+            ))
         }
     }
 
@@ -623,7 +633,9 @@ impl<'a> XmlParser<'a> {
                 _ => {}
             }
         }
-        Err(FormatError::InvalidValue("unterminated DOCTYPE / declaration"))
+        Err(FormatError::InvalidValue(
+            "unterminated DOCTYPE / declaration",
+        ))
     }
 
     fn read_cdata(&mut self) -> Result<&'a str, FormatError> {
@@ -721,7 +733,9 @@ impl<'a> XmlParser<'a> {
                 .to_owned();
             self.skip_ws();
             if !self.remaining().starts_with('=') {
-                return Err(FormatError::InvalidValue("expected '=' after XML attribute"));
+                return Err(FormatError::InvalidValue(
+                    "expected '=' after XML attribute",
+                ));
             }
             self.pos += 1;
             self.skip_ws();
@@ -731,12 +745,16 @@ impl<'a> XmlParser<'a> {
                 .get(self.pos)
                 .copied()
                 .filter(|&c| c == b'"' || c == b'\'')
-                .ok_or(FormatError::InvalidValue("expected quoted XML attribute value"))?;
+                .ok_or(FormatError::InvalidValue(
+                    "expected quoted XML attribute value",
+                ))?;
             self.pos += 1;
             let val_rel = self
                 .remaining()
                 .find(quote as char)
-                .ok_or(FormatError::InvalidValue("unterminated XML attribute quote"))?;
+                .ok_or(FormatError::InvalidValue(
+                    "unterminated XML attribute quote",
+                ))?;
             let raw_val = &self.src[self.pos..self.pos + val_rel];
             self.pos += val_rel + 1;
             attributes.push((attr_name, unescape_xml_entities(raw_val)));
@@ -791,11 +809,12 @@ impl<'a> XmlParser<'a> {
         }
 
         // Condense pure formatting whitespace when empty or when child elements exist
-        let text = if raw_text.trim().is_empty() && (!children.is_empty() || raw_text.contains('\n')) {
-            String::new()
-        } else {
-            raw_text
-        };
+        let text =
+            if raw_text.trim().is_empty() && (!children.is_empty() || raw_text.contains('\n')) {
+                String::new()
+            } else {
+                raw_text
+            };
 
         Ok(XmlNode {
             name,
@@ -918,11 +937,7 @@ impl LocalizationTable {
     }
 
     /// Translate and substitute `$$ACTION_<name>$$` bindings + `\n` newlines.
-    pub fn translate_formatted(
-        &self,
-        id: &str,
-        key_bindings: &BTreeMap<String, String>,
-    ) -> String {
+    pub fn translate_formatted(&self, id: &str, key_bindings: &BTreeMap<String, String>) -> String {
         let raw = self.translate(id);
         let with_keys = expand_action_placeholders(raw, |k| key_bindings.get(k).cloned());
         unescape_xray_newlines(&with_keys)
@@ -952,8 +967,16 @@ impl UiTextureRegion {
 
     /// Normalized `[u1, v1, u2, v2]` texture coordinates given atlas texture dimensions.
     pub fn uv_rect(&self, atlas_width: f32, atlas_height: f32) -> [f32; 4] {
-        let iw = if atlas_width != 0.0 { 1.0 / atlas_width } else { 0.0 };
-        let ih = if atlas_height != 0.0 { 1.0 / atlas_height } else { 0.0 };
+        let iw = if atlas_width != 0.0 {
+            1.0 / atlas_width
+        } else {
+            0.0
+        };
+        let ih = if atlas_height != 0.0 {
+            1.0 / atlas_height
+        } else {
+            0.0
+        };
         [
             self.x * iw,
             self.y * ih,
@@ -1055,8 +1078,16 @@ impl Default for UiViewport {
 impl UiViewport {
     pub fn new(width: f32, height: f32) -> Self {
         Self {
-            width: if width.is_finite() { width.max(1.0) } else { UI_BASE_WIDTH },
-            height: if height.is_finite() { height.max(1.0) } else { UI_BASE_HEIGHT },
+            width: if width.is_finite() {
+                width.max(1.0)
+            } else {
+                UI_BASE_WIDTH
+            },
+            height: if height.is_finite() {
+                height.max(1.0)
+            } else {
+                UI_BASE_HEIGHT
+            },
         }
     }
 
@@ -1096,7 +1127,12 @@ impl UiViewport {
 
     pub fn virtual_to_screen_rect(&self, xywh: [f32; 4]) -> [f32; 4] {
         let s = self.scale();
-        [xywh[0] * s[0], xywh[1] * s[1], xywh[2] * s[0], xywh[3] * s[1]]
+        [
+            xywh[0] * s[0],
+            xywh[1] * s[1],
+            xywh[2] * s[0],
+            xywh[3] * s[1],
+        ]
     }
 
     pub fn screen_to_virtual_width(&self, w: f32) -> f32 {
@@ -1164,9 +1200,7 @@ pub struct UiColorDefs {
 impl UiColorDefs {
     pub fn merge_doc(&mut self, doc: &XmlDocument) -> usize {
         let mut count = 0usize;
-        let container = doc
-            .navigate("colors", 0)
-            .or_else(|| doc.root());
+        let container = doc.navigate("colors", 0).or_else(|| doc.root());
         if let Some(colors_node) = container {
             for cnode in colors_node.children_named("color") {
                 let name = cnode.attr_or("name", "");
@@ -1356,7 +1390,14 @@ impl UiWindowDef {
         for ch in &node.children {
             if matches!(
                 ch.name.as_str(),
-                "texture" | "texture_offset" | "texture_e" | "texture_t" | "texture_d" | "texture_h" | "text" | "window_name"
+                "texture"
+                    | "texture_offset"
+                    | "texture_e"
+                    | "texture_t"
+                    | "texture_d"
+                    | "texture_h"
+                    | "text"
+                    | "window_name"
             ) {
                 continue;
             }
@@ -1496,7 +1537,10 @@ mod tests {
             "Привет & <Tag> №1\nF!"
         );
         assert!(table.raw_key_binding_ids.contains("st_test"));
-        assert_eq!(table.translate("st_missing_fallback"), "st_missing_fallback");
+        assert_eq!(
+            table.translate("st_missing_fallback"),
+            "st_missing_fallback"
+        );
     }
 
     #[test]
@@ -1532,8 +1576,8 @@ mod tests {
         );
 
         let provider = MemXmlProvider(files);
-        let doc = XmlDocument::load_with_provider(&provider, "configs", "configs\\ui\\main.xml")
-            .unwrap();
+        let doc =
+            XmlDocument::load_with_provider(&provider, "configs", "configs\\ui\\main.xml").unwrap();
 
         assert_eq!(doc.read_attrib_f32("ctrl_hdr", 0, "x", 0.0), 115.0);
         assert_eq!(doc.read_attrib_f32("btn", 0, "x", 0.0), 5.0);
@@ -1603,7 +1647,10 @@ mod tests {
         assert_eq!(vp_4_3.screen_mode(), 0);
         assert!(!vp_4_3.is_widescreen());
         assert!((vp_4_3.kx() - 1.0).abs() < 1e-6);
-        assert_eq!(vp_4_3.xml_variant_candidates("ui_ctrl_hdr.xml"), vec!["ui_ctrl_hdr.xml"]);
+        assert_eq!(
+            vp_4_3.xml_variant_candidates("ui_ctrl_hdr.xml"),
+            vec!["ui_ctrl_hdr.xml"]
+        );
 
         let vp_16_9 = UiViewport::new(1920.0, 1080.0);
         assert_eq!(vp_16_9.screen_mode(), 1);
@@ -1629,6 +1676,9 @@ mod tests {
             vp_21_9.xml_variant_candidates("pda.xml"),
             vec!["pda_21.xml", "pda_16.xml", "pda.xml"]
         );
-        assert_eq!(subst_alpha(color_argb(255, 10, 20, 30), 128), color_argb(128, 10, 20, 30));
+        assert_eq!(
+            subst_alpha(color_argb(255, 10, 20, 30), 128),
+            color_argb(128, 10, 20, 30)
+        );
     }
 }

@@ -63,7 +63,10 @@ fn create_readback_buffer(device: &ID3D12Device, width: u32, height: u32) -> ID3
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         ..Default::default()
     };
@@ -92,7 +95,12 @@ fn readback_rgba8(readback: &ID3D12Resource, width: u32, height: u32, x: u32, y:
             .Map(0, None, Some(&mut mapped))
             .expect("Map readback buffer failed");
         let bytes = std::slice::from_raw_parts(mapped.cast::<u8>(), (row_pitch * height) as usize);
-        let pixel = [bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]];
+        let pixel = [
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ];
         readback.Unmap(0, None);
         pixel
     }
@@ -149,7 +157,9 @@ fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: UI Canvas test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -167,13 +177,24 @@ fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
 
     // Copy to readback
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -193,7 +214,12 @@ fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -206,10 +232,19 @@ fn test_ui_canvas_solid_rects_and_alpha_blending_readback() {
     // Background pixel outside quads (2, 2): Must be Black [0, 0, 0, 255]
     let bg_px = readback_rgba8(&readback, 64, 64, 2, 2);
 
-    println!("UI Canvas Alpha Blend: center = {:?}, bg = {:?}", center_px, bg_px);
-    assert!((center_px[0] as i32 - 127).abs() <= 3, "Red channel must be ~127");
+    println!(
+        "UI Canvas Alpha Blend: center = {:?}, bg = {:?}",
+        center_px, bg_px
+    );
+    assert!(
+        (center_px[0] as i32 - 127).abs() <= 3,
+        "Red channel must be ~127"
+    );
     assert_eq!(center_px[1], 0, "Green channel must be 0");
-    assert!((center_px[2] as i32 - 127).abs() <= 3, "Blue channel must be ~127");
+    assert!(
+        (center_px[2] as i32 - 127).abs() <= 3,
+        "Blue channel must be ~127"
+    );
     assert_eq!(center_px[3], 255, "Alpha must be 255");
     assert_eq!(bg_px, [0, 0, 0, 255], "Background must be black");
 }
@@ -241,17 +276,22 @@ fn test_ui_canvas_textured_atlas_region_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: UI Canvas test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     // 2x2 Texture Atlas:
     // (0,0): Red [255, 0, 0, 255]       | (1,0): Green [0, 255, 0, 255]
     // (0,1): Blue [0, 0, 255, 255]      | (1,1): Yellow [255, 255, 0, 255]
     let atlas_pixels = [
-        [255, 0, 0, 255], [0, 255, 0, 255],
-        [0, 0, 255, 255], [255, 255, 0, 255],
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 0, 255],
     ];
     let dds_bytes = create_custom_rgba8_dds(2, 2, &atlas_pixels);
-    let atlas_idx = renderer.load_texture_from_dds("ui_atlas_test.dds", &dds_bytes)
+    let atlas_idx = renderer
+        .load_texture_from_dds("ui_atlas_test.dds", &dds_bytes)
         .expect("load atlas dds failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
@@ -274,22 +314,46 @@ fn test_ui_canvas_textured_atlas_region_readback() {
         atlas_idx,
         [1.0, 1.0, 1.0, 1.0],
     );
-    let black = renderer.load_texture_from_dds(
-        "ui_black_test.dds", &create_custom_rgba8_dds(1, 1, &[[0, 0, 0, 255]]),
-    ).unwrap();
-    renderer.ui_draw_textured_rect([0.0, 0.0, 16.0, 16.0], [0.0, 0.0, 1.0, 1.0], black, [1.0; 4]);
-    renderer.ui_draw_rotated_rect([16.0, 0.0, 16.0, 16.0], [0.0, 0.0, 1.0, 1.0], atlas_idx, [1.0; 4]);
+    let black = renderer
+        .load_texture_from_dds(
+            "ui_black_test.dds",
+            &create_custom_rgba8_dds(1, 1, &[[0, 0, 0, 255]]),
+        )
+        .unwrap();
+    renderer.ui_draw_textured_rect(
+        [0.0, 0.0, 16.0, 16.0],
+        [0.0, 0.0, 1.0, 1.0],
+        black,
+        [1.0; 4],
+    );
+    renderer.ui_draw_rotated_rect(
+        [16.0, 0.0, 16.0, 16.0],
+        [0.0, 0.0, 1.0, 1.0],
+        atlas_idx,
+        [1.0; 4],
+    );
 
     renderer.ui_flush(0, 0).expect("ui_flush failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -309,7 +373,12 @@ fn test_ui_canvas_textured_atlas_region_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -320,7 +389,10 @@ fn test_ui_canvas_textured_atlas_region_readback() {
     assert_eq!(readback_rgba8(&readback, 64, 64, 8, 8), [0, 0, 0, 255]);
     assert_eq!(readback_rgba8(&readback, 64, 64, 20, 4), [0, 255, 0, 255]);
 
-    println!("UI Atlas Readback: left = {:?}, right = {:?}", left_px, right_px);
+    println!(
+        "UI Atlas Readback: left = {:?}, right = {:?}",
+        left_px, right_px
+    );
     assert_eq!(left_px[0], 255, "Left half red channel must be 255");
     assert_eq!(left_px[1], 0, "Left half green channel must be 0");
     assert_eq!(left_px[2], 0, "Left half blue channel must be 0");
@@ -357,7 +429,9 @@ fn test_ui_canvas_crosshair_and_meter_hud_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: UI Canvas test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -368,18 +442,34 @@ fn test_ui_canvas_crosshair_and_meter_hud_readback() {
     renderer.ui_draw_crosshair([32.0, 32.0], 10.0, 4.0, 2.0, [0.0, 1.0, 0.0, 1.0]);
 
     // 2. Health meter bar at bottom: [10, 50, 44, 8], 50% fraction, Dark Red BG, Bright Green Bar
-    renderer.ui_draw_meter_bar([10.0, 50.0, 44.0, 8.0], 0.5, [0.5, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]);
+    renderer.ui_draw_meter_bar(
+        [10.0, 50.0, 44.0, 8.0],
+        0.5,
+        [0.5, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 1.0],
+    );
 
     renderer.ui_flush(0, 0).expect("ui_flush failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -399,7 +489,12 @@ fn test_ui_canvas_crosshair_and_meter_hud_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -420,10 +515,17 @@ fn test_ui_canvas_crosshair_and_meter_hud_readback() {
         center_px, top_arm_px, meter_filled_px, meter_unfilled_px
     );
 
-    assert_eq!(center_px, [0, 0, 0, 255], "Crosshair center gap must be black");
+    assert_eq!(
+        center_px,
+        [0, 0, 0, 255],
+        "Crosshair center gap must be black"
+    );
     assert_eq!(top_arm_px[1], 255, "Crosshair arm must be green");
     assert_eq!(meter_filled_px[1], 255, "Filled meter must be green");
-    assert!(meter_unfilled_px[0] > 100 && meter_unfilled_px[1] == 0, "Unfilled meter must be dark red");
+    assert!(
+        meter_unfilled_px[0] > 100 && meter_unfilled_px[1] == 0,
+        "Unfilled meter must be dark red"
+    );
 }
 
 #[test]
@@ -432,7 +534,10 @@ fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.parent().unwrap().parent().unwrap();
     let dds_path = repo_root.join("gamedata/textures/ui/cursor_cross.dds");
-    assert!(dds_path.is_file(), "cursor_cross.dds is required when this explicitly ignored hardware test is run");
+    assert!(
+        dds_path.is_file(),
+        "cursor_cross.dds is required when this explicitly ignored hardware test is run"
+    );
 
     let dds_bytes = std::fs::read(&dds_path).expect("Failed to read cursor_cross.dds");
 
@@ -460,7 +565,9 @@ fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
             panic!("Hardware test requires a usable DirectX 12 device: UI test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let cursor_idx = renderer
         .load_texture_from_dds("ui/cursor_cross.dds", &dds_bytes)
@@ -482,13 +589,24 @@ fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
     renderer.ui_flush(0, 0).expect("ui_flush failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -508,7 +626,12 @@ fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -519,7 +642,10 @@ fn test_real_repo_cursor_cross_dds_ui_canvas_render() {
     // Center pixel of cursor (32, 32)
     let center_px = readback_rgba8(&readback, 64, 64, 32, 32);
 
-    println!("Real Repo Cursor Readback: bg = {:?}, center = {:?}", bg_px, center_px);
+    println!(
+        "Real Repo Cursor Readback: bg = {:?}, center = {:?}",
+        bg_px, center_px
+    );
     assert_eq!(bg_px, [0, 0, 0, 255], "Background must be black");
     // Center of cursor_cross.dds contains visible crosshair dot/lines
     assert!(center_px[3] > 0, "Cursor pixel alpha must be non-zero");
@@ -567,7 +693,9 @@ height = 20
             panic!("Hardware test requires a usable DirectX 12 device: font test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let font_tex_idx = renderer
         .load_texture_from_dds("ui_font_test.dds", &dds_bytes)
@@ -612,13 +740,24 @@ height = 20
     renderer.ui_flush(0, 0).expect("ui_flush failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -638,7 +777,12 @@ height = 20
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -649,9 +793,10 @@ height = 20
     // Inside glyph 'A' (14, 25): Yellow [255, 255, 0, 255]
     let glyph_a_px = readback_rgba8(&readback, 64, 64, 14, 25);
 
-    println!("Font Glyph Readback: bg = {:?}, glyph_a = {:?}", bg_px, glyph_a_px);
+    println!(
+        "Font Glyph Readback: bg = {:?}, glyph_a = {:?}",
+        bg_px, glyph_a_px
+    );
     assert_eq!(bg_px, [0, 0, 0, 255], "Background must be black");
     assert_eq!(glyph_a_px, [255, 255, 0, 255], "Glyph 'A' must be yellow");
 }
-
-

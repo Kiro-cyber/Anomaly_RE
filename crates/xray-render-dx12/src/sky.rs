@@ -51,7 +51,9 @@ impl Default for SkyPushConstants {
 }
 
 fn sky_shader_source() -> String {
-    use xray_formats::weather::{SKYBOX_HBOX_INDICES, SKYBOX_HBOX_POSITIONS, SKYBOX_HBOX_TEXCOORDS};
+    use xray_formats::weather::{
+        SKYBOX_HBOX_INDICES, SKYBOX_HBOX_POSITIONS, SKYBOX_HBOX_TEXCOORDS,
+    };
 
     let mut source = String::new();
     for (name, vertices) in [
@@ -59,16 +61,31 @@ fn sky_shader_source() -> String {
         ("SKY_TEXCOORDS", SKYBOX_HBOX_TEXCOORDS),
     ] {
         use std::fmt::Write;
-        writeln!(source, "static const float3 {name}[{}] = {{", vertices.len()).unwrap();
+        writeln!(
+            source,
+            "static const float3 {name}[{}] = {{",
+            vertices.len()
+        )
+        .unwrap();
         for [x, y, z] in vertices {
             writeln!(source, "    float3({x:?}, {y:?}, {z:?}),").unwrap();
         }
         source.push_str("};\n");
     }
     use std::fmt::Write;
-    writeln!(source, "static const uint SKY_INDICES[{}] = {{", SKYBOX_HBOX_INDICES.len()).unwrap();
+    writeln!(
+        source,
+        "static const uint SKY_INDICES[{}] = {{",
+        SKYBOX_HBOX_INDICES.len()
+    )
+    .unwrap();
     for triangle in SKYBOX_HBOX_INDICES.chunks_exact(3) {
-        writeln!(source, "    {}, {}, {},", triangle[0], triangle[1], triangle[2]).unwrap();
+        writeln!(
+            source,
+            "    {}, {}, {},",
+            triangle[0], triangle[1], triangle[2]
+        )
+        .unwrap();
     }
     source.push_str("};\n");
     source.push_str(include_str!("../shaders/sky.hlsl"));
@@ -106,7 +123,10 @@ impl SkyRenderer {
             NumDescriptorRanges: 1,
             pDescriptorRanges: &srv_range,
         };
-        let cube_range = D3D12_DESCRIPTOR_RANGE { RegisterSpace: 1, ..srv_range };
+        let cube_range = D3D12_DESCRIPTOR_RANGE {
+            RegisterSpace: 1,
+            ..srv_range
+        };
         let mut cubes = textures;
         cubes.Anonymous.DescriptorTable = D3D12_ROOT_DESCRIPTOR_TABLE {
             NumDescriptorRanges: 1,
@@ -161,7 +181,10 @@ impl SkyRenderer {
                         err_b.GetBufferPointer() as *const u8,
                         err_b.GetBufferSize(),
                     );
-                    eprintln!("[SkyRenderer] D3D12SerializeRootSignature error: {}", String::from_utf8_lossy(msg));
+                    eprintln!(
+                        "[SkyRenderer] D3D12SerializeRootSignature error: {}",
+                        String::from_utf8_lossy(msg)
+                    );
                 }
                 return Err(e);
             }
@@ -289,7 +312,11 @@ impl SkyRenderer {
             ManuallyDrop::drop(&mut desc.pRootSignature);
         }
 
-        Ok(Self { root, pso, scene_pso: scene_pso? })
+        Ok(Self {
+            root,
+            pso,
+            scene_pso: scene_pso?,
+        })
     }
 
     /// Record a draw call rendering the infinite skybox
@@ -304,16 +331,24 @@ impl SkyRenderer {
         width: u32,
         height: u32,
     ) {
-        if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 || camera_gpu_va == 0 { return; }
+        if width == 0
+            || height == 0
+            || width > i32::MAX as u32
+            || height > i32::MAX as u32
+            || camera_gpu_va == 0
+        {
+            return;
+        }
         unsafe {
-            cmd.SetPipelineState(if push.padding[0] > 0.0 { &self.scene_pso } else { &self.pso });
+            cmd.SetPipelineState(if push.padding[0] > 0.0 {
+                &self.scene_pso
+            } else {
+                &self.pso
+            });
             cmd.SetGraphicsRootSignature(&self.root);
             cmd.SetDescriptorHeaps(&[Some(srv_heap.clone())]);
             cmd.SetGraphicsRootConstantBufferView(0, camera_gpu_va);
-            cmd.SetGraphicsRootDescriptorTable(
-                1,
-                srv_heap.GetGPUDescriptorHandleForHeapStart(),
-            );
+            cmd.SetGraphicsRootDescriptorTable(1, srv_heap.GetGPUDescriptorHandleForHeapStart());
             cmd.SetGraphicsRootDescriptorTable(3, srv_heap.GetGPUDescriptorHandleForHeapStart());
             cmd.SetGraphicsRoot32BitConstants(
                 2,
@@ -333,10 +368,17 @@ impl SkyRenderer {
                 right: width as i32,
                 bottom: height as i32,
             }]);
-            let dsv_ptr = dsv.as_ref().map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
+            let dsv_ptr = dsv
+                .as_ref()
+                .map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
             cmd.OMSetRenderTargets(1, Some(&rtv), false, dsv_ptr);
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            cmd.DrawInstanced(xray_formats::weather::SKYBOX_HBOX_INDEX_COUNT as u32, 1, 0, 0);
+            cmd.DrawInstanced(
+                xray_formats::weather::SKYBOX_HBOX_INDEX_COUNT as u32,
+                1,
+                0,
+                0,
+            );
         }
     }
 }

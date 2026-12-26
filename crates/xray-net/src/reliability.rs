@@ -182,7 +182,8 @@ impl ReliabilityTracker {
     /// Collects reliable packets that have exceeded the retransmission timeout (RTO).
     pub fn collect_resends(&mut self) -> Vec<PendingPacket> {
         let rto = Duration::from_millis(
-            ((self.srtt_ms + 4.0 * self.rtt_variance_ms).max(DEFAULT_RTO_MS as f32) as u64).min(1000),
+            ((self.srtt_ms + 4.0 * self.rtt_variance_ms).max(DEFAULT_RTO_MS as f32) as u64)
+                .min(1000),
         );
 
         let now = Instant::now();

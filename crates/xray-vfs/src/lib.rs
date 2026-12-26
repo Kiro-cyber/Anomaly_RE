@@ -10,19 +10,19 @@ pub mod archive;
 pub mod lzhuf;
 pub mod lzo;
 pub mod mmap;
+pub mod mod_manager;
 pub mod pack;
 pub mod vfs;
-pub mod mod_manager;
 
 pub use archive::{
-    compute_crc32, ArchiveBacking, ArchiveEntry, ArchiveHeader, MountedArchive, VfsError,
-    XRayArchive, CFS_COMPRESS_MARK, CFS_HEADER_CHUNK_ID,
+    ArchiveBacking, ArchiveEntry, ArchiveHeader, CFS_COMPRESS_MARK, CFS_HEADER_CHUNK_ID,
+    MountedArchive, VfsError, XRayArchive, compute_crc32,
 };
-pub use lzhuf::{compress_lzhuf, decompress_lzhuf, decompress_lzhuf_with_limit, LzhufError};
-pub use lzo::{compress_lzo1x, decompress_lzo1x, LzoError};
+pub use lzhuf::{LzhufError, compress_lzhuf, decompress_lzhuf, decompress_lzhuf_with_limit};
+pub use lzo::{LzoError, compress_lzo1x, decompress_lzo1x};
 pub use mmap::MappedFile;
-pub use vfs::{normalize_virtual_path, normalize_virtual_prefix, VfsSource, VirtualFileSystem};
 pub use mod_manager::{
-    anomaly_default_mod_matrix, mount_game_with_mods, CompatRow, CompatStatus, ModCategory,
-    ModEntry, ModManager,
+    CompatRow, CompatStatus, ModCategory, ModEntry, ModManager, anomaly_default_mod_matrix,
+    mount_game_with_mods,
 };
+pub use vfs::{VfsSource, VirtualFileSystem, normalize_virtual_path, normalize_virtual_prefix};

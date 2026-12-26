@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Number of independent hash shards to eliminate lock contention under concurrent load.
 const SHARD_COUNT: usize = 64;
@@ -49,7 +49,11 @@ impl StringInterner {
     /// Create a new concurrent interner with pre-allocated shards.
     pub fn new() -> Self {
         Self {
-            shards: std::array::from_fn(|_| RwLock::new(Shard { table: HashMap::new() })),
+            shards: std::array::from_fn(|_| {
+                RwLock::new(Shard {
+                    table: HashMap::new(),
+                })
+            }),
             symbols: RwLock::new(vec![String::new()]), // index 0 reserved for Symbol::NULL
             counter: AtomicU32::new(1),
         }
@@ -78,14 +82,18 @@ impl StringInterner {
 
         // Fast path: optimistic read lock
         {
-            let shard = self.shards[shard_idx].read().unwrap_or_else(|error| error.into_inner());
+            let shard = self.shards[shard_idx]
+                .read()
+                .unwrap_or_else(|error| error.into_inner());
             if let Some(&sym) = shard.table.get(text) {
                 return sym;
             }
         }
 
         // Slow path: write lock
-        let mut shard = self.shards[shard_idx].write().unwrap_or_else(|error| error.into_inner());
+        let mut shard = self.shards[shard_idx]
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if let Some(&sym) = shard.table.get(text) {
             return sym;
         }
@@ -94,7 +102,10 @@ impl StringInterner {
         // Allocating first via the atomic counter allowed threads on different shards
         // to acquire this lock out of order, permanently creating gaps in the symbol table.
         let owned = text.to_string();
-        let mut sym_vec = self.symbols.write().unwrap_or_else(|error| error.into_inner());
+        let mut sym_vec = self
+            .symbols
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         let index = self.counter.load(Ordering::Relaxed);
         let Some(next_index) = index.checked_add(1) else {
             return Symbol::NULL;
@@ -117,7 +128,10 @@ impl StringInterner {
             return Some(String::new());
         }
         let index = (sym.0 & 0x0000_0000_FFFF_FFFF) as usize;
-        let sym_vec = self.symbols.read().unwrap_or_else(|error| error.into_inner());
+        let sym_vec = self
+            .symbols
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         let value = sym_vec.get(index)?;
         let expected_hash = Self::hash_str(value) & 0xFFFF_FFFF_0000_0000;
         (sym.0 & 0xFFFF_FFFF_0000_0000 == expected_hash).then(|| value.clone())
@@ -193,7 +207,10 @@ mod tests {
                     let unique_key = format!("thread_{}_section_{}", thread_id, i);
                     let sym = interner_clone.intern(&unique_key);
                     assert!(!sym.is_null());
-                    assert_eq!(interner_clone.resolve(sym).as_deref(), Some(unique_key.as_str()));
+                    assert_eq!(
+                        interner_clone.resolve(sym).as_deref(),
+                        Some(unique_key.as_str())
+                    );
                 }
             }));
         }

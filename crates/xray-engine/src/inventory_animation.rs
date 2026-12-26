@@ -157,7 +157,6 @@ impl BackpackSequence {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::checked_elapsed;

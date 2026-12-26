@@ -4,11 +4,11 @@
 //! without any vertex or index buffer allocations, providing Uncharted 2 / ACES / Reinhard tonemapping,
 //! exposure control, gamma correction, radial vignette, and bloom composition.
 
-use windows::core::{Error, Result as WinResult, HRESULT};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 pub use xray_formats::postprocess::{
@@ -269,7 +269,9 @@ impl PostprocessRenderer {
         width: u32,
         height: u32,
     ) {
-        if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 { return; }
+        if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 {
+            return;
+        }
         unsafe {
             cmd.SetPipelineState(&self.pso);
             cmd.SetGraphicsRootSignature(&self.root);
@@ -284,13 +286,17 @@ impl PostprocessRenderer {
             );
 
             cmd.SetGraphicsRoot32BitConstants(
-                1, (std::mem::size_of::<TonemapGpuParams>() / 4) as u32,
-                std::ptr::from_ref(tonemap).cast(), 0,
+                1,
+                (std::mem::size_of::<TonemapGpuParams>() / 4) as u32,
+                std::ptr::from_ref(tonemap).cast(),
+                0,
             );
 
             cmd.SetGraphicsRoot32BitConstants(
-                2, (std::mem::size_of::<ImageCorrectionGpuParams>() / 4) as u32,
-                std::ptr::from_ref(img_correct).cast(), 0,
+                2,
+                (std::mem::size_of::<ImageCorrectionGpuParams>() / 4) as u32,
+                std::ptr::from_ref(img_correct).cast(),
+                0,
             );
 
             // Param 3: Bindless texture table
@@ -351,5 +357,4 @@ impl PostprocessManager {
             bloom_adapt: BloomAdaptState::default(),
         }
     }
-
 }

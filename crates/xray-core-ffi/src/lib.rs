@@ -111,14 +111,19 @@ impl HandleRegistry {
     }
 }
 
-static REGISTRY: LazyLock<RwLock<HandleRegistry>> = LazyLock::new(|| RwLock::new(HandleRegistry::new()));
+static REGISTRY: LazyLock<RwLock<HandleRegistry>> =
+    LazyLock::new(|| RwLock::new(HandleRegistry::new()));
 
 fn registry_read() -> RwLockReadGuard<'static, HandleRegistry> {
-    REGISTRY.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    REGISTRY
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn registry_write() -> RwLockWriteGuard<'static, HandleRegistry> {
-    REGISTRY.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+    REGISTRY
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Open and parse an LTX configuration string in memory.
@@ -428,8 +433,8 @@ mod tests {
         });
         assert_ne!(next, XR_INVALID_HANDLE);
         assert_ne!(next, handle);
-        assert_eq!(registry.get(handle), None);
-        assert_eq!(registry.get(next).is_some(), true);
+        assert!(registry.get(handle).is_none());
+        assert!(registry.get(next).is_some());
     }
 
     #[test]
@@ -491,7 +496,10 @@ mod tests {
             // Open h2 - reuses slot index with advanced generation counter
             let h2 = xr_config_open_memory(ltx2.as_ptr(), ltx2.as_bytes().len(), &mut status);
             assert_ne!(h2, XR_INVALID_HANDLE);
-            assert_ne!(h1, h2, "Slot generation must ensure h1 != h2 despite same slot");
+            assert_ne!(
+                h1, h2,
+                "Slot generation must ensure h1 != h2 despite same slot"
+            );
 
             let sec2 = CString::new("doc2").unwrap();
             let key = CString::new("id").unwrap();
@@ -499,7 +507,10 @@ mod tests {
 
             // Using stale h1 against the reused slot MUST fail with fallback / invalid handle
             let sec1 = CString::new("doc1").unwrap();
-            assert_eq!(xr_config_read_int(h1, sec1.as_ptr(), key.as_ptr(), -99), -99);
+            assert_eq!(
+                xr_config_read_int(h1, sec1.as_ptr(), key.as_ptr(), -99),
+                -99
+            );
 
             assert_eq!(xr_config_free(h2), XrStatus::Success as i32);
         }
@@ -532,24 +543,31 @@ mod tests {
             let key = CString::new("name").unwrap();
 
             // 1. Null buffer pointer
-            let ret_null = xr_config_read_string_buf(h, sec.as_ptr(), key.as_ptr(), ptr::null_mut(), 64);
+            let ret_null =
+                xr_config_read_string_buf(h, sec.as_ptr(), key.as_ptr(), ptr::null_mut(), 64);
             assert_eq!(ret_null, XrStatus::InvalidParam as i32);
 
             // 2. Zero capacity
             let mut dummy = [0 as c_char; 8];
-            let ret_zero = xr_config_read_string_buf(h, sec.as_ptr(), key.as_ptr(), dummy.as_mut_ptr(), 0);
+            let ret_zero =
+                xr_config_read_string_buf(h, sec.as_ptr(), key.as_ptr(), dummy.as_mut_ptr(), 0);
             assert_eq!(ret_zero, XrStatus::InvalidParam as i32);
 
             // 3. Undersized buffer ("Pripyat" is 7 bytes, buffer size 7 cannot fit null terminator)
             let mut small_buf = [0 as c_char; 7];
-            let ret_small = xr_config_read_string_buf(h, sec.as_ptr(), key.as_ptr(), small_buf.as_mut_ptr(), 7);
+            let ret_small =
+                xr_config_read_string_buf(h, sec.as_ptr(), key.as_ptr(), small_buf.as_mut_ptr(), 7);
             assert_eq!(ret_small, XrStatus::BufferTooSmall as i32);
 
             // 4. Exact-fit buffer ("Pripyat" is 7 bytes + 1 null terminator = 8 bytes)
             let mut exact_buf = [0 as c_char; 8];
-            let ret_exact = xr_config_read_string_buf(h, sec.as_ptr(), key.as_ptr(), exact_buf.as_mut_ptr(), 8);
+            let ret_exact =
+                xr_config_read_string_buf(h, sec.as_ptr(), key.as_ptr(), exact_buf.as_mut_ptr(), 8);
             assert_eq!(ret_exact, 7);
-            assert_eq!(CStr::from_ptr(exact_buf.as_ptr()).to_str().unwrap(), "Pripyat");
+            assert_eq!(
+                CStr::from_ptr(exact_buf.as_ptr()).to_str().unwrap(),
+                "Pripyat"
+            );
 
             xr_config_free(h);
         }
@@ -580,9 +598,7 @@ mod tests {
             });
 
             // Concurrently free handle
-            let destroyer = thread::spawn(move || {
-                xr_config_free(h)
-            });
+            let destroyer = thread::spawn(move || xr_config_free(h));
 
             let _ = destroyer.join().unwrap();
             let sum = reader.join().unwrap();

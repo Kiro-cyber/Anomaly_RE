@@ -6,11 +6,11 @@
 //! and hardware alpha / additive blending.
 
 use std::mem::ManuallyDrop;
-use windows::core::{Result as WinResult, Error, HRESULT};
-use windows::Win32::Graphics::Direct3D12::*;
-use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
@@ -48,8 +48,15 @@ pub fn valid_particle_instances(instances: &[GpuParticleInstance]) -> bool {
     instances.iter().all(|particle| {
         particle.position.iter().all(|value| value.is_finite())
             && particle.rotation.is_finite()
-            && particle.size.iter().all(|value| value.is_finite() && *value >= 0.0)
-            && particle.uv_min.iter().chain(particle.uv_max.iter()).all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            && particle
+                .size
+                .iter()
+                .all(|value| value.is_finite() && *value >= 0.0)
+            && particle
+                .uv_min
+                .iter()
+                .chain(particle.uv_max.iter())
+                .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
             && (0..2).all(|axis| particle.uv_min[axis] <= particle.uv_max[axis])
             && particle.color.iter().all(|value| value.is_finite())
             && particle.blend_mode <= 1
@@ -98,7 +105,6 @@ mod validation_tests {
         assert!(!valid_particle_instances(&[invalid]));
     }
 }
-
 
 impl Default for GpuParticleInstance {
     fn default() -> Self {
@@ -189,24 +195,40 @@ impl ParticleSystemRenderer {
 
         let root: ID3D12RootSignature = unsafe {
             let mut blob = None;
-            D3D12SerializeRootSignature(&root_desc, D3D_ROOT_SIGNATURE_VERSION_1_0, &mut blob, None)?;
+            D3D12SerializeRootSignature(
+                &root_desc,
+                D3D_ROOT_SIGNATURE_VERSION_1_0,
+                &mut blob,
+                None,
+            )?;
             let blob = blob.ok_or_else(failure)?;
             device.CreateRootSignature(
                 0,
-                std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()),
+                std::slice::from_raw_parts(
+                    blob.GetBufferPointer().cast::<u8>(),
+                    blob.GetBufferSize(),
+                ),
             )?
         };
 
         let source = include_str!("../shaders/particle.hlsl");
         let compiler = ShaderCompiler::new().map_err(|_| failure())?;
         let vs = compiler
-            .compile(&ShaderCompileRequest::new(source, "vs_particle", ShaderTarget::Vertex6_0))
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "vs_particle",
+                ShaderTarget::Vertex6_0,
+            ))
             .map_err(|e| {
                 eprintln!("[ParticleSystemRenderer] vs compile failed: {:?}", e);
                 failure()
             })?;
         let ps = compiler
-            .compile(&ShaderCompileRequest::new(source, "ps_particle", ShaderTarget::Pixel6_0))
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "ps_particle",
+                ShaderTarget::Pixel6_0,
+            ))
             .map_err(|e| {
                 eprintln!("[ParticleSystemRenderer] ps compile failed: {:?}", e);
                 failure()
@@ -245,7 +267,10 @@ impl ParticleSystemRenderer {
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.NumRenderTargets = 1;
         desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
-        desc.SampleDesc = DXGI_SAMPLE_DESC { Count: 1, Quality: 0 };
+        desc.SampleDesc = DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        };
 
         // 1. Alpha Blend PSO
         let mut alpha_desc = desc.clone();
@@ -307,7 +332,14 @@ impl ParticleSystemRenderer {
         width: u32,
         height: u32,
     ) {
-        if instance_count == 0 || width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 || camera_gpu_va == 0 || particle_buffer_gpu_va == 0 {
+        if instance_count == 0
+            || width == 0
+            || height == 0
+            || width > i32::MAX as u32
+            || height > i32::MAX as u32
+            || camera_gpu_va == 0
+            || particle_buffer_gpu_va == 0
+        {
             return;
         }
 
@@ -322,7 +354,10 @@ impl ParticleSystemRenderer {
             cmd.SetGraphicsRootSignature(&self.root);
             cmd.SetDescriptorHeaps(&[Some(bindless_heap.clone())]);
             cmd.SetGraphicsRootConstantBufferView(0, camera_gpu_va);
-            cmd.SetGraphicsRootDescriptorTable(1, bindless_heap.GetGPUDescriptorHandleForHeapStart());
+            cmd.SetGraphicsRootDescriptorTable(
+                1,
+                bindless_heap.GetGPUDescriptorHandleForHeapStart(),
+            );
             cmd.SetGraphicsRootShaderResourceView(2, particle_buffer_gpu_va);
 
             cmd.RSSetViewports(&[D3D12_VIEWPORT {
@@ -339,7 +374,9 @@ impl ParticleSystemRenderer {
                 bottom: height as i32,
             }]);
 
-            let dsv_ptr = dsv.as_ref().map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
+            let dsv_ptr = dsv
+                .as_ref()
+                .map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
             cmd.OMSetRenderTargets(1, Some(&rtv), false, dsv_ptr);
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 

@@ -685,8 +685,12 @@ mod tests {
         let mut payload = Vec::new();
         for idx in 0..250 {
             payload.extend_from_slice(
-                format!("[section_{}]\ntexture = wpn\\wpn_ak74\nvalue = {}\n", idx, idx * 7)
-                    .as_bytes(),
+                format!(
+                    "[section_{}]\ntexture = wpn\\wpn_ak74\nvalue = {}\n",
+                    idx,
+                    idx * 7
+                )
+                .as_bytes(),
             );
         }
         let compressed = compress_lzhuf(&payload);

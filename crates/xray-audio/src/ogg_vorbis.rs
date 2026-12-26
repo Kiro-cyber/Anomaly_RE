@@ -19,12 +19,15 @@ use std::fmt;
 use std::sync::Arc;
 
 use xray_formats::sound_env::OggXRayParams;
-use xray_vfs::{normalize_virtual_path, VfsError, VirtualFileSystem};
+use xray_vfs::{VfsError, VirtualFileSystem, normalize_virtual_path};
 
 use crate::mixer::SoundClip;
 
 fn ensure_ogg_extension(trimmed: &str) -> String {
-    if trimmed.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("ogg")) {
+    if trimmed
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("ogg"))
+    {
         trimmed.to_string()
     } else {
         format!("{trimmed}.ogg")
@@ -102,7 +105,10 @@ impl DecodedOggAudio {
 
 /// Resolve an X-Ray sound reference (`"weapons\\ak74_shot"`, `"sounds\\ambient\\wind.ogg"`,
 /// or `"$game_sounds$/..."`) to a VFS virtual path present inside `vfs`.
-pub fn resolve_sound_vpath(vfs: &VirtualFileSystem, sound_name_or_path: &str) -> Result<String, OggVorbisError> {
+pub fn resolve_sound_vpath(
+    vfs: &VirtualFileSystem,
+    sound_name_or_path: &str,
+) -> Result<String, OggVorbisError> {
     let trimmed = sound_name_or_path.trim();
     if trimmed.is_empty() {
         return Err(OggVorbisError::InvalidContainer("empty sound path"));
@@ -250,25 +256,37 @@ impl OggDemuxer {
                 return Ok(());
             }
             if self.cursor + 27 > self.data.len() {
-                return Err(OggVorbisError::InvalidContainer("truncated OggS page header"));
+                return Err(OggVorbisError::InvalidContainer(
+                    "truncated OggS page header",
+                ));
             }
             if &self.data[self.cursor..self.cursor + 4] != b"OggS" {
                 return Err(OggVorbisError::InvalidContainer("expected OggS page magic"));
             }
             let version = self.data[self.cursor + 4];
             if version != 0 {
-                return Err(OggVorbisError::InvalidContainer("unsupported Ogg page version"));
+                return Err(OggVorbisError::InvalidContainer(
+                    "unsupported Ogg page version",
+                ));
             }
             let header_type = self.data[self.cursor + 5];
-            let granule =
-                i64::from_le_bytes(self.data[self.cursor + 6..self.cursor + 14].try_into().unwrap());
-            let serial =
-                u32::from_le_bytes(self.data[self.cursor + 14..self.cursor + 18].try_into().unwrap());
+            let granule = i64::from_le_bytes(
+                self.data[self.cursor + 6..self.cursor + 14]
+                    .try_into()
+                    .unwrap(),
+            );
+            let serial = u32::from_le_bytes(
+                self.data[self.cursor + 14..self.cursor + 18]
+                    .try_into()
+                    .unwrap(),
+            );
             let page_segments = usize::from(self.data[self.cursor + 26]);
             let seg_start = self.cursor + 27;
             let seg_end = seg_start + page_segments;
             if seg_end > self.data.len() {
-                return Err(OggVorbisError::InvalidContainer("truncated Ogg segment table"));
+                return Err(OggVorbisError::InvalidContainer(
+                    "truncated Ogg segment table",
+                ));
             }
             let payload_len: usize = self.data[seg_start..seg_end]
                 .iter()
@@ -277,7 +295,9 @@ impl OggDemuxer {
             let payload_start = seg_end;
             let payload_end = payload_start + payload_len;
             if payload_end > self.data.len() {
-                return Err(OggVorbisError::InvalidContainer("truncated Ogg page payload"));
+                return Err(OggVorbisError::InvalidContainer(
+                    "truncated Ogg page payload",
+                ));
             }
 
             let target = *self.target_serial.get_or_insert(serial);
@@ -406,7 +426,8 @@ impl<'a> BitReader<'a> {
     }
 
     fn read_bit_hdr(&mut self, err: &'static str) -> Result<u32, OggVorbisError> {
-        self.read_bit_opt().ok_or(OggVorbisError::InvalidHeader(err))
+        self.read_bit_opt()
+            .ok_or(OggVorbisError::InvalidHeader(err))
     }
 
     fn read_bits_hdr(&mut self, count: u32, err: &'static str) -> Result<u32, OggVorbisError> {
@@ -416,10 +437,14 @@ impl<'a> BitReader<'a> {
 
     fn read_u32_aligned_bytes(&mut self) -> Result<u32, OggVorbisError> {
         if self.bit_pos != 0 {
-            return Err(OggVorbisError::InvalidHeader("expected byte alignment in comment header"));
+            return Err(OggVorbisError::InvalidHeader(
+                "expected byte alignment in comment header",
+            ));
         }
         if self.byte_pos + 4 > self.data.len() {
-            return Err(OggVorbisError::InvalidHeader("unexpected EOF in comment header"));
+            return Err(OggVorbisError::InvalidHeader(
+                "unexpected EOF in comment header",
+            ));
         }
         let val = u32::from_le_bytes(
             self.data[self.byte_pos..self.byte_pos + 4]
@@ -432,10 +457,14 @@ impl<'a> BitReader<'a> {
 
     fn read_bytes(&mut self, len: usize) -> Result<Vec<u8>, OggVorbisError> {
         if self.bit_pos != 0 {
-            return Err(OggVorbisError::InvalidHeader("expected byte alignment for byte slice"));
+            return Err(OggVorbisError::InvalidHeader(
+                "expected byte alignment for byte slice",
+            ));
         }
         if self.byte_pos.saturating_add(len) > self.data.len() {
-            return Err(OggVorbisError::InvalidHeader("unexpected EOF reading byte slice"));
+            return Err(OggVorbisError::InvalidHeader(
+                "unexpected EOF reading byte slice",
+            ));
         }
         let slice = self.data[self.byte_pos..self.byte_pos + len].to_vec();
         self.byte_pos += len;
@@ -456,9 +485,12 @@ fn float32_unpack(x: u32) -> f32 {
 
 fn checked_vq_table_len(entries: usize, dimensions: usize) -> Result<usize, OggVorbisError> {
     if entries == 0 || dimensions == 0 {
-        return Err(OggVorbisError::InvalidCodebook("VQ dimensions and entries must be non-zero"));
+        return Err(OggVorbisError::InvalidCodebook(
+            "VQ dimensions and entries must be non-zero",
+        ));
     }
-    let table_len = entries.checked_mul(dimensions)
+    let table_len = entries
+        .checked_mul(dimensions)
         .ok_or(OggVorbisError::InvalidCodebook("VQ table size overflow"))?;
     if table_len > 4_000_000 {
         return Err(OggVorbisError::InvalidCodebook("excessive VQ table size"));
@@ -471,7 +503,10 @@ fn lookup1_values(entries: usize, dimensions: usize) -> usize {
         return 0;
     }
     let mut r = ((entries as f64).powf(1.0 / dimensions as f64)).floor() as usize;
-    while (r + 1).checked_pow(dimensions as u32).is_some_and(|p| p <= entries) {
+    while (r + 1)
+        .checked_pow(dimensions as u32)
+        .is_some_and(|p| p <= entries)
+    {
         r += 1;
     }
     while r.checked_pow(dimensions as u32).is_none_or(|p| p > entries) {
@@ -507,18 +542,20 @@ impl Codebook {
             .read_bits_opt(24)
             .ok_or(OggVorbisError::InvalidCodebook("truncated codebook sync"))?;
         if sync != 0x564342 {
-            return Err(OggVorbisError::InvalidCodebook("invalid codebook sync pattern"));
+            return Err(OggVorbisError::InvalidCodebook(
+                "invalid codebook sync pattern",
+            ));
         }
-        let dimensions = br
-            .read_bits_opt(16)
-            .ok_or(OggVorbisError::InvalidCodebook("truncated codebook dimensions"))?
-            as usize;
-        let entries = br
-            .read_bits_opt(24)
-            .ok_or(OggVorbisError::InvalidCodebook("truncated codebook entries"))?
-            as usize;
+        let dimensions = br.read_bits_opt(16).ok_or(OggVorbisError::InvalidCodebook(
+            "truncated codebook dimensions",
+        ))? as usize;
+        let entries = br.read_bits_opt(24).ok_or(OggVorbisError::InvalidCodebook(
+            "truncated codebook entries",
+        ))? as usize;
         if entries > 2_000_000 {
-            return Err(OggVorbisError::InvalidCodebook("excessive codebook entries"));
+            return Err(OggVorbisError::InvalidCodebook(
+                "excessive codebook entries",
+            ));
         }
 
         let ordered = br
@@ -558,15 +595,20 @@ impl Codebook {
                 + 1;
             while current_entry < entries {
                 let remaining = (entries - current_entry) as u32;
-                let number = br
-                    .read_bits_opt(ilog(remaining))
-                    .ok_or(OggVorbisError::InvalidCodebook("truncated ordered run count"))?
-                    as usize;
+                let number =
+                    br.read_bits_opt(ilog(remaining))
+                        .ok_or(OggVorbisError::InvalidCodebook(
+                            "truncated ordered run count",
+                        ))? as usize;
                 if current_entry + number > entries {
-                    return Err(OggVorbisError::InvalidCodebook("ordered run exceeds entries"));
+                    return Err(OggVorbisError::InvalidCodebook(
+                        "ordered run exceeds entries",
+                    ));
                 }
                 if current_length > 32 && number > 0 {
-                    return Err(OggVorbisError::InvalidCodebook("codeword length exceeds 32"));
+                    return Err(OggVorbisError::InvalidCodebook(
+                        "codeword length exceeds 32",
+                    ));
                 }
                 for l in &mut lengths[current_entry..current_entry + number] {
                     *l = current_length;
@@ -583,13 +625,14 @@ impl Codebook {
             .ok_or(OggVorbisError::InvalidCodebook("truncated VQ lookup_type"))?;
         let mut vq_table = Vec::new();
         if lookup_type > 2 {
-            return Err(OggVorbisError::InvalidCodebook("unsupported VQ lookup_type > 2"));
+            return Err(OggVorbisError::InvalidCodebook(
+                "unsupported VQ lookup_type > 2",
+            ));
         }
         if lookup_type == 1 || lookup_type == 2 {
-            let minimum_value = float32_unpack(
-                br.read_bits_opt(32)
-                    .ok_or(OggVorbisError::InvalidCodebook("truncated VQ minimum_value"))?,
-            );
+            let minimum_value = float32_unpack(br.read_bits_opt(32).ok_or(
+                OggVorbisError::InvalidCodebook("truncated VQ minimum_value"),
+            )?);
             let delta_value = float32_unpack(
                 br.read_bits_opt(32)
                     .ok_or(OggVorbisError::InvalidCodebook("truncated VQ delta_value"))?,
@@ -613,7 +656,9 @@ impl Codebook {
                 table_len
             };
             if lookup_values > table_len {
-                return Err(OggVorbisError::InvalidCodebook("VQ lookup count exceeds table size"));
+                return Err(OggVorbisError::InvalidCodebook(
+                    "VQ lookup count exceeds table size",
+                ));
             }
             let mut multiplicands = Vec::with_capacity(lookup_values);
             for _ in 0..lookup_values {
@@ -696,7 +741,9 @@ impl Codebook {
 
 /// Build the Vorbis I canonical Huffman binary tree (`marker[len]` prefix allocation).
 /// Returns `(nodes, single_entry)`.
-fn build_vorbis_huffman_tree(lengths: &[u8]) -> Result<(Vec<HuffNode>, Option<usize>), OggVorbisError> {
+fn build_vorbis_huffman_tree(
+    lengths: &[u8],
+) -> Result<(Vec<HuffNode>, Option<usize>), OggVorbisError> {
     let used_count = lengths.iter().filter(|&&l| l > 0).count();
     if used_count == 0 {
         return Ok((Vec::new(), Some(0)));
@@ -731,10 +778,14 @@ fn build_vorbis_huffman_tree(lengths: &[u8]) -> Result<(Vec<HuffNode>, Option<us
             continue;
         }
         if len > 32 {
-            return Err(OggVorbisError::InvalidCodebook("codeword length exceeds 32"));
+            return Err(OggVorbisError::InvalidCodebook(
+                "codeword length exceeds 32",
+            ));
         }
         if !insert_codeword_recursive(&mut nodes, 0, len, entry_idx)? {
-            return Err(OggVorbisError::InvalidCodebook("oversubscribed Huffman tree"));
+            return Err(OggVorbisError::InvalidCodebook(
+                "oversubscribed Huffman tree",
+            ));
         }
     }
 
@@ -762,7 +813,9 @@ fn insert_codeword_recursive(
         if ch == HUFF_EMPTY {
             let new_idx = nodes.len();
             if new_idx > 262_144 {
-                return Err(OggVorbisError::InvalidCodebook("Huffman tree node limit exceeded"));
+                return Err(OggVorbisError::InvalidCodebook(
+                    "Huffman tree node limit exceeded",
+                ));
             }
             nodes.push(HuffNode {
                 child: [HUFF_EMPTY, HUFF_EMPTY],
@@ -903,20 +956,18 @@ impl Floor {
                     .read_bits_opt(16)
                     .ok_or(OggVorbisError::InvalidFloor("truncated floor0 rate"))?
                     as f64;
-                let bark_map_size = br
-                    .read_bits_opt(16)
-                    .ok_or(OggVorbisError::InvalidFloor("truncated floor0 bark_map_size"))?
-                    as usize;
-                let amplitude_bits = br
-                    .read_bits_opt(6)
-                    .ok_or(OggVorbisError::InvalidFloor("truncated floor0 amplitude_bits"))?;
-                let amplitude_offset = br
-                    .read_bits_opt(8)
-                    .ok_or(OggVorbisError::InvalidFloor("truncated floor0 amplitude_offset"))?;
-                let number_of_books = br
-                    .read_bits_opt(4)
-                    .ok_or(OggVorbisError::InvalidFloor("truncated floor0 number_of_books"))?
-                    as usize
+                let bark_map_size = br.read_bits_opt(16).ok_or(OggVorbisError::InvalidFloor(
+                    "truncated floor0 bark_map_size",
+                ))? as usize;
+                let amplitude_bits = br.read_bits_opt(6).ok_or(OggVorbisError::InvalidFloor(
+                    "truncated floor0 amplitude_bits",
+                ))?;
+                let amplitude_offset = br.read_bits_opt(8).ok_or(OggVorbisError::InvalidFloor(
+                    "truncated floor0 amplitude_offset",
+                ))?;
+                let number_of_books = br.read_bits_opt(4).ok_or(OggVorbisError::InvalidFloor(
+                    "truncated floor0 number_of_books",
+                ))? as usize
                     + 1;
                 let mut books = Vec::with_capacity(number_of_books);
                 for _ in 0..number_of_books {
@@ -925,7 +976,9 @@ impl Floor {
                         .ok_or(OggVorbisError::InvalidFloor("truncated floor0 book"))?
                         as usize;
                     if b >= num_books {
-                        return Err(OggVorbisError::InvalidFloor("floor0 book index out of range"));
+                        return Err(OggVorbisError::InvalidFloor(
+                            "floor0 book index out of range",
+                        ));
                     }
                     books.push(b);
                 }
@@ -946,10 +999,9 @@ impl Floor {
                 let mut partition_classes = Vec::with_capacity(partitions);
                 let mut max_class = None::<usize>;
                 for _ in 0..partitions {
-                    let c = br
-                        .read_bits_opt(4)
-                        .ok_or(OggVorbisError::InvalidFloor("truncated floor1 partition class"))?
-                        as usize;
+                    let c = br.read_bits_opt(4).ok_or(OggVorbisError::InvalidFloor(
+                        "truncated floor1 partition class",
+                    ))? as usize;
                     max_class = Some(max_class.map_or(c, |m| m.max(c)));
                     partition_classes.push(c);
                 }
@@ -970,7 +1022,9 @@ impl Floor {
                             .ok_or(OggVorbisError::InvalidFloor("truncated floor1 masterbook"))?
                             as usize;
                         if mb >= num_books {
-                            return Err(OggVorbisError::InvalidFloor("floor1 masterbook out of range"));
+                            return Err(OggVorbisError::InvalidFloor(
+                                "floor1 masterbook out of range",
+                            ));
                         }
                         mb
                     } else {
@@ -979,13 +1033,14 @@ impl Floor {
                     let sub_count = 1usize << subclasses;
                     let mut subclass_books = Vec::with_capacity(sub_count);
                     for _ in 0..sub_count {
-                        let raw = br
-                            .read_bits_opt(8)
-                            .ok_or(OggVorbisError::InvalidFloor("truncated floor1 subclass book"))?
-                            as i32
+                        let raw = br.read_bits_opt(8).ok_or(OggVorbisError::InvalidFloor(
+                            "truncated floor1 subclass book",
+                        ))? as i32
                             - 1;
                         if raw >= num_books as i32 {
-                            return Err(OggVorbisError::InvalidFloor("floor1 subclass book out of range"));
+                            return Err(OggVorbisError::InvalidFloor(
+                                "floor1 subclass book out of range",
+                            ));
                         }
                         subclass_books.push(raw);
                     }
@@ -1112,8 +1167,7 @@ impl Floor0 {
         coeffs.truncate(self.order);
 
         let amp_max = ((1u64 << self.amplitude_bits).saturating_sub(1)).max(1) as f64;
-        let db_linear =
-            amplitude as f64 * (self.amplitude_offset as f64 / amp_max);
+        let db_linear = amplitude as f64 * (self.amplitude_offset as f64 / amp_max);
         let foobar_max = bark(0.5 * self.rate) / self.bark_map_size as f64;
 
         for (i, out_slot) in out_floor.iter_mut().enumerate().take(half_n) {
@@ -1191,11 +1245,7 @@ fn render_point(x0: i32, y0: i32, x1: i32, y1: i32, x: i32) -> i32 {
     let ady = dy.abs();
     let err = ady * (x - x0);
     let off = err / adx;
-    if dy < 0 {
-        y0 - off
-    } else {
-        y0 + off
-    }
+    if dy < 0 { y0 - off } else { y0 + off }
 }
 
 #[inline]
@@ -1374,7 +1424,9 @@ impl Residue {
             .ok_or(OggVorbisError::InvalidResidue("truncated residue_type"))?
             as u16;
         if residue_type > 2 {
-            return Err(OggVorbisError::InvalidResidue("unsupported residue_type > 2"));
+            return Err(OggVorbisError::InvalidResidue(
+                "unsupported residue_type > 2",
+            ));
         }
         let begin = br
             .read_bits_opt(24)
@@ -1394,12 +1446,13 @@ impl Residue {
             .ok_or(OggVorbisError::InvalidResidue("truncated classifications"))?
             as usize
             + 1;
-        let classbook = br
-            .read_bits_opt(8)
-            .ok_or(OggVorbisError::InvalidResidue("truncated classbook"))?
-            as usize;
+        let classbook =
+            br.read_bits_opt(8)
+                .ok_or(OggVorbisError::InvalidResidue("truncated classbook"))? as usize;
         if classbook >= num_books {
-            return Err(OggVorbisError::InvalidResidue("residue classbook out of range"));
+            return Err(OggVorbisError::InvalidResidue(
+                "residue classbook out of range",
+            ));
         }
 
         let mut cascade = Vec::with_capacity(classifications);
@@ -1608,7 +1661,9 @@ impl Mapping {
             .read_bits_opt(16)
             .ok_or(OggVorbisError::InvalidMapping("truncated mapping_type"))?;
         if mapping_type != 0 {
-            return Err(OggVorbisError::InvalidMapping("unsupported mapping_type != 0"));
+            return Err(OggVorbisError::InvalidMapping(
+                "unsupported mapping_type != 0",
+            ));
         }
 
         let submap_flag = br
@@ -1646,7 +1701,9 @@ impl Mapping {
                     .ok_or(OggVorbisError::InvalidMapping("truncated coupling ang"))?
                     as usize;
                 if mag == ang || mag >= channels || ang >= channels {
-                    return Err(OggVorbisError::InvalidMapping("invalid channel coupling pair"));
+                    return Err(OggVorbisError::InvalidMapping(
+                        "invalid channel coupling pair",
+                    ));
                 }
                 coupling_steps.push((mag, ang));
             }
@@ -1656,7 +1713,9 @@ impl Mapping {
             .read_bits_opt(2)
             .ok_or(OggVorbisError::InvalidMapping("truncated reserved field"))?;
         if reserved != 0 {
-            return Err(OggVorbisError::InvalidMapping("non-zero reserved mapping bits"));
+            return Err(OggVorbisError::InvalidMapping(
+                "non-zero reserved mapping bits",
+            ));
         }
 
         let mut mux = vec![0usize; channels];
@@ -1687,7 +1746,9 @@ impl Mapping {
                 .ok_or(OggVorbisError::InvalidMapping("truncated submap residue"))?
                 as usize;
             if floor_idx >= num_floors || res_idx >= num_residues {
-                return Err(OggVorbisError::InvalidMapping("submap floor or residue index out of range"));
+                return Err(OggVorbisError::InvalidMapping(
+                    "submap floor or residue index out of range",
+                ));
             }
             submaps.push((floor_idx, res_idx));
         }
@@ -1855,14 +1916,14 @@ impl VorbisStreamDecoder {
     pub fn from_owned_bytes(bytes: Vec<u8>) -> Result<Self, OggVorbisError> {
         let mut demuxer = OggDemuxer::new(bytes);
 
-        let pkt0 = demuxer
-            .next_packet()?
-            .ok_or(OggVorbisError::InvalidHeader("missing Vorbis identification packet"))?;
+        let pkt0 = demuxer.next_packet()?.ok_or(OggVorbisError::InvalidHeader(
+            "missing Vorbis identification packet",
+        ))?;
         let (channels, sample_rate, blocksize_0, blocksize_1) = parse_id_packet(&pkt0.bytes)?;
 
-        let pkt1 = demuxer
-            .next_packet()?
-            .ok_or(OggVorbisError::InvalidHeader("missing Vorbis comment packet"))?;
+        let pkt1 = demuxer.next_packet()?.ok_or(OggVorbisError::InvalidHeader(
+            "missing Vorbis comment packet",
+        ))?;
         let (vendor, comments, xray_params) = parse_comment_packet(&pkt1.bytes)?;
 
         let pkt2 = demuxer
@@ -1948,7 +2009,9 @@ impl VorbisStreamDecoder {
             return Ok(true);
         };
         if packet_type != 0 {
-            return Err(OggVorbisError::InvalidPacket("non-audio packet inside audio section"));
+            return Err(OggVorbisError::InvalidPacket(
+                "non-audio packet inside audio section",
+            ));
         }
 
         let mode_bits = ilog((self.modes.len() as u32).saturating_sub(1));
@@ -1958,7 +2021,9 @@ impl VorbisStreamDecoder {
         let mode = *self
             .modes
             .get(mode_idx as usize)
-            .ok_or(OggVorbisError::InvalidPacket("audio mode index out of range"))?;
+            .ok_or(OggVorbisError::InvalidPacket(
+                "audio mode index out of range",
+            ))?;
 
         let n = if mode.blockflag {
             self.blocksize_1
@@ -2014,7 +2079,8 @@ impl VorbisStreamDecoder {
             }
             // Extract mutable borrows per submap channel
             let mut sub_vecs = vec![vec![0.0f32; half_n]; ch_indices.len()];
-            let mut slices: Vec<&mut [f32]> = sub_vecs.iter_mut().map(|v| v.as_mut_slice()).collect();
+            let mut slices: Vec<&mut [f32]> =
+                sub_vecs.iter_mut().map(|v| v.as_mut_slice()).collect();
             self.residues[residue_idx].decode(
                 &mut br,
                 &self.codebooks,
@@ -2036,7 +2102,10 @@ impl VorbisStreamDecoder {
                 let (lo, hi) = spectra.split_at_mut(mag);
                 (&mut hi[0], &mut lo[ang])
             };
-            for (ms, as_) in left_slice[..half_n].iter_mut().zip(&mut right_slice[..half_n]) {
+            for (ms, as_) in left_slice[..half_n]
+                .iter_mut()
+                .zip(&mut right_slice[..half_n])
+            {
                 let m = *ms;
                 let a = *as_;
                 let (new_m, new_a) = if m > 0.0 {
@@ -2057,7 +2126,10 @@ impl VorbisStreamDecoder {
             if !nz {
                 continue;
             }
-            for (s, &f) in spectra[c][..half_n].iter_mut().zip(&floors_buf[c][..half_n]) {
+            for (s, &f) in spectra[c][..half_n]
+                .iter_mut()
+                .zip(&floors_buf[c][..half_n])
+            {
                 *s *= f;
             }
             vorbis_imdct_fast(&spectra[c], &mut pcm_blocks[c]);
@@ -2172,15 +2244,21 @@ impl VorbisStreamDecoder {
 
 fn parse_id_packet(pkt: &[u8]) -> Result<(u8, u32, usize, usize), OggVorbisError> {
     if pkt.len() < 30 || pkt[0] != 0x01 || &pkt[1..7] != b"vorbis" {
-        return Err(OggVorbisError::InvalidHeader("expected 0x01vorbis identification packet"));
+        return Err(OggVorbisError::InvalidHeader(
+            "expected 0x01vorbis identification packet",
+        ));
     }
     let version = u32::from_le_bytes(pkt[7..11].try_into().unwrap());
     if version != 0 {
-        return Err(OggVorbisError::Unsupported("unsupported Vorbis version != 0"));
+        return Err(OggVorbisError::Unsupported(
+            "unsupported Vorbis version != 0",
+        ));
     }
     let channels = pkt[11];
     if channels == 0 || channels > 8 {
-        return Err(OggVorbisError::Unsupported("unsupported Vorbis channel count"));
+        return Err(OggVorbisError::Unsupported(
+            "unsupported Vorbis channel count",
+        ));
     }
     let sample_rate = u32::from_le_bytes(pkt[12..16].try_into().unwrap());
     if sample_rate == 0 {
@@ -2190,17 +2268,25 @@ fn parse_id_packet(pkt: &[u8]) -> Result<(u8, u32, usize, usize), OggVorbisError
     let exp0 = u32::from(bs_byte & 0x0f);
     let exp1 = u32::from((bs_byte >> 4) & 0x0f);
     if !(6..=13).contains(&exp0) || !(6..=13).contains(&exp1) || exp0 > exp1 {
-        return Err(OggVorbisError::InvalidHeader("invalid Vorbis blocksize exponents"));
+        return Err(OggVorbisError::InvalidHeader(
+            "invalid Vorbis blocksize exponents",
+        ));
     }
     if (pkt[29] & 1) == 0 {
-        return Err(OggVorbisError::InvalidHeader("missing framing bit in ID header"));
+        return Err(OggVorbisError::InvalidHeader(
+            "missing framing bit in ID header",
+        ));
     }
     Ok((channels, sample_rate, 1usize << exp0, 1usize << exp1))
 }
 
-fn parse_comment_packet(pkt: &[u8]) -> Result<(String, Vec<Vec<u8>>, OggXRayParams), OggVorbisError> {
+fn parse_comment_packet(
+    pkt: &[u8],
+) -> Result<(String, Vec<Vec<u8>>, OggXRayParams), OggVorbisError> {
     if pkt.len() < 7 || pkt[0] != 0x03 || &pkt[1..7] != b"vorbis" {
-        return Err(OggVorbisError::InvalidHeader("expected 0x03vorbis comment packet"));
+        return Err(OggVorbisError::InvalidHeader(
+            "expected 0x03vorbis comment packet",
+        ));
     }
     let mut br = BitReader::new(&pkt[7..]);
     let vendor_len = br.read_u32_aligned_bytes()? as usize;
@@ -2232,12 +2318,11 @@ type VorbisSetupTables = (
     Vec<Mode>,
 );
 
-fn parse_setup_packet(
-    pkt: &[u8],
-    channels: usize,
-) -> Result<VorbisSetupTables, OggVorbisError> {
+fn parse_setup_packet(pkt: &[u8], channels: usize) -> Result<VorbisSetupTables, OggVorbisError> {
     if pkt.len() < 7 || pkt[0] != 0x05 || &pkt[1..7] != b"vorbis" {
-        return Err(OggVorbisError::InvalidHeader("expected 0x05vorbis setup packet"));
+        return Err(OggVorbisError::InvalidHeader(
+            "expected 0x05vorbis setup packet",
+        ));
     }
     let mut br = BitReader::new(&pkt[7..]);
 
@@ -2253,7 +2338,9 @@ fn parse_setup_packet(
     for _ in 0..time_count {
         let val = br.read_bits_hdr(16, "truncated time transform value")?;
         if val != 0 {
-            return Err(OggVorbisError::InvalidHeader("non-zero time domain transform"));
+            return Err(OggVorbisError::InvalidHeader(
+                "non-zero time domain transform",
+            ));
         }
     }
 
@@ -2275,7 +2362,12 @@ fn parse_setup_packet(
     let mapping_count = br.read_bits_hdr(6, "truncated mapping count")? as usize + 1;
     let mut mappings = Vec::with_capacity(mapping_count);
     for _ in 0..mapping_count {
-        mappings.push(Mapping::parse(&mut br, channels, floors.len(), residues.len())?);
+        mappings.push(Mapping::parse(
+            &mut br,
+            channels,
+            floors.len(),
+            residues.len(),
+        )?);
     }
 
     // 6. Modes
@@ -2287,7 +2379,9 @@ fn parse_setup_packet(
         let _transformtype = br.read_bits_hdr(16, "truncated mode transformtype")?;
         let mapping = br.read_bits_hdr(8, "truncated mode mapping")? as usize;
         if mapping >= mappings.len() {
-            return Err(OggVorbisError::InvalidHeader("mode mapping index out of range"));
+            return Err(OggVorbisError::InvalidHeader(
+                "mode mapping index out of range",
+            ));
         }
         modes.push(Mode { blockflag, mapping });
     }
@@ -2363,7 +2457,13 @@ mod tests {
         }
     }
 
-    fn make_ogg_page(seq: u32, header_type: u8, granule: i64, serial: u32, packet: &[u8]) -> Vec<u8> {
+    fn make_ogg_page(
+        seq: u32,
+        header_type: u8,
+        granule: i64,
+        serial: u32,
+        packet: &[u8],
+    ) -> Vec<u8> {
         let mut page = Vec::new();
         page.extend_from_slice(b"OggS");
         page.push(0);
@@ -2425,10 +2525,7 @@ mod tests {
                 .zip(fast.iter())
                 .map(|(a, b)| (a - b).abs())
                 .fold(0.0f32, f32::max);
-            assert!(
-                max_err < 1e-3,
-                "IMDCT mismatch at N={n}: max_err={max_err}"
-            );
+            assert!(max_err < 1e-3, "IMDCT mismatch at N={n}: max_err={max_err}");
         }
     }
 
@@ -2616,10 +2713,12 @@ mod tests {
         // 3 packets with N=64 -> 2 overlap-add blocks * 32 samples = 64 non-zero PCM samples!
         assert_eq!(decoded.samples.len(), 64);
         let energy: f32 = decoded.samples.iter().map(|x| x * x).sum();
-        assert!(energy > 1.0, "expected audible decoded PCM energy, got {energy}");
+        assert!(
+            energy > 1.0,
+            "expected audible decoded PCM energy, got {energy}"
+        );
     }
 }
-
 
 #[cfg(test)]
 mod ogg_extension_utf8_tests {

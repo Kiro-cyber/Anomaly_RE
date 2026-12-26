@@ -11,8 +11,8 @@ use xray_engine::window::WindowConfig;
 use xray_engine::world_loader::{LevelLoadConfig, WorldLoader};
 use xray_formats::cform::{CformModel, CformTriangle};
 use xray_formats::chunk::ChunkWriter;
-use xray_formats::level::{d3d_decl_type, d3d_decl_usage, level_chunks, VertexElement9};
-use xray_formats::ogf::{ogf_chunks, OgfVisualType};
+use xray_formats::level::{VertexElement9, d3d_decl_type, d3d_decl_usage, level_chunks};
+use xray_formats::ogf::{OgfVisualType, ogf_chunks};
 use xray_formats::savegames::{SavedGameTask, SavedTaskScriptHelper};
 use xray_formats::scoc::{ScocFile, ScocInventoryItem, ScocPeerState};
 use xray_formats::scop::{
@@ -20,10 +20,10 @@ use xray_formats::scop::{
     ScopHeader, ScopSaveFile, ScopStoryQuest, ScopWeatherState,
 };
 use xray_formats::spawns::{
-    alife_object_flags, ph_skeleton_flags, AlifeCreatureAbstractState, AlifeCreatureActorState,
-    AlifeDynamicVisualState, AlifeHumanAbstractState, AlifeHumanStalkerState,
-    AlifeMonsterAbstractState, AlifeObjectState, AlifeTraderAbstractState, ServerPhSkeletonState,
-    ServerVisualState, INVALID_OBJECT_ID, INVALID_SPAWN_STORY_ID,
+    AlifeCreatureAbstractState, AlifeCreatureActorState, AlifeDynamicVisualState,
+    AlifeHumanAbstractState, AlifeHumanStalkerState, AlifeMonsterAbstractState, AlifeObjectState,
+    AlifeTraderAbstractState, INVALID_OBJECT_ID, INVALID_SPAWN_STORY_ID, ServerPhSkeletonState,
+    ServerVisualState, alife_object_flags, ph_skeleton_flags,
 };
 use xray_net::{ClientSession, EntityDelta, HostSession};
 use xray_vfs::VirtualFileSystem;
@@ -257,19 +257,19 @@ fn build_sample_scop_and_scoc() -> (ScopSaveFile, ScocFile) {
                     game_death_time: 0,
                     trailing: Vec::new(),
                 },
-                    out_space_restrictors: String::new(),
-                    in_space_restrictors: String::new(),
-                    smart_terrain_id: INVALID_OBJECT_ID,
-                    task_reached: false,
-                    trailing: Vec::new(),
-                },
-                equipment_prefs: vec![1, 2, 1],
-                main_weapon_prefs: vec![2, 1],
+                out_space_restrictors: String::new(),
+                in_space_restrictors: String::new(),
+                smart_terrain_id: INVALID_OBJECT_ID,
+                task_reached: false,
                 trailing: Vec::new(),
             },
-            skeleton: sample_skel(),
+            equipment_prefs: vec![1, 2, 1],
+            main_weapon_prefs: vec![2, 1],
             trailing: Vec::new(),
-        };
+        },
+        skeleton: sample_skel(),
+        trailing: Vec::new(),
+    };
 
     let mut quests = ScopGraphAndQuests::default();
     quests.add_quest(ScopStoryQuest {
@@ -299,15 +299,15 @@ fn build_sample_scop_and_scoc() -> (ScopSaveFile, ScocFile) {
             level_id: Some(0),
             level_name: "l01_escape".to_string(),
             actor_stats: ScopActorStats {
-            position: [12.0, 4.3, -8.0],
-            angles: [0.0, 1.25, 0.0],
-            money: 25000,
-            rank: 1200,
-            reputation: 150,
-            health: 0.95,
-            actor_name: "Zilla".to_string(),
-            ..Default::default()
-        },
+                position: [12.0, 4.3, -8.0],
+                angles: [0.0, 1.25, 0.0],
+                money: 25000,
+                rank: 1200,
+                reputation: 150,
+                health: 0.95,
+                actor_name: "Zilla".to_string(),
+                ..Default::default()
+            },
             ..Default::default()
         },
         entities: vec![
@@ -341,8 +341,12 @@ fn build_sample_scop_and_scoc() -> (ScopSaveFile, ScocFile) {
     let mut peer_state = ScocPeerState::default();
     peer_state.head_tbl.visual = Some("actors\\stalker_merc\\stalker_merc_2.ogf".to_string());
     peer_state.head_tbl.faction = Some("stalker".to_string());
-    peer_state.inventory.push(ScocInventoryItem::new("wpn_ak74m", 0.92));
-    peer_state.inventory.push(ScocInventoryItem::new("medkit_army", 1.0));
+    peer_state
+        .inventory
+        .push(ScocInventoryItem::new("wpn_ak74m", 0.92));
+    peer_state
+        .inventory
+        .push(ScocInventoryItem::new("medkit_army", 1.0));
     let scoc = ScocFile::from_peer_state(&peer_state);
 
     (scop, scoc)
@@ -415,7 +419,6 @@ fn test_world_loader_and_weather_cycle_from_vfs() {
     assert!(!world.visual_meshes[0].texture_links.is_empty());
     assert!((world.ground_height_at([0.0, 10.0, 0.0], 20.0).unwrap() - 2.5).abs() < 1e-4);
     world.drop_cpu_geometry_after_gpu_upload(); // idempotent cleanup
-
 }
 
 #[test]
@@ -436,7 +439,12 @@ fn test_save_load_presents_loading_stages() {
     let mut vfs = VirtualFileSystem::new();
     vfs.mount_loose_dir(&temp.0);
     let config = EngineConfig {
-        window: WindowConfig { visible: false, width: 320, height: 240, ..Default::default() },
+        window: WindowConfig {
+            visible: false,
+            width: 320,
+            height: 240,
+            ..Default::default()
+        },
         vsync: false,
         ..Default::default()
     };
@@ -448,11 +456,21 @@ fn test_save_load_presents_loading_stages() {
     assert!(missing.is_err());
     assert!(runtime.world.is_none());
     let after_failure = runtime.renderer.as_ref().unwrap().stats().frame_index;
-    assert_eq!(after_failure, first_frame + 1, "show the loading screen before reading the save");
+    assert_eq!(
+        after_failure,
+        first_frame + 1,
+        "show the loading screen before reading the save"
+    );
 
-    runtime.start_game_from_vfs(&vfs, None, Some("savedgames/loading_test.scop")).unwrap();
+    runtime
+        .start_game_from_vfs(&vfs, None, Some("savedgames/loading_test.scop"))
+        .unwrap();
     let after_load = runtime.renderer.as_ref().unwrap().stats().frame_index;
-    assert_eq!(after_load, after_failure + 9, "present each actual loading stage");
+    assert_eq!(
+        after_load,
+        after_failure + 9,
+        "present each actual loading stage"
+    );
     assert!(runtime.alife.as_ref().unwrap().host_actor().is_some());
 }
 

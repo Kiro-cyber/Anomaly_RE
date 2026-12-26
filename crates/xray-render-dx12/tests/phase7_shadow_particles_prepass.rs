@@ -133,7 +133,10 @@ fn create_readback_buffer(device: &ID3D12Device, width: u32, height: u32) -> ID3
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         ..Default::default()
     };
@@ -153,17 +156,13 @@ fn create_readback_buffer(device: &ID3D12Device, width: u32, height: u32) -> ID3
     }
 }
 
-fn readback_rgba8(
-    readback: &ID3D12Resource,
-    width: u32,
-    _height: u32,
-    x: u32,
-    y: u32,
-) -> [u8; 4] {
+fn readback_rgba8(readback: &ID3D12Resource, width: u32, _height: u32, x: u32, y: u32) -> [u8; 4] {
     let row_pitch = ((width * 4 + 255) / 256) * 256;
     unsafe {
         let mut mapped = ptr::null_mut();
-        readback.Map(0, None, Some(&mut mapped)).expect("Map readback failed");
+        readback
+            .Map(0, None, Some(&mut mapped))
+            .expect("Map readback failed");
         let offset = (y * row_pitch + x * 4) as usize;
         let mut pixel = [0u8; 4];
         ptr::copy_nonoverlapping((mapped as *const u8).add(offset), pixel.as_mut_ptr(), 4);
@@ -230,20 +229,30 @@ fn test_depth_prepass_early_z_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: depth prepass test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let green_dds = create_solid_color_rgba8_dds(4, 4, 0, 255, 0, 255);
     let red_dds = create_solid_color_rgba8_dds(4, 4, 255, 0, 0, 255);
-    let green_idx = renderer.load_texture_from_dds("green_prepass.dds", &green_dds).expect("load green failed");
-    let red_idx = renderer.load_texture_from_dds("red_back.dds", &red_dds).expect("load red failed");
+    let green_idx = renderer
+        .load_texture_from_dds("green_prepass.dds", &green_dds)
+        .expect("load green failed");
+    let red_idx = renderer
+        .load_texture_from_dds("red_back.dds", &red_dds)
+        .expect("load red failed");
 
     // Quad A (Front): Z = 0.3
     let quad_a = make_quad_vertices(0.3);
-    let quad_a_handle = renderer.create_mesh(&quad_a, &QUAD_INDICES).expect("create quad a failed");
+    let quad_a_handle = renderer
+        .create_mesh(&quad_a, &QUAD_INDICES)
+        .expect("create quad a failed");
 
     // Quad B (Back): Z = 0.7
     let quad_b = make_quad_vertices(0.7);
-    let quad_b_handle = renderer.create_mesh(&quad_b, &QUAD_INDICES).expect("create quad b failed");
+    let quad_b_handle = renderer
+        .create_mesh(&quad_b, &QUAD_INDICES)
+        .expect("create quad b failed");
 
     let cam = identity_camera();
     renderer.update_camera(&cam).expect("update camera failed");
@@ -254,26 +263,41 @@ fn test_depth_prepass_early_z_hardware_readback() {
     renderer.clear_backbuffer([0.0, 0.0, 0.0, 1.0]);
 
     // 1. Prepass: Render front Quad A into depth buffer with null pixel shader (writes Z = 0.3)
-    renderer.draw_depth_prepass(quad_a_handle, u32::MAX).expect("depth prepass failed");
+    renderer
+        .draw_depth_prepass(quad_a_handle, u32::MAX)
+        .expect("depth prepass failed");
 
     // 2. Early-Z Main Pass with EQUAL depth testing:
     // Front quad (Z = 0.3) matches depth prepass -> passes test and shades green!
-    renderer.draw_mesh_equal_depth(quad_a_handle, Some(green_idx), None, u32::MAX, None)
+    renderer
+        .draw_mesh_equal_depth(quad_a_handle, Some(green_idx), None, u32::MAX, None)
         .expect("draw quad a equal depth failed");
 
     // Back quad (Z = 0.7) does NOT match depth prepass (0.3) -> 100% rejected by early-Z test!
-    renderer.draw_mesh_equal_depth(quad_b_handle, Some(red_idx), None, u32::MAX, None)
+    renderer
+        .draw_mesh_equal_depth(quad_b_handle, Some(red_idx), None, u32::MAX, None)
         .expect("draw quad b equal depth failed");
 
     // Copy backbuffer to readback
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -293,7 +317,12 @@ fn test_depth_prepass_early_z_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -334,32 +363,82 @@ fn test_directional_shadow_map_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: shadow test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     // Initialize 128x128 directional shadow map
-    let shadow_idx = renderer.init_shadow_map(128).expect("init_shadow_map failed");
+    let shadow_idx = renderer
+        .init_shadow_map(128)
+        .expect("init_shadow_map failed");
 
     // White texture for receiver ground
     let white_dds = create_solid_color_rgba8_dds(4, 4, 255, 255, 255, 255);
-    let white_idx = renderer.load_texture_from_dds("white_receiver.dds", &white_dds).expect("load white failed");
+    let white_idx = renderer
+        .load_texture_from_dds("white_receiver.dds", &white_dds)
+        .expect("load white failed");
 
     // Shadow Caster: Quad covering center of screen at Z = 0.3
     let caster_vertices = [
-        XRayVertex { position: [-0.3, -0.3, 0.3], normal: [0.0, 0.0, 1.0], uv: [0.0, 1.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [-0.3,  0.3, 0.3], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [ 0.3,  0.3, 0.3], normal: [0.0, 0.0, 1.0], uv: [1.0, 0.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [ 0.3, -0.3, 0.3], normal: [0.0, 0.0, 1.0], uv: [1.0, 1.0], tangent: [1.0, 0.0, 0.0] },
+        XRayVertex {
+            position: [-0.3, -0.3, 0.3],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [-0.3, 0.3, 0.3],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [0.3, 0.3, 0.3],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [0.3, -0.3, 0.3],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
     ];
-    let caster_handle = renderer.create_mesh(&caster_vertices, &QUAD_INDICES).expect("create caster failed");
+    let caster_handle = renderer
+        .create_mesh(&caster_vertices, &QUAD_INDICES)
+        .expect("create caster failed");
 
     // Receiver Ground: Large Quad covering entire screen at Z = 0.8
     let receiver_vertices = [
-        XRayVertex { position: [-1.0, -1.0, 0.8], normal: [0.0, 0.0, 1.0], uv: [0.0, 1.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [-1.0,  1.0, 0.8], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [ 1.0,  1.0, 0.8], normal: [0.0, 0.0, 1.0], uv: [1.0, 0.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [ 1.0, -1.0, 0.8], normal: [0.0, 0.0, 1.0], uv: [1.0, 1.0], tangent: [1.0, 0.0, 0.0] },
+        XRayVertex {
+            position: [-1.0, -1.0, 0.8],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [-1.0, 1.0, 0.8],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [1.0, 1.0, 0.8],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [1.0, -1.0, 0.8],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
     ];
-    let receiver_handle = renderer.create_mesh(&receiver_vertices, &QUAD_INDICES).expect("create receiver failed");
+    let receiver_handle = renderer
+        .create_mesh(&receiver_vertices, &QUAD_INDICES)
+        .expect("create receiver failed");
 
     let cam = identity_camera();
     renderer.update_camera(&cam).expect("update camera failed");
@@ -369,24 +448,40 @@ fn test_directional_shadow_map_hardware_readback() {
     renderer.begin_frame().expect("begin_frame failed");
 
     // 1. Pass 1: Render caster into shadow depth map
-    renderer.begin_shadow_pass().expect("begin shadow pass failed");
-    renderer.draw_shadow_mesh(caster_handle, u32::MAX).expect("draw shadow mesh failed");
+    renderer
+        .begin_shadow_pass()
+        .expect("begin shadow pass failed");
+    renderer
+        .draw_shadow_mesh(caster_handle, u32::MAX)
+        .expect("draw shadow mesh failed");
     renderer.end_shadow_pass().expect("end shadow pass failed");
 
     // 2. Pass 2: Main Color Pass rendering receiver quad with shadow testing
     renderer.clear_backbuffer([0.0, 0.0, 0.0, 1.0]);
-    renderer.draw_textured_mesh_with_shadow(receiver_handle, white_idx, shadow_idx)
+    renderer
+        .draw_textured_mesh_with_shadow(receiver_handle, white_idx, shadow_idx)
         .expect("draw receiver with shadow failed");
 
     // Copy to readback
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -406,7 +501,12 @@ fn test_directional_shadow_map_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -417,8 +517,16 @@ fn test_directional_shadow_map_hardware_readback() {
     // Corner pixel (outside caster) must be unshadowed
     let corner_px = readback_rgba8(&readback, 64, 64, 5, 5);
 
-    println!("Shadow Test: center (shadowed) = {:?}, corner (lit) = {:?}", center_px, corner_px);
-    assert!(center_px[0] < corner_px[0], "Center pixel intensity ({}) must be less than corner pixel intensity ({}) due to shadow occlusion", center_px[0], corner_px[0]);
+    println!(
+        "Shadow Test: center (shadowed) = {:?}, corner (lit) = {:?}",
+        center_px, corner_px
+    );
+    assert!(
+        center_px[0] < corner_px[0],
+        "Center pixel intensity ({}) must be less than corner pixel intensity ({}) due to shadow occlusion",
+        center_px[0],
+        corner_px[0]
+    );
 }
 
 #[test]
@@ -448,11 +556,15 @@ fn test_particle_billboard_instancing_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: particle test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     // 2x2 sprite sheet atlas: frame 1 is Cyan [0, 255, 255, 255]
     let atlas_dds = create_2x2_atlas_rgba8_dds();
-    let atlas_idx = renderer.load_texture_from_dds("particle_atlas.dds", &atlas_dds).expect("load atlas failed");
+    let atlas_idx = renderer
+        .load_texture_from_dds("particle_atlas.dds", &atlas_dds)
+        .expect("load atlas failed");
 
     // Use Honey's ParticleSpriteFrame parser struct
     let sprite_frame = ParticleSpriteFrame {
@@ -488,17 +600,30 @@ fn test_particle_billboard_instancing_hardware_readback() {
     renderer.clear_backbuffer([0.0, 0.0, 0.0, 1.0]);
 
     // Render procedurally generated particle billboard quad
-    renderer.draw_particles(&[instance], false).expect("draw_particles failed");
+    renderer
+        .draw_particles(&[instance], false)
+        .expect("draw_particles failed");
 
     // Copy to readback
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -518,7 +643,12 @@ fn test_particle_billboard_instancing_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -527,8 +657,20 @@ fn test_particle_billboard_instancing_hardware_readback() {
     // Center pixel must match Cyan [0, 255, 255, 255] from Frame 1
     let center_px = readback_rgba8(&readback, 64, 64, 32, 32);
     println!("Particle Instancing Test center pixel: {:?}", center_px);
-    assert!(center_px[0] <= 5, "Red must be near 0 for Cyan, got {}", center_px[0]);
-    assert!(center_px[1] >= 250, "Green must be near 255 for Cyan, got {}", center_px[1]);
-    assert!(center_px[2] >= 250, "Blue must be near 255 for Cyan, got {}", center_px[2]);
+    assert!(
+        center_px[0] <= 5,
+        "Red must be near 0 for Cyan, got {}",
+        center_px[0]
+    );
+    assert!(
+        center_px[1] >= 250,
+        "Green must be near 255 for Cyan, got {}",
+        center_px[1]
+    );
+    assert!(
+        center_px[2] >= 250,
+        "Blue must be near 255 for Cyan, got {}",
+        center_px[2]
+    );
     assert_eq!(center_px[3], 255, "Alpha must be 255");
 }

@@ -459,9 +459,18 @@ fn test_bindless_normal_mapped_mesh_hardware_readback() {
         readback.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 }));
 
         println!("Normal-mapped lit center color: {:?}", center);
-        assert!(center[0] > 100 && center[0] < 220, "Red channel must be lit by normal map");
-        assert!(center[1] > 100 && center[1] < 220, "Green channel must be lit by normal map");
-        assert!(center[2] > 100 && center[2] < 220, "Blue channel must be lit by normal map");
+        assert!(
+            center[0] > 100 && center[0] < 220,
+            "Red channel must be lit by normal map"
+        );
+        assert!(
+            center[1] > 100 && center[1] < 220,
+            "Green channel must be lit by normal map"
+        );
+        assert!(
+            center[2] > 100 && center[2] < 220,
+            "Blue channel must be lit by normal map"
+        );
         assert_eq!(center[3], 255, "Alpha channel must be full opacity");
     }
 
@@ -474,7 +483,9 @@ fn test_real_repo_cursor_cross_dds_vfs_streaming_and_render() {
     let cursor_path = std::path::Path::new("../../gamedata/textures/ui/cursor_cross.dds")
         .canonicalize()
         .or_else(|_| std::path::Path::new("gamedata/textures/ui/cursor_cross.dds").canonicalize())
-        .or_else(|_| std::path::Path::new("../gamedata/textures/ui/cursor_cross.dds").canonicalize())
+        .or_else(|_| {
+            std::path::Path::new("../gamedata/textures/ui/cursor_cross.dds").canonicalize()
+        })
         .expect("cursor_cross.dds is required when this explicitly ignored hardware test is run");
 
     let dds_bytes = std::fs::read(&cursor_path).expect("Failed to read cursor_cross.dds from disk");
@@ -544,7 +555,9 @@ fn test_real_repo_cursor_cross_dds_vfs_streaming_and_render() {
     renderer.end_frame(false).unwrap();
     renderer.wait_for_gpu().unwrap();
 
-    println!("Real repo cursor_cross.dds streamed, uploaded to default heap, and rendered on hardware GPU!");
+    println!(
+        "Real repo cursor_cross.dds streamed, uploaded to default heap, and rendered on hardware GPU!"
+    );
 }
 
 #[test]
@@ -730,7 +743,11 @@ fn test_bindless_gpu_transform_structured_buffer_readback() {
         let center = bytes[32 * 256 + 32 * 4..32 * 256 + 32 * 4 + 4].to_vec();
         readback.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 }));
 
-        assert_eq!(center, [0, 255, 0, 255], "Identity transform matrix must render triangle at center");
+        assert_eq!(
+            center,
+            [0, 255, 0, 255],
+            "Identity transform matrix must render triangle at center"
+        );
     }
 
     println!("GPU StructuredBuffer transform indexing hardware readback verified successfully!");

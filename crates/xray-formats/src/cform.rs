@@ -94,10 +94,16 @@ impl CformModel {
             min: cur.read_f32_3()?,
             max: cur.read_f32_3()?,
         };
-        if aabb.min.into_iter().chain(aabb.max).any(|value| !value.is_finite())
+        if aabb
+            .min
+            .into_iter()
+            .chain(aabb.max)
+            .any(|value| !value.is_finite())
             || (0..3).any(|axis| aabb.min[axis] > aabb.max[axis])
         {
-            return Err(FormatError::InvalidValue("level.cform contains invalid bounds"));
+            return Err(FormatError::InvalidValue(
+                "level.cform contains invalid bounds",
+            ));
         }
 
         let vert_bytes = (vert_count as usize)
@@ -299,7 +305,10 @@ pub fn build_bvh_data(
         || u32::try_from(count).is_err()
         || vertices.iter().flatten().any(|value| !value.is_finite())
         || triangles.iter().any(|triangle| {
-            triangle.verts.iter().any(|&index| index as usize >= vertices.len())
+            triangle
+                .verts
+                .iter()
+                .any(|&index| index as usize >= vertices.len())
         })
     {
         // This helper is public; fail closed instead of indexing malformed
@@ -494,7 +503,10 @@ impl<'a> CformBvh<'a> {
         if self.nodes.is_empty()
             || !max_range.is_finite()
             || max_range <= 0.0
-            || origin.iter().chain(dir.iter()).any(|value| !value.is_finite())
+            || origin
+                .iter()
+                .chain(dir.iter())
+                .any(|value| !value.is_finite())
         {
             return results;
         }
@@ -612,7 +624,10 @@ impl<'a> CformBvh<'a> {
     ) -> Vec<BoxQueryHit> {
         let mut results = Vec::new();
         if self.nodes.is_empty()
-            || center.iter().chain(half_extents.iter()).any(|value| !value.is_finite())
+            || center
+                .iter()
+                .chain(half_extents.iter())
+                .any(|value| !value.is_finite())
             || half_extents.iter().any(|value| *value < 0.0)
         {
             return results;
@@ -711,7 +726,13 @@ where
 }
 
 #[inline]
-fn ray_aabb_hit(origin: [f32; 3], dir: [f32; 3], bmin: [f32; 3], bmax: [f32; 3], max_t: f32) -> bool {
+fn ray_aabb_hit(
+    origin: [f32; 3],
+    dir: [f32; 3],
+    bmin: [f32; 3],
+    bmax: [f32; 3],
+    max_t: f32,
+) -> bool {
     let mut tmin = 0.0f32;
     let mut tmax = max_t;
     for axis in 0..3 {
@@ -1137,7 +1158,14 @@ fn tri_aabb_sat(
 }
 
 #[inline]
-fn axis_test_x01(v0: [f32; 3], v1: [f32; 3], v2: [f32; 3], ez: f32, ey: f32, half: [f32; 3]) -> bool {
+fn axis_test_x01(
+    v0: [f32; 3],
+    v1: [f32; 3],
+    v2: [f32; 3],
+    ez: f32,
+    ey: f32,
+    half: [f32; 3],
+) -> bool {
     let p0 = -ez * v0[1] + ey * v0[2];
     let p1 = -ez * v1[1] + ey * v1[2];
     let p2 = -ez * v2[1] + ey * v2[2];
@@ -1148,7 +1176,14 @@ fn axis_test_x01(v0: [f32; 3], v1: [f32; 3], v2: [f32; 3], ez: f32, ey: f32, hal
 }
 
 #[inline]
-fn axis_test_y02(v0: [f32; 3], v1: [f32; 3], v2: [f32; 3], ez: f32, ex: f32, half: [f32; 3]) -> bool {
+fn axis_test_y02(
+    v0: [f32; 3],
+    v1: [f32; 3],
+    v2: [f32; 3],
+    ez: f32,
+    ex: f32,
+    half: [f32; 3],
+) -> bool {
     let p0 = ez * v0[0] - ex * v0[2];
     let p1 = ez * v1[0] - ex * v1[2];
     let p2 = ez * v2[0] - ex * v2[2];
@@ -1159,7 +1194,14 @@ fn axis_test_y02(v0: [f32; 3], v1: [f32; 3], v2: [f32; 3], ez: f32, ex: f32, hal
 }
 
 #[inline]
-fn axis_test_z12(v0: [f32; 3], v1: [f32; 3], v2: [f32; 3], ey: f32, ex: f32, half: [f32; 3]) -> bool {
+fn axis_test_z12(
+    v0: [f32; 3],
+    v1: [f32; 3],
+    v2: [f32; 3],
+    ey: f32,
+    ex: f32,
+    half: [f32; 3],
+) -> bool {
     let p0 = -ey * v0[0] + ex * v0[1];
     let p1 = -ey * v1[0] + ex * v1[1];
     let p2 = -ey * v2[0] + ex * v2[1];
@@ -1194,7 +1236,12 @@ mod tests {
     use crate::chunk::ChunkWriter;
     use crate::gamemtl::{gamemtl_chunks, gamemtl_flags, gamemtl_root_chunks};
 
-    fn serialize_cform(verts: &[[f32; 3]], tris: &[CformTriangle], min: [f32; 3], max: [f32; 3]) -> Vec<u8> {
+    fn serialize_cform(
+        verts: &[[f32; 3]],
+        tris: &[CformTriangle],
+        min: [f32; 3],
+        max: [f32; 3],
+    ) -> Vec<u8> {
         let mut out = Vec::with_capacity(36 + verts.len() * 12 + tris.len() * 16);
         out.extend_from_slice(&CFORM_CURRENT_VERSION.to_le_bytes());
         out.extend_from_slice(&(verts.len() as u32).to_le_bytes());
@@ -1235,7 +1282,10 @@ mod tests {
         mtls.write_chunk(0, &make_mtl(0, "default"));
         mtls.write_chunk(1, &make_mtl(100, "objects\\wood"));
         let mut root = ChunkWriter::new();
-        root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION, &1u16.to_le_bytes());
+        root.write_chunk(
+            gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION,
+            &1u16.to_le_bytes(),
+        );
         root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_AUTOINC, &[0u8; 8]);
         root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_MTLS, &mtls.into_bytes());
         GameMaterialLibrary::parse(&root.into_bytes()).unwrap()
@@ -1322,7 +1372,10 @@ mod tests {
             .unwrap();
         assert_eq!(hit_b.tri_index, 1);
         assert!((hit_b.range - 2.0).abs() < 1e-5);
-        assert_eq!(bvh.hit_material(&hit_b, &gmlib).unwrap().name, "objects\\wood");
+        assert_eq!(
+            bvh.hit_material(&hit_b, &gmlib).unwrap().name,
+            "objects\\wood"
+        );
 
         // Unculled query sees all 3 triangles (z=1, z=2, z=5)
         let all_hits = bvh.raycast(
@@ -1362,23 +1415,41 @@ mod tests {
         let bvh = model.build_bvh();
 
         // Coarse AABB overlap finds it:
-        assert_eq!(bvh.box_query([9.0, 9.0, 0.0], [0.5, 0.5, 0.5], false, false).len(), 1);
+        assert_eq!(
+            bvh.box_query([9.0, 9.0, 0.0], [0.5, 0.5, 0.5], false, false)
+                .len(),
+            1
+        );
         // Exact SAT (`OPT_FULL_TEST`) rejects the non-intersecting corner box:
-        assert_eq!(bvh.box_query([9.0, 9.0, 0.0], [0.5, 0.5, 0.5], true, false).len(), 0);
+        assert_eq!(
+            bvh.box_query([9.0, 9.0, 0.0], [0.5, 0.5, 0.5], true, false)
+                .len(),
+            0
+        );
         // Box overlapping the triangle center (2, 2, 0) succeeds under full SAT:
-        assert_eq!(bvh.box_query([2.0, 2.0, 0.0], [0.5, 0.5, 0.5], true, false).len(), 1);
+        assert_eq!(
+            bvh.box_query([2.0, 2.0, 0.0], [0.5, 0.5, 0.5], true, false)
+                .len(),
+            1
+        );
     }
 
     #[test]
     fn test_cform_empty_and_validation_errors() {
         let empty = CformModel::from_parts(vec![], vec![]).unwrap();
         let bvh = empty.build_bvh();
-        assert!(bvh.raycast_nearest([0.0; 3], [0.0, 0.0, 1.0], 10.0, true).is_none());
+        assert!(
+            bvh.raycast_nearest([0.0; 3], [0.0, 0.0, 1.0], 10.0, true)
+                .is_none()
+        );
         assert!(bvh.box_query([0.0; 3], [1.0; 3], true, false).is_empty());
 
         let mut bad_ver = serialize_cform(&[], &[], [0.0; 3], [0.0; 3]);
         bad_ver[0..4].copy_from_slice(&3u32.to_le_bytes());
-        assert!(matches!(CformModel::parse(&bad_ver), Err(FormatError::InvalidValue(_))));
+        assert!(matches!(
+            CformModel::parse(&bad_ver),
+            Err(FormatError::InvalidValue(_))
+        ));
 
         assert!(matches!(
             CformModel::from_parts(
@@ -1403,7 +1474,13 @@ mod tests {
 
         // Inside all 3 vertices (large sphere covering unit tri)
         assert_eq!(
-            classify_sphere_triangle([0.5, 0.5, 0.0], 2.0, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            classify_sphere_triangle(
+                [0.5, 0.5, 0.0],
+                2.0,
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0]
+            ),
             SphereTriResult::Inside
         );
 
@@ -1428,13 +1505,43 @@ mod tests {
         assert!(!sphere_triangle_test([5.0, -0.6, 0.0], 0.5, p0, p1, p2));
 
         // Collinear/degenerate zero-area triangle must stay finite & accurate
-        assert!(sphere_triangle_test([1.0, 0.2, 0.0], 0.5, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [4.0, 0.0, 0.0]));
-        assert!(!sphere_triangle_test([1.0, 0.8, 0.0], 0.5, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [4.0, 0.0, 0.0]));
+        assert!(sphere_triangle_test(
+            [1.0, 0.2, 0.0],
+            0.5,
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [4.0, 0.0, 0.0]
+        ));
+        assert!(!sphere_triangle_test(
+            [1.0, 0.8, 0.0],
+            0.5,
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [4.0, 0.0, 0.0]
+        ));
 
         // Standalone triangle_aabb_overlap handles both world-axis separation and diagonal SAT
-        assert!(!triangle_aabb_overlap([9.0, 9.0, 0.0], [0.5, 0.5, 0.5], p0, p1, p2));
-        assert!(!triangle_aabb_overlap([-1.0, 2.0, 0.0], [0.4, 0.4, 0.4], p0, p1, p2));
-        assert!(triangle_aabb_overlap([2.0, 2.0, 0.2], [0.5, 0.5, 0.5], p0, p1, p2));
+        assert!(!triangle_aabb_overlap(
+            [9.0, 9.0, 0.0],
+            [0.5, 0.5, 0.5],
+            p0,
+            p1,
+            p2
+        ));
+        assert!(!triangle_aabb_overlap(
+            [-1.0, 2.0, 0.0],
+            [0.4, 0.4, 0.4],
+            p0,
+            p1,
+            p2
+        ));
+        assert!(triangle_aabb_overlap(
+            [2.0, 2.0, 0.2],
+            [0.5, 0.5, 0.5],
+            p0,
+            p1,
+            p2
+        ));
     }
 }
 #[cfg(test)]
@@ -1457,15 +1564,17 @@ mod cform_numeric_validation_tests {
         .unwrap();
         let bvh = model.build_bvh();
 
-        assert!(ray_triangle_test(
-            [f32::NAN, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            false,
-        )
-        .is_none());
+        assert!(
+            ray_triangle_test(
+                [f32::NAN, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                false,
+            )
+            .is_none()
+        );
         assert!(
             bvh.raycast(
                 [0.0, 0.0, 0.0],
@@ -1475,10 +1584,7 @@ mod cform_numeric_validation_tests {
             )
             .is_empty()
         );
-        assert!(
-            bvh.box_query([0.0; 3], [-1.0; 3], true, false)
-                .is_empty()
-        );
+        assert!(bvh.box_query([0.0; 3], [-1.0; 3], true, false).is_empty());
         assert!(!triangle_aabb_overlap(
             [0.0; 3],
             [1.0; 3],
@@ -1487,13 +1593,7 @@ mod cform_numeric_validation_tests {
             [0.0, 0.0, 1.0],
         ));
         assert_eq!(
-            classify_sphere_triangle(
-                [0.0; 3],
-                -1.0,
-                [0.0; 3],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-            ),
+            classify_sphere_triangle([0.0; 3], -1.0, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0],),
             SphereTriResult::None
         );
         assert_eq!(
@@ -1544,4 +1644,3 @@ mod cform_numeric_validation_tests {
         assert!(CformModel::parse(&bytes).is_err());
     }
 }
-

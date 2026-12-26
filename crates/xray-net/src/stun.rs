@@ -35,10 +35,7 @@ pub enum NatType {
 pub enum HolePunchState {
     Idle,
     DiscoveringNat,
-    Punching {
-        target: SocketAddr,
-        attempts: u32,
-    },
+    Punching { target: SocketAddr, attempts: u32 },
     Success(SocketAddr),
     Failed,
 }
@@ -54,7 +51,10 @@ pub fn build_binding_request(transaction_id: &[u8; 12]) -> [u8; 20] {
 }
 
 /// Parses an RFC 5389 STUN Binding Success Response and extracts the reflexive `SocketAddr`.
-pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<SocketAddr, &'static str> {
+pub fn parse_binding_response(
+    data: &[u8],
+    expected_tx_id: &[u8; 12],
+) -> Result<SocketAddr, &'static str> {
     if data.len() < 20 {
         return Err("STUN response too short");
     }
@@ -89,7 +89,10 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
         let attr_len = u16::from_be_bytes([data[offset + 2], data[offset + 3]]) as usize;
         offset += 4;
 
-        let padded_len = attr_len.checked_add(3).ok_or("STUN attribute length overflow")? & !3;
+        let padded_len = attr_len
+            .checked_add(3)
+            .ok_or("STUN attribute length overflow")?
+            & !3;
         match offset.checked_add(padded_len) {
             Some(padded_end) if padded_end <= end => {}
             _ => return Err("STUN attribute or padding is truncated"),
@@ -108,7 +111,8 @@ pub fn parse_binding_response(data: &[u8], expected_tx_id: &[u8; 12]) -> Result<
 
             if family == 1 && attr_len == 8 {
                 // IPv4
-                let xor_ip = u32::from_be_bytes([attr_data[4], attr_data[5], attr_data[6], attr_data[7]]);
+                let xor_ip =
+                    u32::from_be_bytes([attr_data[4], attr_data[5], attr_data[6], attr_data[7]]);
                 let ip = Ipv4Addr::from(xor_ip ^ STUN_MAGIC_COOKIE);
                 return Ok(SocketAddr::new(IpAddr::V4(ip), port));
             } else if family == 2 && attr_len == 20 {
@@ -169,7 +173,9 @@ impl HolePunchCoordinator {
             state: HolePunchState::Idle,
             burst_interval_ms: 100,
             max_burst_attempts: 30, // 3 seconds total punch window
-            tx_id: [0x58, 0x52, 0x41, 0x59, 0x48, 0x4f, 0x4c, 0x45, 0x50, 0x55, 0x4e, 0x43], // 'XRAYHOLEPUNC'
+            tx_id: [
+                0x58, 0x52, 0x41, 0x59, 0x48, 0x4f, 0x4c, 0x45, 0x50, 0x55, 0x4e, 0x43,
+            ], // 'XRAYHOLEPUNC'
         }
     }
 
@@ -199,7 +205,10 @@ impl HolePunchCoordinator {
 
     /// Initiates simultaneous UDP hole punching probes to the peer's discovered public endpoint.
     pub fn start_punching(&mut self, target: SocketAddr) {
-        self.state = HolePunchState::Punching { target, attempts: 0 };
+        self.state = HolePunchState::Punching {
+            target,
+            attempts: 0,
+        };
     }
 
     /// Evaluates whether a punch probe packet should be transmitted.

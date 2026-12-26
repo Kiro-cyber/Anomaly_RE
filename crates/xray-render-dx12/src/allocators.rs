@@ -6,11 +6,10 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use windows::core::{Error, HRESULT, Result as WinResult};
 use windows::Win32::Graphics::Direct3D12::{
-    ID3D12CommandAllocator, ID3D12Device, ID3D12GraphicsCommandList,
-    D3D12_COMMAND_LIST_TYPE,
+    D3D12_COMMAND_LIST_TYPE, ID3D12CommandAllocator, ID3D12Device, ID3D12GraphicsCommandList,
 };
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::device::FRAME_BUFFER_COUNT;
 
@@ -166,13 +165,10 @@ mod tests {
     #[ignore = "requires a DirectX 12 adapter"]
     fn test_worker_command_ring_fence_synchronization() {
         let ctx = Dx12DeviceContext::new(false)
-        .expect("DirectX 12 adapter is required when this explicitly ignored test is run");
-        let manager = MultiThreadedCommandManager::new(
-            &ctx.device,
-            4,
-            D3D12_COMMAND_LIST_TYPE_DIRECT,
-        )
-        .expect("Failed to create MultiThreadedCommandManager");
+            .expect("DirectX 12 adapter is required when this explicitly ignored test is run");
+        let manager =
+            MultiThreadedCommandManager::new(&ctx.device, 4, D3D12_COMMAND_LIST_TYPE_DIRECT)
+                .expect("Failed to create MultiThreadedCommandManager");
 
         assert_eq!(manager.worker_count(), 4);
 
@@ -200,10 +196,15 @@ mod tests {
 
         // GPU completed fence reaches 100 -> succeeds!
         let alloc_f3_ready = worker.begin_frame(3, 100);
-        assert!(alloc_f3_ready.is_ok(), "Expected slot 0 to reset once fence reached");
+        assert!(
+            alloc_f3_ready.is_ok(),
+            "Expected slot 0 to reset once fence reached"
+        );
 
         // Acquire and release a command list
-        let cmd_list = manager.acquire_command_list(alloc_f3_ready.unwrap()).unwrap();
+        let cmd_list = manager
+            .acquire_command_list(alloc_f3_ready.unwrap())
+            .unwrap();
         unsafe {
             cmd_list.Close().unwrap();
         }

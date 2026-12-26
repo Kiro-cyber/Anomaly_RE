@@ -20,17 +20,17 @@ use xray_core::LtxDocument;
 use xray_core::ltx_loader::OwnedLtxDocument;
 
 use crate::camera::matrix_build_camera;
-use crate::cform::{sphere_triangle_test, CformBvh, CformModel};
+use crate::cform::{CformBvh, CformModel, sphere_triangle_test};
 use crate::chunk::{ByteCursor, ChunkReader, ChunkWriter, FormatError};
-use crate::hom::{frustum_planes, ClipFrustum};
+use crate::hom::{ClipFrustum, frustum_planes};
 use crate::lanims::pack_argb;
 use crate::ogf::{
-    matrix_invert_43, matrix_mul_43, matrix_rotate_z, matrix_scale, matrix_transform_point,
-    XRayMatrix,
+    XRayMatrix, matrix_invert_43, matrix_mul_43, matrix_rotate_z, matrix_scale,
+    matrix_transform_point,
 };
 use crate::skinning::{
-    matrix_transform_dir, skin_position_with_links, skin_vertex_pos_and_influences, BoneMask,
-    BonePalette, SkeletonCollisionIndex,
+    BoneMask, BonePalette, SkeletonCollisionIndex, matrix_transform_dir, skin_position_with_links,
+    skin_vertex_pos_and_influences,
 };
 
 pub const PS_VERSION: u16 = 0x0001;
@@ -201,8 +201,17 @@ impl ParticleDomain {
     }
 
     fn is_finite(&self) -> bool {
-        self.p1.iter().chain(self.p2.iter()).chain(self.u.iter()).chain(self.v.iter())
-            .chain([&self.radius1, &self.radius2, &self.radius1_sqr, &self.radius2_sqr])
+        self.p1
+            .iter()
+            .chain(self.p2.iter())
+            .chain(self.u.iter())
+            .chain(self.v.iter())
+            .chain([
+                &self.radius1,
+                &self.radius2,
+                &self.radius1_sqr,
+                &self.radius2_sqr,
+            ])
             .all(|value| value.is_finite())
     }
 
@@ -213,7 +222,12 @@ impl ParticleDomain {
                 out.extend_from_slice(&f.to_le_bytes());
             }
         }
-        for f in [self.radius1, self.radius2, self.radius1_sqr, self.radius2_sqr] {
+        for f in [
+            self.radius1,
+            self.radius2,
+            self.radius1_sqr,
+            self.radius2_sqr,
+        ] {
             out.extend_from_slice(&f.to_le_bytes());
         }
     }
@@ -805,50 +819,136 @@ impl ParticleActionKind {
         let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
         let valid_domain = |domain: &ParticleDomain| domain.is_finite();
         let valid = match self {
-            Self::Avoid { position, look_ahead, magnitude, epsilon } =>
-                valid_domain(position) && finite(&[*look_ahead, *magnitude, *epsilon]),
-            Self::Bounce { position, one_minus_friction, resilience, cutoff_sqr } =>
-                valid_domain(position) && finite(&[*one_minus_friction, *resilience, *cutoff_sqr]),
+            Self::Avoid {
+                position,
+                look_ahead,
+                magnitude,
+                epsilon,
+            } => valid_domain(position) && finite(&[*look_ahead, *magnitude, *epsilon]),
+            Self::Bounce {
+                position,
+                one_minus_friction,
+                resilience,
+                cutoff_sqr,
+            } => valid_domain(position) && finite(&[*one_minus_friction, *resilience, *cutoff_sqr]),
             Self::CopyVertexB { .. } | Self::Move => true,
-            Self::Damping { damping, v_low_sqr, v_high_sqr } =>
-                finite(damping) && finite(&[*v_low_sqr, *v_high_sqr]),
-            Self::Explosion { center, velocity, magnitude, stdev, age, epsilon } =>
-                finite(center) && finite(&[*velocity, *magnitude, *stdev, *age, *epsilon]),
-            Self::Follow { magnitude, epsilon, max_radius }
-            | Self::Gravitate { magnitude, epsilon, max_radius }
-            | Self::MatchVelocity { magnitude, epsilon, max_radius }
-                => finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Damping {
+                damping,
+                v_low_sqr,
+                v_high_sqr,
+            } => finite(damping) && finite(&[*v_low_sqr, *v_high_sqr]),
+            Self::Explosion {
+                center,
+                velocity,
+                magnitude,
+                stdev,
+                age,
+                epsilon,
+            } => finite(center) && finite(&[*velocity, *magnitude, *stdev, *age, *epsilon]),
+            Self::Follow {
+                magnitude,
+                epsilon,
+                max_radius,
+            }
+            | Self::Gravitate {
+                magnitude,
+                epsilon,
+                max_radius,
+            }
+            | Self::MatchVelocity {
+                magnitude,
+                epsilon,
+                max_radius,
+            } => finite(&[*magnitude, *epsilon, *max_radius]),
             Self::Gravity { direction } => finite(direction),
-            Self::Jet { center, acc, magnitude, epsilon, max_radius } =>
-                finite(center) && valid_domain(acc) && finite(&[*magnitude, *epsilon, *max_radius]),
-            Self::KillOld { age_limit, .. } | Self::Restore { time_left: age_limit } =>
-                finite(&[*age_limit]),
-            Self::OrbitLine { p, axis, magnitude, epsilon, max_radius } =>
-                finite(p) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
-            Self::OrbitPoint { center, magnitude, epsilon, max_radius } =>
-                finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
-            Self::Vortex { center, axis, magnitude, epsilon, max_radius } =>
-                finite(center) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
-            Self::Scatter { center, magnitude, epsilon, max_radius } =>
-                finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Jet {
+                center,
+                acc,
+                magnitude,
+                epsilon,
+                max_radius,
+            } => {
+                finite(center) && valid_domain(acc) && finite(&[*magnitude, *epsilon, *max_radius])
+            }
+            Self::KillOld { age_limit, .. }
+            | Self::Restore {
+                time_left: age_limit,
+            } => finite(&[*age_limit]),
+            Self::OrbitLine {
+                p,
+                axis,
+                magnitude,
+                epsilon,
+                max_radius,
+            } => finite(p) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::OrbitPoint {
+                center,
+                magnitude,
+                epsilon,
+                max_radius,
+            } => finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Vortex {
+                center,
+                axis,
+                magnitude,
+                epsilon,
+                max_radius,
+            } => finite(center) && finite(axis) && finite(&[*magnitude, *epsilon, *max_radius]),
+            Self::Scatter {
+                center,
+                magnitude,
+                epsilon,
+                max_radius,
+            } => finite(center) && finite(&[*magnitude, *epsilon, *max_radius]),
             Self::RandomAccel { gen_acc } => valid_domain(gen_acc),
             Self::RandomDisplace { gen_disp } => valid_domain(gen_disp),
             Self::RandomVelocity { gen_vel } => valid_domain(gen_vel),
             Self::Sink { position, .. } => valid_domain(position),
             Self::SinkVelocity { velocity, .. } => valid_domain(velocity),
-            Self::Source { position, velocity, rot, size, color, alpha, particle_rate, age, age_sigma, parent_vel, parent_motion } =>
-                valid_domain(position) && valid_domain(velocity) && valid_domain(rot)
-                    && valid_domain(size) && valid_domain(color)
+            Self::Source {
+                position,
+                velocity,
+                rot,
+                size,
+                color,
+                alpha,
+                particle_rate,
+                age,
+                age_sigma,
+                parent_vel,
+                parent_motion,
+            } => {
+                valid_domain(position)
+                    && valid_domain(velocity)
+                    && valid_domain(rot)
+                    && valid_domain(size)
+                    && valid_domain(color)
                     && finite(&[*alpha, *particle_rate, *age, *age_sigma, *parent_motion])
-                    && finite(parent_vel),
-            Self::SpeedLimit { min_speed, max_speed } => finite(&[*min_speed, *max_speed]),
-            Self::TargetColor { color, alpha, scale, time_from, time_to } =>
-                finite(color) && finite(&[*alpha, *scale, *time_from, *time_to]),
+                    && finite(parent_vel)
+            }
+            Self::SpeedLimit {
+                min_speed,
+                max_speed,
+            } => finite(&[*min_speed, *max_speed]),
+            Self::TargetColor {
+                color,
+                alpha,
+                scale,
+                time_from,
+                time_to,
+            } => finite(color) && finite(&[*alpha, *scale, *time_from, *time_to]),
             Self::TargetSize { size, scale } => finite(size) && finite(scale),
             Self::TargetRotate { rot, scale, .. } => finite(rot) && finite(&[*scale]),
-            Self::TargetVelocity { velocity, scale, .. } => finite(velocity) && finite(&[*scale]),
-            Self::Turbulence { frequency, magnitude, epsilon, offset, .. } =>
-                finite(&[*frequency, *magnitude, *epsilon]) && finite(offset),
+            Self::TargetVelocity {
+                velocity, scale, ..
+            } => finite(velocity) && finite(&[*scale]),
+            Self::Turbulence {
+                frequency,
+                magnitude,
+                epsilon,
+                offset,
+                ..
+            } => finite(&[*frequency, *magnitude, *epsilon]) && finite(offset),
         };
         if valid {
             Ok(())
@@ -861,7 +961,9 @@ impl ParticleActionKind {
 }
 
 /// Parse `PED_CHUNK_ACTIONLIST` (`CParticleManager::LoadActions`).
-pub fn parse_compiled_action_list(bytes: &[u8]) -> Result<Vec<CompiledParticleAction>, FormatError> {
+pub fn parse_compiled_action_list(
+    bytes: &[u8],
+) -> Result<Vec<CompiledParticleAction>, FormatError> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
@@ -1083,7 +1185,11 @@ impl ParticleSpriteFrame {
             frame_count: cur.read_i32()?,
             speed: cur.read_f32()?,
         };
-        if frame.tex_size.into_iter().chain(frame.reserved).chain([frame.speed])
+        if frame
+            .tex_size
+            .into_iter()
+            .chain(frame.reserved)
+            .chain([frame.speed])
             .any(|value| !value.is_finite())
             || frame.frame_dim_x <= 0
             || frame.frame_count <= 0
@@ -1281,7 +1387,10 @@ impl ParticleEffectDef {
             && let Some(c) = &self.collision
         {
             let mut col = Vec::with_capacity(12);
-            write_f32s(&mut col, &[c.one_minus_friction, c.resilience, c.sqr_cutoff]);
+            write_f32s(
+                &mut col,
+                &[c.one_minus_friction, c.resilience, c.sqr_cutoff],
+            );
             w.write_chunk(ped_chunks::COLLISION, &col);
         }
 
@@ -1319,7 +1428,9 @@ impl ParticleEffectDef {
 
     fn from_pe_view(name: &str, doc: &LtxView<'_>) -> Result<Self, FormatError> {
         if !doc.contains_section("_effect") {
-            return Err(FormatError::InvalidValue("missing [_effect] section in .pe"));
+            return Err(FormatError::InvalidValue(
+                "missing [_effect] section in .pe",
+            ));
         }
 
         let update_step_ms = doc.read_u32("_effect", "update_step").unwrap_or(33);
@@ -1359,12 +1470,16 @@ impl ParticleEffectDef {
 
         let collision = if (flags & ped_flags::DF_COLLISION) != 0 {
             Some(ParticleCollisionParams {
-                one_minus_friction: doc.read_f32("collision", "one_minus_friction").unwrap_or(1.0),
+                one_minus_friction: doc
+                    .read_f32("collision", "one_minus_friction")
+                    .unwrap_or(1.0),
                 resilience: doc
                     .read_f32("collision", "collide_resilence")
                     .or_else(|| doc.read_f32("collision", "collide_resilience"))
                     .unwrap_or(0.0),
-                sqr_cutoff: doc.read_f32("collision", "collide_sqr_cutoff").unwrap_or(0.0),
+                sqr_cutoff: doc
+                    .read_f32("collision", "collide_sqr_cutoff")
+                    .unwrap_or(0.0),
             })
         } else {
             None
@@ -1580,10 +1695,7 @@ impl ParticleGroupDef {
                 ));
             }
             effects.push(GroupEffectItem {
-                effect_name: doc
-                    .read_str(&sect, "effect_name")
-                    .unwrap_or("")
-                    .to_string(),
+                effect_name: doc.read_str(&sect, "effect_name").unwrap_or("").to_string(),
                 on_play_child: doc
                     .read_str(&sect, "on_play_child")
                     .unwrap_or("")
@@ -1625,7 +1737,9 @@ impl ParticlesLibrary {
         let ver_bytes = root.require_chunk(ps_chunks::VERSION)?;
         let ver = ByteCursor::new(&ver_bytes).read_u16()?;
         if ver != PS_VERSION {
-            return Err(FormatError::InvalidValue("unsupported particles.xr version"));
+            return Err(FormatError::InvalidValue(
+                "unsupported particles.xr version",
+            ));
         }
 
         let mut effects = Vec::new();
@@ -1873,7 +1987,11 @@ pub fn pack_triangle_vertices(
         for dz in -1..=1 {
             for dy in -1..=1 {
                 for dx in -1..=1 {
-                    if let Some(bucket) = grid.get(&(cx.saturating_add(dx), cy.saturating_add(dy), cz.saturating_add(dz))) {
+                    if let Some(bucket) = grid.get(&(
+                        cx.saturating_add(dx),
+                        cy.saturating_add(dy),
+                        cz.saturating_add(dz),
+                    )) {
                         for &idx in bucket {
                             let q = verts[idx as usize];
                             if (q[0] - p[0]).abs() <= tol
@@ -1983,12 +2101,15 @@ fn tri_mknormal(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3]) -> [f32; 3] {
 }
 
 fn valid_static_wallmark_input(contact_point: [f32; 3], cfg: &StaticWallmarkConfig) -> bool {
-    cfg.size.is_finite() && cfg.size > 1e-4
+    cfg.size.is_finite()
+        && cfg.size > 1e-4
         && cfg.ttl.is_finite()
         && cfg.rotation_deg.is_finite()
         && cfg.time_now.is_finite()
         && contact_point.iter().all(|value| value.is_finite())
-        && cfg.camera_pos.is_none_or(|position| position.iter().all(|value| value.is_finite()))
+        && cfg
+            .camera_pos
+            .is_none_or(|position| position.iter().all(|value| value.is_finite()))
 }
 
 fn project_packed_wallmark(
@@ -2001,7 +2122,10 @@ fn project_packed_wallmark(
     if !valid_static_wallmark_input(contact_point, cfg)
         || seed_tri_idx >= tris.len()
         || verts.iter().flatten().any(|value| !value.is_finite())
-        || tris.iter().flatten().any(|&index| index as usize >= verts.len())
+        || tris
+            .iter()
+            .flatten()
+            .any(|&index| index as usize >= verts.len())
     {
         return None;
     }
@@ -2159,7 +2283,10 @@ pub fn project_static_wallmark_on_cform(
         return None;
     }
     if !valid_static_wallmark_input(contact_point, cfg)
-        || seed_tri.verts.iter().any(|&index| model.vertices.get(index as usize).is_none())
+        || seed_tri
+            .verts
+            .iter()
+            .any(|&index| model.vertices.get(index as usize).is_none())
     {
         return None;
     }
@@ -2502,11 +2629,7 @@ pub fn project_skeleton_wallmark(
     ];
     let proj_normal = {
         let n = vec3_normalize_safe(combined);
-        if vec3_len(n) <= 1e-6 {
-            hit.normal
-        } else {
-            n
-        }
+        if vec3_len(n) <= 1e-6 { hit.normal } else { n }
     };
     if vec3_len(proj_normal) <= 1e-6 {
         return None;
@@ -2830,7 +2953,11 @@ impl<'a> LtxView<'a> {
     }
 }
 
-fn read_editor_domain(doc: &LtxView<'_>, action_sect: &str, idx: usize) -> Result<ParticleDomain, FormatError> {
+fn read_editor_domain(
+    doc: &LtxView<'_>,
+    action_sect: &str,
+    idx: usize,
+) -> Result<ParticleDomain, FormatError> {
     let dom_sect = format!("domain_{action_sect}_{idx:04}");
     let dtype = ParticleDomainType::from_u32(
         doc.read_u32(&dom_sect, "type")
@@ -2841,16 +2968,26 @@ fn read_editor_domain(doc: &LtxView<'_>, action_sect: &str, idx: usize) -> Resul
     let v2 = doc.read_vec3(&dom_sect, "v2").unwrap_or([0.0; 3]);
     Ok(ParticleDomain::from_editor_params(
         dtype,
-        [v0[0], v0[1], v0[2], v1[0], v1[1], v1[2], v2[0], v2[1], v2[2]],
+        [
+            v0[0], v0[1], v0[2], v1[0], v1[1], v1[2], v2[0], v2[1], v2[2],
+        ],
     ))
 }
 
-fn read_flt(doc: &LtxView<'_>, sect: &str, idx: usize, ver: u32, default: f32) -> Result<f32, FormatError> {
+fn read_flt(
+    doc: &LtxView<'_>,
+    sect: &str,
+    idx: usize,
+    ver: u32,
+    default: f32,
+) -> Result<f32, FormatError> {
     let key = format!("flt_{idx:04}");
     match doc.read_f32(sect, &key) {
         Some(v) => Ok(v),
         None if ver == 0 => Ok(default),
-        None => Err(FormatError::InvalidValue("missing flt parameter in .pe action")),
+        None => Err(FormatError::InvalidValue(
+            "missing flt parameter in .pe action",
+        )),
     }
 }
 
@@ -3380,7 +3517,14 @@ mod tests {
         let (lt, rb) = parsed.effects[0].frame.unwrap().calculate_tc(3);
         assert_eq!(lt, [0.5, 0.5]);
         assert_eq!(rb, [1.0, 1.0]);
-        assert_eq!(parsed.find_group("anomaly\\fire_group").unwrap().effects.len(), 1);
+        assert_eq!(
+            parsed
+                .find_group("anomaly\\fire_group")
+                .unwrap()
+                .effects
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -3466,7 +3610,10 @@ bool_0000 = true
                 velocity,
                 ..
             } => {
-                assert_eq!((*alpha, *particle_rate, *age, *age_sigma, *parent_motion), (0.75, 30.0, 1.5, 0.1, 0.25));
+                assert_eq!(
+                    (*alpha, *particle_rate, *age, *age_sigma, *parent_motion),
+                    (0.75, 30.0, 1.5, 0.1, 0.25)
+                );
                 assert_eq!(velocity.p1, [0.0, 2.0, 0.0]);
             }
             other => panic!("unexpected action {other:?}"),
@@ -3536,25 +3683,44 @@ blood_drop_size = 0.1
 "#;
         let cfg = BloodWallmarksConfig::from_ltx_str(ltx, "m_blood_marks").unwrap();
         assert_eq!(cfg.wallmarks.shader, "effects\\wallmark");
-        assert_eq!(cfg.wallmarks.textures, vec!["wm\\wm_blood_1", "wm\\wm_blood_2"]);
+        assert_eq!(
+            cfg.wallmarks.textures,
+            vec!["wm\\wm_blood_1", "wm\\wm_blood_2"]
+        );
         assert_eq!(cfg.blood_drops.textures, vec!["wm\\wm_blood_drop_1"]);
         assert!((cfg.nominal_hit - 0.5).abs() < 1e-6);
     }
 
     #[test]
     fn static_wallmark_projection_rejects_non_finite_inputs_and_invalid_mesh_indices() {
-        let cfg = StaticWallmarkConfig { size: 0.5, ..Default::default() };
+        let cfg = StaticWallmarkConfig {
+            size: 0.5,
+            ..Default::default()
+        };
         let non_finite = [([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])];
         assert!(project_static_wallmark_from_tris(&non_finite, 0, [0.0; 3], &cfg).is_none());
-        assert!(project_static_wallmark_from_tris(
-            &[([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
-            0, [f32::INFINITY, 0.0, 0.0], &cfg,
-        ).is_none());
-        let bad_size = StaticWallmarkConfig { size: f32::NAN, ..cfg };
-        assert!(project_static_wallmark_from_tris(
-            &[([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
-            0, [0.0; 3], &bad_size,
-        ).is_none());
+        assert!(
+            project_static_wallmark_from_tris(
+                &[([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
+                0,
+                [f32::INFINITY, 0.0, 0.0],
+                &cfg,
+            )
+            .is_none()
+        );
+        let bad_size = StaticWallmarkConfig {
+            size: f32::NAN,
+            ..cfg
+        };
+        assert!(
+            project_static_wallmark_from_tris(
+                &[([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])],
+                0,
+                [0.0; 3],
+                &bad_size,
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -3632,7 +3798,11 @@ blood_drop_size = 0.1
         assert_eq!(wm.vertices.len() % 3, 0);
         // Every projected vertex stays on z = 0 wall (90 deg side wall & suppress_wm excluded) and within [-0.5, 0.5]
         for v in &wm.vertices {
-            assert!(v.position[2].abs() < 1e-4, "vertex leaked off front wall: {:?}", v.position);
+            assert!(
+                v.position[2].abs() < 1e-4,
+                "vertex leaked off front wall: {:?}",
+                v.position
+            );
             assert!(v.position[0] >= -0.501 && v.position[0] <= 0.501);
             assert!(v.position[1] >= -0.501 && v.position[1] <= 0.501);
             assert!(v.uv[0] >= -1e-4 && v.uv[0] <= 1.0 + 1e-4);
@@ -3663,13 +3833,17 @@ blood_drop_size = 0.1
         let view = matrix_build_camera([0.0, 0.0, -4.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let proj = matrix_build_projection(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 50.0);
         let full = matrix_mul_44(&proj, &view);
-        let frustum = ClipFrustum::from_view_proj(&full, frustum_planes::LRTB | frustum_planes::FAR);
+        let frustum =
+            ClipFrustum::from_view_proj(&full, frustum_planes::LRTB | frustum_planes::FAR);
 
         // At t=9.0, elapsed = 5.0 / 10.0 = 0.5 -> alpha ~ 127
         let batches = pool.collect_visible_batches(9.0, [0.0, 0.0, -4.0], &frustum, 0.01);
         assert_eq!(batches.len(), 1);
         let a_byte = (batches[0].vertices[0].color >> 24) & 0xFF;
-        assert!((126..=128).contains(&a_byte), "expected ~127 alpha, got {a_byte}");
+        assert!(
+            (126..=128).contains(&a_byte),
+            "expected ~127 alpha, got {a_byte}"
+        );
 
         // At t=15.0, elapsed = 11.0 / 10.0 >= 1.0 -> rendered on frame of death & pruned
         let batches_end = pool.collect_visible_batches(15.0, [0.0, 0.0, -4.0], &frustum, 0.01);
@@ -3681,12 +3855,12 @@ blood_drop_size = 0.1
     fn test_skeleton_wallmark_projection_animated_deformation_and_pool() {
         use crate::camera::{matrix_build_camera, matrix_build_projection};
         use crate::chunk::ChunkWriter;
-        use crate::hom::{frustum_planes, ClipFrustum};
+        use crate::hom::{ClipFrustum, frustum_planes};
         use crate::ogf::ogf_chunks::*;
         use crate::ogf::{
-            matrix_mul_44, matrix_set_xyz_translate, skel_vert_type, BoneIkData, BoneIkSection,
-            BoneShape, BoneShapeType, JointLimit, OgfBone, OgfModel, OgfObb, OgfVertices,
-            OgfVisualType, VertBoned3W, XRAY_IDENTITY_MATRIX,
+            BoneIkData, BoneIkSection, BoneShape, BoneShapeType, JointLimit, OgfBone, OgfModel,
+            OgfObb, OgfVertices, OgfVisualType, VertBoned3W, XRAY_IDENTITY_MATRIX, matrix_mul_44,
+            matrix_set_xyz_translate, skel_vert_type,
         };
         use crate::skinning::{BoneMask, BonePalette, SkeletonCollisionIndex};
 
@@ -3746,7 +3920,11 @@ blood_drop_size = 0.1
         let make_bone = |id: u16, name: &str, p: Option<u16>, bind: [f32; 3]| OgfBone {
             id,
             name: name.to_string(),
-            parent_name: if p.is_some() { "root".into() } else { String::new() },
+            parent_name: if p.is_some() {
+                "root".into()
+            } else {
+                String::new()
+            },
             parent_id: p,
             children: if id == 0 { vec![1] } else { vec![] },
             obb: id_obb,
@@ -3828,7 +4006,9 @@ blood_drop_size = 0.1
             ib0.extend_from_slice(&i.to_le_bytes());
         }
         c0_w.write_chunk(OGF_INDICES, &ib0);
-        model.children.push(OgfModel::parse(&c0_w.into_bytes()).unwrap());
+        model
+            .children
+            .push(OgfModel::parse(&c0_w.into_bytes()).unwrap());
 
         // Child 1 (3W repeated bone IDs [0, 1, 1]): tests both bone 0 & bone 1 dedup AND repeated-bone skinning accuracy!
         let mut c1_w = ChunkWriter::new();
@@ -3909,16 +4089,18 @@ blood_drop_size = 0.1
 
         // Range cull beyond WALLMARK_RANGE_SKELETON (50m)
         cfg.camera_pos = Some([5.0, 0.0, -60.0]);
-        assert!(project_skeleton_wallmark(
-            &index,
-            &bind_pal,
-            &impact_xform,
-            &all_vis,
-            [5.0, 2.0, -5.0],
-            [0.0, 0.0, 1.0],
-            &cfg,
-        )
-        .is_none());
+        assert!(
+            project_skeleton_wallmark(
+                &index,
+                &bind_pal,
+                &impact_xform,
+                &all_vis,
+                [5.0, 2.0, -5.0],
+                [0.0, 0.0, 1.0],
+                &cfg,
+            )
+            .is_none()
+        );
 
         // Pool duplicate replacement (<0.02m) + separate object isolation
         let mut pool = SkeletonWallmarkPool::new();
@@ -3946,7 +4128,8 @@ blood_drop_size = 0.1
         let view = matrix_build_camera([10.0, 3.0, -6.0], [10.0, 3.0, 0.0], [0.0, 1.0, 0.0]);
         let proj = matrix_build_projection(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 50.0);
         let full = matrix_mul_44(&proj, &view);
-        let frustum = ClipFrustum::from_view_proj(&full, frustum_planes::LRTB | frustum_planes::FAR);
+        let frustum =
+            ClipFrustum::from_view_proj(&full, frustum_planes::LRTB | frustum_planes::FAR);
 
         // Elapsed (27.0 - 2.0) / 50.0 = 0.5 -> alpha ~ 127
         let batches = pool
@@ -3982,7 +4165,6 @@ blood_drop_size = 0.1
         assert_eq!(pool.len(), 0);
     }
 }
-
 
 #[cfg(test)]
 mod particle_numeric_validation_tests {
@@ -4022,17 +4204,17 @@ mod particle_numeric_validation_tests {
     }
 }
 
-
 #[cfg(test)]
 mod particle_group_ltx_safety_tests {
     use super::*;
 
     #[test]
     fn rejects_oversized_group_counts_and_non_finite_times() {
-        let oversized = "[_group]\\neffects_count = 4294967295\\n";
+        let oversized = "[_group]\neffects_count = 4294967295\n";
         assert!(ParticleGroupDef::from_pg_ltx("oversized", oversized).is_err());
 
-        let invalid_time = "[_group]\\neffects_count = 1\\ntimelimit = 10\\n[effect_0000]\\ntime0 = NaN\\ntime1 = 1\\n";
+        let invalid_time =
+            "[_group]\neffects_count = 1\ntimelimit = 10\n[effect_0000]\ntime0 = NaN\ntime1 = 1\n";
         assert!(ParticleGroupDef::from_pg_ltx("invalid", invalid_time).is_err());
     }
 }

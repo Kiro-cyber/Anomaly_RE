@@ -12,13 +12,13 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use xray_core::ltx_loader::OwnedLtxDocument;
 use xray_core::LtxDocument;
+use xray_core::ltx_loader::OwnedLtxDocument;
 
 use crate::chunk::FormatError;
 use crate::thm::{strip_texture_extension, texture_stem_to_dds_vpath};
 use crate::xml_ui::{
-    argb_to_rgba_f32, color_argb, subst_alpha, UiColorDefs, UiTextDef, UiViewport, UiWindowDef,
+    UiColorDefs, UiTextDef, UiViewport, UiWindowDef, argb_to_rgba_f32, color_argb, subst_alpha,
 };
 
 /// Standard font configuration section names loaded by `CFontManager::InitializeFonts`.
@@ -216,9 +216,7 @@ pub fn mbh_multi2wide(text: &str) -> (Vec<u16>, Vec<usize>) {
             if (b3 & 0xC0) != 0x80 {
                 return mbh_multi2wide_dumb(bytes);
             }
-            ((u16::from(b1) & 0x0F) << 12)
-                | ((u16::from(b2) & 0x3F) << 6)
-                | (u16::from(b3) & 0x3F)
+            ((u16::from(b1) & 0x0F) << 12) | ((u16::from(b2) & 0x3F) << 6) | (u16::from(b3) & 0x3F)
         } else {
             return mbh_multi2wide_dumb(bytes);
         };
@@ -374,7 +372,12 @@ impl FontGlyphQuad {
     /// Normalized atlas UVs `[u1, v1, u2, v2]` matching `xray_render_dx12::ui_canvas::GlyphQuad::uv_rect`.
     #[inline]
     pub fn uv_rect(&self) -> [f32; 4] {
-        [self.uv_min[0], self.uv_min[1], self.uv_max[0], self.uv_max[1]]
+        [
+            self.uv_min[0],
+            self.uv_min[1],
+            self.uv_max[0],
+            self.uv_max[1],
+        ]
     }
 
     /// Combined `(screen_rect_xywh, uv_rect_u1v1u2v2)` tuple ready for `UiCanvas::draw_glyph_quads`.
@@ -671,10 +674,7 @@ impl LtxQueryView for OwnedLtxDocument {
 }
 
 fn parse_f32_3_str(s: &str) -> Option<[f32; 3]> {
-    let mut parts = s
-        .split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty());
+    let mut parts = s.split(',').map(str::trim).filter(|p| !p.is_empty());
     let x = parts.next()?.parse::<f32>().ok()?;
     let y = parts.next()?.parse::<f32>().ok()?;
     let z = parts.next()?.parse::<f32>().ok()?;
@@ -682,10 +682,7 @@ fn parse_f32_3_str(s: &str) -> Option<[f32; 3]> {
 }
 
 fn parse_f32_2_str(s: &str) -> Option<[f32; 2]> {
-    let mut parts = s
-        .split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty());
+    let mut parts = s.split(',').map(str::trim).filter(|p| !p.is_empty());
     let x = parts.next()?.parse::<f32>().ok()?;
     let y = parts.next()?.parse::<f32>().ok()?;
     Some([x, y])
@@ -1396,7 +1393,8 @@ impl FontAtlas {
                         };
                         if break_end > start {
                             cur_line.push(UiColoredSegment {
-                                text: String::from_utf8_lossy(&bytes[start..break_end]).into_owned(),
+                                text: String::from_utf8_lossy(&bytes[start..break_end])
+                                    .into_owned(),
                                 color_argb: seg.color_argb,
                             });
                         }
@@ -1474,7 +1472,8 @@ impl FontAtlas {
         let base_y = bounds_xywh[1] + options.offset[1];
         let wnd_w = bounds_xywh[2];
         let wnd_h = bounds_xywh[3];
-        let line_step_y = options.draw.current_height * options.draw.scale[1] * options.draw.interval[1];
+        let line_step_y =
+            options.draw.current_height * options.draw.scale[1] * options.draw.interval[1];
 
         if !options.complex_mode {
             let masked;
@@ -1762,11 +1761,10 @@ height = 17
                 width: 11.5,
             }
         );
-        
-                // Mixed-case section name from real Anomaly fonts.ltx.
+
+        // Mixed-case section name from real Anomaly fonts.ltx.
         let mixed_case_cw_ini = "[Char Widths]\nheight = 16\n65 = 11.5\n";
-        let mixed_case_cw_atlas =
-            FontAtlas::parse_ini_str(mixed_case_cw_ini).unwrap();
+        let mixed_case_cw_atlas = FontAtlas::parse_ini_str(mixed_case_cw_ini).unwrap();
 
         assert_eq!(mixed_case_cw_atlas.kind, FontAtlasKind::CharWidths);
         assert_eq!(
@@ -1869,12 +1867,22 @@ height = 20
 
         // 3. Ellipsis truncation
         assert_eq!(
-            atlas.elide_line("ABCABC", 40.0, &FontDrawParams { current_height: 20.0, ..FontDrawParams::default() }),
+            atlas.elide_line(
+                "ABCABC",
+                40.0,
+                &FontDrawParams {
+                    current_height: 20.0,
+                    ..FontDrawParams::default()
+                }
+            ),
             "AB.."
         );
 
         // 4. UiWindowDef + UiViewport (1920x1080) integration + resolve_ui_font_section
-        assert_eq!(resolve_ui_font_section("letterica18"), "ui_font_letterica18_russian");
+        assert_eq!(
+            resolve_ui_font_section("letterica18"),
+            "ui_font_letterica18_russian"
+        );
         let wnd = UiWindowDef {
             tag: "cap".into(),
             id: None,
@@ -1920,7 +1928,6 @@ height = 20
     }
 }
 
-
 #[cfg(test)]
 mod unicode_path_safety_tests {
     use super::*;
@@ -1931,10 +1938,7 @@ mod unicode_path_safety_tests {
             font_atlas_ini_vpath("textures\\ééééé"),
             "textures\\ééééé.ini"
         );
-        assert_eq!(
-            font_atlas_ini_vpath("ééééé界"),
-            "textures\\ééééé界.ini"
-        );
+        assert_eq!(font_atlas_ini_vpath("ééééé界"), "textures\\ééééé界.ini");
         assert_eq!(
             font_atlas_ini_vpath("gamedata\\textures\\ui\\écran.dds"),
             "textures\\ui\\écran.ini"

@@ -9,8 +9,8 @@
 //! - `<root>/mods/<ModName>/...` (content treated as gamedata)
 //! - `<root>/gamedata/...` base game (already mounted by `mount_game_root`)
 
-use crate::vfs::VirtualFileSystem;
 use crate::VfsError;
+use crate::vfs::VirtualFileSystem;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -142,7 +142,11 @@ impl ModManager {
         let mut entries = Vec::new();
         for entry in fs::read_dir(&mods_dir).map_err(|e| VfsError::Io(e.to_string()))? {
             let entry = entry.map_err(|e| VfsError::Io(e.to_string()))?;
-            if entry.file_type().map_err(|e| VfsError::Io(e.to_string()))?.is_dir() {
+            if entry
+                .file_type()
+                .map_err(|e| VfsError::Io(e.to_string()))?
+                .is_dir()
+            {
                 entries.push(entry.path());
             }
         }
@@ -183,9 +187,9 @@ impl ModManager {
 
         for m in &mut self.mods {
             let id_l = m.id.to_ascii_lowercase();
-            m.enabled = needles.iter().any(|needle| {
-                id_l.contains(needle.as_str()) || needle.contains(id_l.as_str())
-            });
+            m.enabled = needles
+                .iter()
+                .any(|needle| id_l.contains(needle.as_str()) || needle.contains(id_l.as_str()));
         }
     }
 
@@ -193,6 +197,52 @@ impl ModManager {
         for m in &mut self.mods {
             m.enabled = true;
         }
+    }
+
+    pub fn set_enabled(&mut self, id: &str, enabled: bool) {
+        let key = id.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        for m in &mut self.mods {
+            if m.id.to_ascii_lowercase() == key {
+                m.enabled = enabled;
+                return;
+            }
+        }
+    }
+
+    /// Apply a launcher load-order profile: enabled mods are reordered to match
+    /// `enabled_ids_in_order` (later entries override earlier ones when mounted),
+    /// and any mod not listed is disabled.
+    pub fn apply_enabled_order(&mut self, enabled_ids_in_order: &[String]) {
+        let order: Vec<String> = enabled_ids_in_order
+            .iter()
+            .map(|id| id.trim().to_ascii_lowercase())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let mut by_id: std::collections::HashMap<String, ModEntry> = self
+            .mods
+            .drain(..)
+            .map(|entry| (entry.id.to_ascii_lowercase(), entry))
+            .collect();
+        let mut ordered = Vec::with_capacity(by_id.len());
+        for key in &order {
+            if let Some(mut entry) = by_id.remove(key) {
+                entry.enabled = true;
+                ordered.push(entry);
+            }
+        }
+        let mut disabled: Vec<ModEntry> = by_id
+            .into_values()
+            .map(|mut entry| {
+                entry.enabled = false;
+                entry
+            })
+            .collect();
+        disabled.sort_by(|a, b| a.id.cmp(&b.id));
+        ordered.append(&mut disabled);
+        self.mods = ordered;
     }
 
     pub fn enabled(&self) -> impl Iterator<Item = &ModEntry> {
@@ -211,7 +261,12 @@ impl ModManager {
         n
     }
 
-    pub fn set_status(&mut self, name_substr: &str, status: CompatStatus, notes: impl Into<String>) {
+    pub fn set_status(
+        &mut self,
+        name_substr: &str,
+        status: CompatStatus,
+        notes: impl Into<String>,
+    ) {
         let key = name_substr.trim().to_ascii_lowercase();
         if key.is_empty() {
             return;
@@ -309,14 +364,12 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "anomaly_mod_test_{}_{}",
-            std::process::id(),
-            nonce
-        ));
+        let root =
+            std::env::temp_dir().join(format!("anomaly_mod_test_{}_{}", std::process::id(), nonce));
         let mod_a = root.join("mods").join("MCM_test");
         fs::create_dir_all(mod_a.join("gamedata").join("configs")).unwrap();
-        let mut f = fs::File::create(mod_a.join("gamedata").join("configs").join("mcm.ltx")).unwrap();
+        let mut f =
+            fs::File::create(mod_a.join("gamedata").join("configs").join("mcm.ltx")).unwrap();
         writeln!(f, "[mcm]").unwrap();
         root
     }
@@ -349,7 +402,12 @@ mod tests {
     fn set_status_ignores_blank_selector() {
         let mut manager = ModManager::new();
         manager.set_status("", CompatStatus::Pass, "must not match every row");
-        assert!(manager.matrix.iter().all(|row| row.status == CompatStatus::NotYetTested));
+        assert!(
+            manager
+                .matrix
+                .iter()
+                .all(|row| row.status == CompatStatus::NotYetTested)
+        );
     }
 
     #[test]

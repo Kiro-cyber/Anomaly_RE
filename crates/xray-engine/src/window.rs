@@ -4,17 +4,24 @@
 //! input event forwarding for DirectX 12 rendering and X-Ray game loop ticks.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use windows::core::{BOOL, PCWSTR, w};
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, DEVMODEW, ENUM_DISPLAY_SETTINGS_MODE,
-    EnumDisplayMonitors, EnumDisplaySettingsW, GetMonitorInfoW, HDC, HMONITOR,
-    MonitorFromWindow, ScreenToClient, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, DEVMODEW, ENUM_DISPLAY_SETTINGS_MODE, EnumDisplayMonitors,
+    EnumDisplaySettingsW, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MONITORINFOEXW, MonitorFromWindow, ScreenToClient,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::{GetRawInputData, RegisterRawInputDevices, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE};
+use windows::Win32::UI::Input::{
+    GetRawInputData, HRAWINPUT, MOUSE_MOVE_ABSOLUTE, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RID_INPUT, RIM_TYPEMOUSE, RegisterRawInputDevices,
+};
+use windows::core::{BOOL, PCWSTR, w};
 fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn enqueue_window_event(events: &Mutex<Vec<WindowEvent>>, event: WindowEvent) {
@@ -22,15 +29,17 @@ fn enqueue_window_event(events: &Mutex<Vec<WindowEvent>>, event: WindowEvent) {
 }
 
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement, IsIconic, PeekMessageW, PostQuitMessage,
-    LoadCursorW, LoadIconW, RegisterClassExW, SetCursor, SetCursorPos, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
-    ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, GWLP_USERDATA, MSG,
-    PM_REMOVE, SW_HIDE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    HCURSOR, HTCLIENT, IDC_ARROW, WindowFromPoint, WM_INPUT, WM_SETCURSOR, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
-    GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WINDOWPLACEMENT,
+    AdjustWindowRectEx, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, ClipCursor, CreateWindowExW,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_STYLE, GWLP_USERDATA, GetClientRect,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement, HCURSOR, HTCLIENT,
+    IDC_ARROW, IsIconic, LoadCursorW, LoadIconW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage,
+    RegisterClassExW, SW_HIDE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetCursor, SetCursorPos, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
+    ShowWindow, TranslateMessage, WINDOWPLACEMENT, WM_CLOSE, WM_DESTROY, WM_INPUT, WM_KEYDOWN,
+    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
+    WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+    WindowFromPoint,
 };
 
 use crate::input::{EngineInput, MouseButton};
@@ -64,10 +73,7 @@ fn synthetic_events_are_not_dropped_when_event_queue_is_poisoned() {
     })
     .join();
 
-    enqueue_window_event(
-        &events,
-        WindowEvent::CloseRequested,
-    );
+    enqueue_window_event(&events, WindowEvent::CloseRequested);
     assert_eq!(
         lock_recover(&events).as_slice(),
         &[WindowEvent::CloseRequested],
@@ -82,12 +88,29 @@ fn borderless_fullscreen_covers_the_monitor_and_restores_the_client() {
         height: 480,
         visible: false,
         ..Default::default()
-    }).unwrap();
+    })
+    .unwrap();
     window.toggle_fullscreen().unwrap();
-    let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    unsafe { GetMonitorInfoW(MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST), &mut monitor).ok().unwrap(); }
-    assert_eq!(window.width(), (monitor.rcMonitor.right - monitor.rcMonitor.left) as u32);
-    assert_eq!(window.height(), (monitor.rcMonitor.bottom - monitor.rcMonitor.top) as u32);
+    let mut monitor = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        GetMonitorInfoW(
+            MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        )
+        .ok()
+        .unwrap();
+    }
+    assert_eq!(
+        window.width(),
+        (monitor.rcMonitor.right - monitor.rcMonitor.left) as u32
+    );
+    assert_eq!(
+        window.height(),
+        (monitor.rcMonitor.bottom - monitor.rcMonitor.top) as u32
+    );
     window.toggle_fullscreen().unwrap();
     assert_eq!((window.width(), window.height()), (640, 480));
 }
@@ -121,20 +144,33 @@ pub(crate) struct Monitor {
 
 impl Monitor {
     pub fn available() -> Vec<Self> {
-        unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        unsafe extern "system" fn collect(
+            handle: HMONITOR,
+            _: HDC,
+            _: *mut RECT,
+            data: LPARAM,
+        ) -> BOOL {
             let monitors = unsafe { &mut *(data.0 as *mut Vec<Monitor>) };
             let mut info = MONITORINFOEXW::default();
             info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
             if unsafe { GetMonitorInfoW(handle, &mut info.monitorInfo) }.as_bool() {
                 let bounds = info.monitorInfo.rcMonitor;
                 let name = String::from_utf16_lossy(&info.szDevice);
-                let id = name.trim_end_matches('\0').rsplit("DISPLAY").next()
+                let id = name
+                    .trim_end_matches('\0')
+                    .rsplit("DISPLAY")
+                    .next()
                     .and_then(|number| number.parse::<u32>().ok());
                 if let Some(id) = id {
                     monitors.push(Monitor {
-                        id, primary: info.monitorInfo.dwFlags & 1 != 0,
-                        desktop: [(bounds.right - bounds.left) as u32, (bounds.bottom - bounds.top) as u32],
-                        work: info.monitorInfo.rcWork, device: info.szDevice,
+                        id,
+                        primary: info.monitorInfo.dwFlags & 1 != 0,
+                        desktop: [
+                            (bounds.right - bounds.left) as u32,
+                            (bounds.bottom - bounds.top) as u32,
+                        ],
+                        work: info.monitorInfo.rcWork,
+                        device: info.szDevice,
                     });
                 }
             }
@@ -142,7 +178,12 @@ impl Monitor {
         }
         let mut monitors: Vec<Self> = Vec::new();
         unsafe {
-            let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM((&mut monitors as *mut Vec<Self>) as isize));
+            let _ = EnumDisplayMonitors(
+                None,
+                None,
+                Some(collect),
+                LPARAM((&mut monitors as *mut Vec<Self>) as isize),
+            );
         }
         monitors.sort_unstable_by_key(|monitor| monitor.id);
         monitors
@@ -151,8 +192,19 @@ impl Monitor {
     pub fn resolutions(&self) -> Vec<[u32; 2]> {
         let mut sizes = vec![self.desktop];
         for index in 0.. {
-            let mut info = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
-            if !unsafe { EnumDisplaySettingsW(PCWSTR(self.device.as_ptr()), ENUM_DISPLAY_SETTINGS_MODE(index), &mut info) }.as_bool() {
+            let mut info = DEVMODEW {
+                dmSize: size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            if !unsafe {
+                EnumDisplaySettingsW(
+                    PCWSTR(self.device.as_ptr()),
+                    ENUM_DISPLAY_SETTINGS_MODE(index),
+                    &mut info,
+                )
+            }
+            .as_bool()
+            {
                 break;
             }
             if info.dmPelsWidth >= 640 && info.dmPelsHeight >= 480 {
@@ -194,7 +246,13 @@ impl CursorMode {
     }
 
     fn raw_menu(self) -> bool {
-        matches!(self, Self::Menu { acceleration: false, .. })
+        matches!(
+            self,
+            Self::Menu {
+                acceleration: false,
+                ..
+            }
+        )
     }
 }
 
@@ -209,7 +267,9 @@ struct WindowInternalState {
 impl WindowInternalState {
     fn release_clip(&self) {
         if self.cursor_clip.take().is_some() {
-            unsafe { let _ = ClipCursor(None); }
+            unsafe {
+                let _ = ClipCursor(None);
+            }
         }
     }
 
@@ -221,25 +281,40 @@ impl WindowInternalState {
             return;
         }
         let mut client = RECT::default();
-        if unsafe { GetClientRect(hwnd, &mut client) }.is_err() || client.right <= 0 || client.bottom <= 0 {
+        if unsafe { GetClientRect(hwnd, &mut client) }.is_err()
+            || client.right <= 0
+            || client.bottom <= 0
+        {
             self.release_clip();
             return;
         }
-        let mut center = POINT { x: client.right / 2, y: client.bottom / 2 };
+        let mut center = POINT {
+            x: client.right / 2,
+            y: client.bottom / 2,
+        };
         if !unsafe { ClientToScreen(hwnd, &mut center) }.as_bool() {
             self.release_clip();
             return;
         }
-        let clip = RECT { left: center.x, right: center.x + 1, top: center.y, bottom: center.y + 1 };
+        let clip = RECT {
+            left: center.x,
+            right: center.x + 1,
+            top: center.y,
+            bottom: center.y + 1,
+        };
         if self.cursor_clip.get() != Some(clip) && unsafe { ClipCursor(Some(&clip)) }.is_ok() {
             self.cursor_clip.set(Some(clip));
         }
     }
 
     fn set_client_cursor(&self, hwnd: HWND) {
-        let arrow = matches!(self.cursor_mode.get(), CursorMode::System | CursorMode::Menu { drawn: false, .. })
-            || unsafe { GetForegroundWindow() != hwnd };
-        unsafe { SetCursor(arrow.then_some(self.arrow)); }
+        let arrow = matches!(
+            self.cursor_mode.get(),
+            CursorMode::System | CursorMode::Menu { drawn: false, .. }
+        ) || unsafe { GetForegroundWindow() != hwnd };
+        unsafe {
+            SetCursor(arrow.then_some(self.arrow));
+        }
     }
 }
 
@@ -281,8 +356,8 @@ impl EngineWindow {
         if !CLASS_REGISTERED.swap(true, Ordering::SeqCst) {
             // winresource's set_icon embeds the executable icon at resource ID 1.
             let icon_resource = windows::core::PCWSTR(1usize as *const u16);
-            let icon = unsafe { LoadIconW(Some(instance.into()), icon_resource) }
-                .unwrap_or_default();
+            let icon =
+                unsafe { LoadIconW(Some(instance.into()), icon_resource) }.unwrap_or_default();
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -312,18 +387,17 @@ impl EngineWindow {
             bottom: config.height as i32,
         };
         unsafe {
-            let _ = AdjustWindowRectEx(
-                &mut rect,
-                WS_OVERLAPPEDWINDOW,
-                false,
-                WS_EX_APPWINDOW,
-            );
+            let _ = AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, false, WS_EX_APPWINDOW);
         }
         let total_w = rect.right - rect.left;
         let total_h = rect.bottom - rect.top;
 
         // Encode title into null-terminated UTF-16
-        let title_utf16: Vec<u16> = config.title.encode_utf16().chain(std::iter::once(0)).collect();
+        let title_utf16: Vec<u16> = config
+            .title
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
 
         let state = Box::new(WindowInternalState {
             events: Mutex::new(Vec::with_capacity(32)),
@@ -365,9 +439,17 @@ impl EngineWindow {
         };
         if config.visible {
             // Keep the legacy button and pointer messages for UI while reading raw gameplay motion.
-            unsafe { RegisterRawInputDevices(&[RAWINPUTDEVICE {
-                usUsagePage: 0x01, usUsage: 0x02, hwndTarget: hwnd, ..Default::default()
-            }], size_of::<RAWINPUTDEVICE>() as u32)?; }
+            unsafe {
+                RegisterRawInputDevices(
+                    &[RAWINPUTDEVICE {
+                        usUsagePage: 0x01,
+                        usUsage: 0x02,
+                        hwndTarget: hwnd,
+                        ..Default::default()
+                    }],
+                    size_of::<RAWINPUTDEVICE>() as u32,
+                )?;
+            }
             if monitor > 0 {
                 window.place_windowed(monitor, [config.width, config.height])?;
             }
@@ -417,7 +499,12 @@ impl EngineWindow {
         self.windowed.is_some()
     }
 
-    pub(crate) fn apply_display(&mut self, borderless: bool, monitor: u32, size: [u32; 2]) -> windows::core::Result<()> {
+    pub(crate) fn apply_display(
+        &mut self,
+        borderless: bool,
+        monitor: u32,
+        size: [u32; 2],
+    ) -> windows::core::Result<()> {
         if self.is_borderless() {
             self.toggle_fullscreen()?;
         }
@@ -429,11 +516,21 @@ impl EngineWindow {
     }
 
     fn place_windowed(&mut self, monitor: u32, size: [u32; 2]) -> windows::core::Result<()> {
-        let mut rect = RECT { right: size[0] as i32, bottom: size[1] as i32, ..Default::default() };
-        unsafe { AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, false, WS_EX_APPWINDOW)?; }
+        let mut rect = RECT {
+            right: size[0] as i32,
+            bottom: size[1] as i32,
+            ..Default::default()
+        };
+        unsafe {
+            AdjustWindowRectEx(&mut rect, WS_OVERLAPPEDWINDOW, false, WS_EX_APPWINDOW)?;
+        }
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
-        let output = (monitor > 0).then(Monitor::available).into_iter().flatten().find(|output| output.id == monitor);
+        let output = (monitor > 0)
+            .then(Monitor::available)
+            .into_iter()
+            .flatten()
+            .find(|output| output.id == monitor);
         let (x, y, flags) = if let Some(output) = output {
             let x = output.work.left + ((output.work.right - output.work.left - width) / 2).max(0);
             let y = output.work.top + ((output.work.bottom - output.work.top - height) / 2).max(0);
@@ -462,15 +559,27 @@ impl EngineWindow {
                 self.windowed = None;
             } else {
                 let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                let mut placement = WINDOWPLACEMENT {
+                    length: size_of::<WINDOWPLACEMENT>() as u32,
+                    ..Default::default()
+                };
                 GetWindowPlacement(hwnd, &mut placement)?;
                 let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-                let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                let mut info = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
                 GetMonitorInfoW(monitor, &mut info).ok()?;
                 let bounds = info.rcMonitor;
                 SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW.0 as isize));
                 if let Err(err) = SetWindowPos(
-                    hwnd, None, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, flags,
+                    hwnd,
+                    None,
+                    bounds.left,
+                    bounds.top,
+                    bounds.right - bounds.left,
+                    bounds.bottom - bounds.top,
+                    flags,
                 ) {
                     SetWindowLongPtrW(hwnd, GWL_STYLE, style);
                     let _ = SetWindowPlacement(hwnd, &placement);
@@ -514,8 +623,10 @@ impl EngineWindow {
             if mode.has_pointer() && !previous.has_pointer() {
                 input.sync_mouse_position(pointer.x as f32, pointer.y as f32);
             }
-            if over_window && (0..self.width as i32).contains(&pointer.x)
-                && (0..self.height as i32).contains(&pointer.y) {
+            if over_window
+                && (0..self.width as i32).contains(&pointer.x)
+                && (0..self.height as i32).contains(&pointer.y)
+            {
                 self.state.set_client_cursor(self.hwnd);
             }
         }
@@ -532,8 +643,7 @@ impl EngineWindow {
         }
         if let Some(mut target) = raw_delta.and_then(|delta| {
             raw_menu_target(input.mouse_position(), delta, [self.width, self.height])
-        })
-            && target != pointer
+        }) && target != pointer
             && unsafe { ClientToScreen(self.hwnd, &mut target) }.as_bool()
             && self.is_foreground()
             && unsafe { SetCursorPos(target.x, target.y) }.is_ok()
@@ -633,21 +743,35 @@ impl EngineWindow {
     }
 }
 
-fn raw_menu_target((x, y): (f32, f32), (dx, dy): (f32, f32), [width, height]: [u32; 2]) -> Option<POINT> {
-    if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite()
-        || !(0.0..width as f32).contains(&x) || !(0.0..height as f32).contains(&y)
+fn raw_menu_target(
+    (x, y): (f32, f32),
+    (dx, dy): (f32, f32),
+    [width, height]: [u32; 2],
+) -> Option<POINT> {
+    if !x.is_finite()
+        || !y.is_finite()
+        || !dx.is_finite()
+        || !dy.is_finite()
+        || !(0.0..width as f32).contains(&x)
+        || !(0.0..height as f32).contains(&y)
     {
         return None;
     }
     let target_x = x + dx;
     let target_y = y + dy;
-    if !target_x.is_finite() || !target_y.is_finite()
-        || target_x < i32::MIN as f32 || target_x > i32::MAX as f32
-        || target_y < i32::MIN as f32 || target_y > i32::MAX as f32
+    if !target_x.is_finite()
+        || !target_y.is_finite()
+        || target_x < i32::MIN as f32
+        || target_x > i32::MAX as f32
+        || target_y < i32::MIN as f32
+        || target_y > i32::MAX as f32
     {
         return None;
     }
-    Some(POINT { x: target_x.round() as i32, y: target_y.round() as i32 })
+    Some(POINT {
+        x: target_x.round() as i32,
+        y: target_y.round() as i32,
+    })
 }
 
 #[cfg(test)]
@@ -660,9 +784,15 @@ fn raw_menu_moves_one_pixel_per_count_and_can_leave_the_client() {
     let second = raw_menu_target((first.x as f32, first.y as f32), (30.0, -10.0), size).unwrap();
     assert_eq!(fast, POINT { x: 200, y: 130 });
     assert_eq!(fast, second);
-    assert_eq!(raw_menu_target((1020.0, 30.0), (20.0, 0.0), size), Some(POINT { x: 1040, y: 30 }));
+    assert_eq!(
+        raw_menu_target((1020.0, 30.0), (20.0, 0.0), size),
+        Some(POINT { x: 1040, y: 30 })
+    );
     assert!(raw_menu_target((1040.0, 30.0), (20.0, 0.0), size).is_none());
-    assert_eq!(raw_menu_target(start, (0.0, 0.0), size), Some(POINT { x: 100, y: 150 }));
+    assert_eq!(
+        raw_menu_target(start, (0.0, 0.0), size),
+        Some(POINT { x: 100, y: 150 })
+    );
     assert_eq!(raw_menu_target(start, (f32::NAN, 0.0), size), None);
     assert_eq!(raw_menu_target(start, (f32::INFINITY, 0.0), size), None);
     assert_eq!(raw_menu_target(start, (f32::MAX, 0.0), size), None);
@@ -725,18 +855,29 @@ unsafe extern "system" fn wnd_proc(
                 guard.push(WindowEvent::KeyUp { vk });
                 return LRESULT(0);
             }
-            WM_INPUT if state.cursor_mode.get() == CursorMode::Captured || state.cursor_mode.get().raw_menu() => {
+            WM_INPUT
+                if state.cursor_mode.get() == CursorMode::Captured
+                    || state.cursor_mode.get().raw_menu() =>
+            {
                 let mut packet = RAWINPUT::default();
                 let mut size = size_of::<RAWINPUT>() as u32;
-                let read = unsafe { GetRawInputData(
-                    HRAWINPUT(lparam.0 as *mut _), RID_INPUT, Some((&mut packet as *mut RAWINPUT).cast()),
-                    &mut size, size_of::<RAWINPUTHEADER>() as u32,
-                ) };
+                let read = unsafe {
+                    GetRawInputData(
+                        HRAWINPUT(lparam.0 as *mut _),
+                        RID_INPUT,
+                        Some((&mut packet as *mut RAWINPUT).cast()),
+                        &mut size,
+                        size_of::<RAWINPUTHEADER>() as u32,
+                    )
+                };
                 if read == size_of::<RAWINPUT>() as u32 && packet.header.dwType == RIM_TYPEMOUSE.0 {
                     let mouse = unsafe { packet.data.mouse };
-                    if mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0 == 0 && (mouse.lLastX != 0 || mouse.lLastY != 0) {
+                    if mouse.usFlags.0 & MOUSE_MOVE_ABSOLUTE.0 == 0
+                        && (mouse.lLastX != 0 || mouse.lLastY != 0)
+                    {
                         lock_recover(&state.events).push(WindowEvent::MouseDelta {
-                            dx: mouse.lLastX as f32, dy: mouse.lLastY as f32,
+                            dx: mouse.lLastX as f32,
+                            dy: mouse.lLastY as f32,
                         });
                     }
                 }

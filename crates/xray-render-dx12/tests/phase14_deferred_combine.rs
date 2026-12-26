@@ -128,14 +128,7 @@ fn readback_rgba8(buffer: &ID3D12Resource, width: u32, height: u32, x: u32, y: u
     }
 }
 
-fn create_solid_color_rgba8_dds(
-    width: u32,
-    height: u32,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-) -> Vec<u8> {
+fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     let pixel_count = (width * height) as usize;
     let mut dds = vec![0u8; 128 + pixel_count * 4];
     dds[0..4].copy_from_slice(b"DDS ");
@@ -234,45 +227,84 @@ fn create_fullscreen_quad(renderer: &mut Dx12Renderer) -> xray_render_dx12::Mesh
 fn hud_gbuffer_uses_packed_bump_error_and_exported_bitangent() {
     let window = Window(unsafe {
         CreateWindowExW(
-            Default::default(), w!("STATIC"), w!("HUD material readback"), WS_OVERLAPPEDWINDOW,
-            0, 0, 64, 64, None, None, None, None,
-        ).unwrap()
+            Default::default(),
+            w!("STATIC"),
+            w!("HUD material readback"),
+            WS_OVERLAPPEDWINDOW,
+            0,
+            0,
+            64,
+            64,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
     });
     let mut renderer = Dx12Renderer::new(1).expect("DX12 device required");
     renderer.attach_window(window.0, 64, 64).unwrap();
-    let vertices = [[-0.6, 0.6, 0.8], [0.6, 0.6, 0.8], [0.0, -0.6, 0.8]].map(|position| {
-        HudVertex {
-            vertex: XRayVertex { position, normal: [0.0, 0.0, -1.0], tangent: [1.0, 0.0, 0.0], uv: [0.5; 2] },
+    let vertices =
+        [[-0.6, 0.6, 0.8], [0.6, 0.6, 0.8], [0.0, -0.6, 0.8]].map(|position| HudVertex {
+            vertex: XRayVertex {
+                position,
+                normal: [0.0, 0.0, -1.0],
+                tangent: [1.0, 0.0, 0.0],
+                uv: [0.5; 2],
+            },
             bitangent: [0.0, -1.0, 0.0],
-        }
-    });
+        });
     let mesh = renderer.create_hud_mesh(&vertices, &[0, 1, 2]).unwrap();
-    let (bump, error) = renderer.with_asset_uploads(|renderer| {
-        let bump = create_solid_color_rgba8_dds(4, 4, 128, 128, 255, 128);
-        let error = create_solid_color_rgba8_dds(4, 4, 191, 128, 128, 0);
-        Ok((
-            renderer.load_texture_from_dds("hud_bump", &bump)?,
-            renderer.load_texture_from_dds("hud_bump#", &error)?,
-        ))
-    }).unwrap();
+    let (bump, error) = renderer
+        .with_asset_uploads(|renderer| {
+            let bump = create_solid_color_rgba8_dds(4, 4, 128, 128, 255, 128);
+            let error = create_solid_color_rgba8_dds(4, 4, 191, 128, 128, 0);
+            Ok((
+                renderer.load_texture_from_dds("hud_bump", &bump)?,
+                renderer.load_texture_from_dds("hud_bump#", &error)?,
+            ))
+        })
+        .unwrap();
     renderer.begin_frame().unwrap();
     renderer.update_camera(&identity_camera()).unwrap();
     renderer.begin_gbuffer_pass().unwrap();
-    renderer.draw_gbuffer_surface(
-        mesh, None, Some(bump), Some(error), u32::MAX,
-        GBufferSurface::Hud { alpha_ref: None, packed_bump: true, material_id: 1.0 },
-    ).unwrap();
+    renderer
+        .draw_gbuffer_surface(
+            mesh,
+            None,
+            Some(bump),
+            Some(error),
+            u32::MAX,
+            GBufferSurface::Hud {
+                alpha_ref: None,
+                packed_bump: true,
+                material_id: 1.0,
+            },
+        )
+        .unwrap();
     renderer.end_gbuffer_pass().unwrap();
-    let targets = renderer.gbuffer_manager_mut().unwrap().targets.as_ref().unwrap();
+    let targets = renderer
+        .gbuffer_manager_mut()
+        .unwrap()
+        .targets
+        .as_ref()
+        .unwrap();
     let resources = [targets.normal.clone(), targets.material.clone()];
     let readbacks = resources.map(|resource| {
         let buffer = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
         let cmd = renderer.current_cmd_list.as_ref().unwrap();
-        transition(cmd, &resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            &resource,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let mut src = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(resource.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let mut dst = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(buffer.clone())),
@@ -281,7 +313,11 @@ fn hud_gbuffer_uses_packed_bump_error_and_exported_bitangent() {
                 PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                     Offset: 0,
                     Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                        Format: DXGI_FORMAT_R8G8B8A8_UNORM, Width: 64, Height: 64, Depth: 1, RowPitch: 256,
+                        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                        Width: 64,
+                        Height: 64,
+                        Depth: 1,
+                        RowPitch: 256,
                     },
                 },
             },
@@ -291,13 +327,21 @@ fn hud_gbuffer_uses_packed_bump_error_and_exported_bitangent() {
             ManuallyDrop::drop(&mut src.pResource);
             ManuallyDrop::drop(&mut dst.pResource);
         }
-        transition(cmd, &resource, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        transition(
+            cmd,
+            &resource,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        );
         buffer
     });
     renderer.end_frame(false).unwrap();
     renderer.wait_for_gpu().unwrap();
     let [normal, material] = readbacks.map(|buffer| readback_rgba8(&buffer, 64, 64, 32, 32));
-    assert!((180..=188).contains(&normal[0]) && (10..=16).contains(&normal[1]), "{normal:?}");
+    assert!(
+        (180..=188).contains(&normal[0]) && (10..=16).contains(&normal[1]),
+        "{normal:?}"
+    );
     assert_eq!(material, [96, 191, 64, 0]);
 }
 
@@ -328,7 +372,9 @@ fn test_gbuffer_mrt_rasterization_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: G-Buffer test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let mesh_handle = create_centered_quad(&mut renderer);
 
@@ -340,14 +386,20 @@ fn test_gbuffer_mrt_rasterization_hardware_readback() {
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
     renderer.begin_frame().expect("begin_frame failed");
 
-    renderer.begin_gbuffer_pass().expect("begin_gbuffer_pass failed");
+    renderer
+        .begin_gbuffer_pass()
+        .expect("begin_gbuffer_pass failed");
     renderer
         .draw_gbuffer_mesh(mesh_handle, Some(albedo_idx), None, None, u32::MAX)
         .expect("draw_gbuffer_mesh failed");
-    renderer.end_gbuffer_pass().expect("end_gbuffer_pass failed");
+    renderer
+        .end_gbuffer_pass()
+        .expect("end_gbuffer_pass failed");
 
     // Copy GBuffer Albedo target to readback buffer
     let albedo_res = {
@@ -428,7 +480,9 @@ fn test_gbuffer_mrt_rasterization_hardware_readback() {
     );
 
     let mut texture = |name: &str, [r, g, b, a]: [u8; 4]| {
-        renderer.load_texture_from_dds(name, &create_solid_color_rgba8_dds(4, 4, r, g, b, a)).unwrap()
+        renderer
+            .load_texture_from_dds(name, &create_solid_color_rgba8_dds(4, 4, r, g, b, a))
+            .unwrap()
     };
     let mask = texture("terrain_mask.dds", [128, 64, 31, 31]);
     let layers = [
@@ -440,24 +494,56 @@ fn test_gbuffer_mrt_rasterization_hardware_readback() {
     let transparent = texture("cutout.dds", [0, 255, 0, 0]);
     renderer.begin_frame().unwrap();
     renderer.begin_gbuffer_pass().unwrap();
-    renderer.draw_gbuffer_surface(
-        mesh_handle, Some(albedo_idx), None, None, u32::MAX,
-        GBufferSurface::Terrain { mask, layers: layers.map(Some), detail_scale: 80.0 },
-    ).unwrap();
-    renderer.draw_gbuffer_surface(
-        mesh_handle, Some(transparent), None, None, u32::MAX, GBufferSurface::AlphaTest(200),
-    ).unwrap();
+    renderer
+        .draw_gbuffer_surface(
+            mesh_handle,
+            Some(albedo_idx),
+            None,
+            None,
+            u32::MAX,
+            GBufferSurface::Terrain {
+                mask,
+                layers: layers.map(Some),
+                detail_scale: 80.0,
+            },
+        )
+        .unwrap();
+    renderer
+        .draw_gbuffer_surface(
+            mesh_handle,
+            Some(transparent),
+            None,
+            None,
+            u32::MAX,
+            GBufferSurface::AlphaTest(200),
+        )
+        .unwrap();
     renderer.end_gbuffer_pass().unwrap();
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    transition(cmd, &albedo_res, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    unsafe { cmd.CopyTextureRegion(&dst, 0, 0, 0, &src, None); }
-    transition(cmd, &albedo_res, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    transition(
+        cmd,
+        &albedo_res,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        D3D12_RESOURCE_STATE_COPY_SOURCE,
+    );
+    unsafe {
+        cmd.CopyTextureRegion(&dst, 0, 0, 0, &src, None);
+    }
+    transition(
+        cmd,
+        &albedo_res,
+        D3D12_RESOURCE_STATE_COPY_SOURCE,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+    );
     renderer.end_frame(false).unwrap();
     renderer.wait_for_gpu().unwrap();
 
     let center = readback_rgba8(&readback, 64, 64, 32, 32);
     for (actual, expected) in center.into_iter().zip([138i32, 41, 10, 255]) {
-        assert!((i32::from(actual) - expected).abs() <= 3, "terrain blend through cutout: {center:?}");
+        assert!(
+            (i32::from(actual) - expected).abs() <= 3,
+            "terrain blend through cutout: {center:?}"
+        );
     }
 }
 
@@ -488,7 +574,9 @@ fn test_deferred_combine_directional_sunlight() {
             panic!("Hardware test requires a usable DirectX 12 device: sunlight combine test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let mesh_handle = create_fullscreen_quad(&mut renderer);
 
@@ -500,15 +588,21 @@ fn test_deferred_combine_directional_sunlight() {
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
     renderer.begin_frame().expect("begin_frame failed");
 
     // 1. G-Buffer MRT pass
-    renderer.begin_gbuffer_pass().expect("begin_gbuffer_pass failed");
+    renderer
+        .begin_gbuffer_pass()
+        .expect("begin_gbuffer_pass failed");
     renderer
         .draw_gbuffer_mesh(mesh_handle, Some(albedo_idx), None, None, u32::MAX)
         .expect("draw_gbuffer_mesh failed");
-    renderer.end_gbuffer_pass().expect("end_gbuffer_pass failed");
+    renderer
+        .end_gbuffer_pass()
+        .expect("end_gbuffer_pass failed");
 
     // 2. Deferred Combine pass: Directional Sunlight pointing along -Z towards normal [0, 0, -1]
     let light_params = GpuLightParams {
@@ -633,7 +727,9 @@ fn test_deferred_combine_dynamic_point_light_attenuation() {
             panic!("Hardware test requires a usable DirectX 12 device: point light combine test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let mesh_handle = create_fullscreen_quad(&mut renderer);
 
@@ -644,22 +740,30 @@ fn test_deferred_combine_dynamic_point_light_attenuation() {
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Dynamic point light at NDC center (0, 0, 0.2) in front of quad (z=0.5)
     // Pure green light with range 1.0
     let green_light = DynamicLight::new_point([0.0, 0.0, 0.2], 1.0, [0.0, 1.0, 0.0, 1.0]);
     let gpu_lights = [green_light.evaluate_at(0.0)];
-    renderer.update_lights(&gpu_lights).expect("update_lights failed");
+    renderer
+        .update_lights(&gpu_lights)
+        .expect("update_lights failed");
 
     renderer.begin_frame().expect("begin_frame failed");
 
     // 1. G-Buffer MRT pass
-    renderer.begin_gbuffer_pass().expect("begin_gbuffer_pass failed");
+    renderer
+        .begin_gbuffer_pass()
+        .expect("begin_gbuffer_pass failed");
     renderer
         .draw_gbuffer_mesh(mesh_handle, Some(albedo_idx), None, None, u32::MAX)
         .expect("draw_gbuffer_mesh failed");
-    renderer.end_gbuffer_pass().expect("end_gbuffer_pass failed");
+    renderer
+        .end_gbuffer_pass()
+        .expect("end_gbuffer_pass failed");
 
     // 2. Deferred combine: No sun, no ambient (only dynamic point light)
     let light_params = GpuLightParams {
@@ -786,7 +890,9 @@ fn test_deferred_full_pipeline_gbuffer_combine_and_tonemap() {
             panic!("Hardware test requires a usable DirectX 12 device: full pipeline test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let mesh_handle = create_fullscreen_quad(&mut renderer);
 
@@ -798,15 +904,21 @@ fn test_deferred_full_pipeline_gbuffer_combine_and_tonemap() {
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
     renderer.begin_frame().expect("begin_frame failed");
 
     // Step 1: Render into GBuffer MRTs
-    renderer.begin_gbuffer_pass().expect("begin_gbuffer_pass failed");
+    renderer
+        .begin_gbuffer_pass()
+        .expect("begin_gbuffer_pass failed");
     renderer
         .draw_gbuffer_mesh(mesh_handle, Some(albedo_idx), None, None, u32::MAX)
         .expect("draw_gbuffer_mesh failed");
-    renderer.end_gbuffer_pass().expect("end_gbuffer_pass failed");
+    renderer
+        .end_gbuffer_pass()
+        .expect("end_gbuffer_pass failed");
 
     // Step 2: Combine Lighting into HDR
     let light_params = GpuLightParams {

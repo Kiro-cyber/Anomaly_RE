@@ -22,10 +22,10 @@ pub mod deferred;
 pub mod details;
 pub mod device;
 pub mod ffi;
-pub mod graph;
 pub mod geometry;
 pub mod geometry_abi;
 mod geometry_ffi;
+pub mod graph;
 pub mod heaps;
 pub mod lighting;
 pub mod particle;
@@ -41,6 +41,7 @@ pub mod texture;
 pub mod ui_canvas;
 pub mod wallmarks;
 
+pub use backend::{Dx12Backend, Dx12BackendError, frame_light_from_gpu, gpu_light_from_frame};
 pub use clouds::{CloudRenderer, CloudSimulation, CloudsPushConstants};
 pub use deferred::{
     DeferredCombinePipeline, DeferredPipeline, GBufferManager, GBufferMeshPipeline,
@@ -59,11 +60,8 @@ pub use postprocess::{
     TonemapParams,
 };
 pub use rain::{GpuRainDrop, RainManager, RainPushConstants, RainRenderer};
-pub use backend::{gpu_light_from_frame, frame_light_from_gpu, Dx12Backend, Dx12BackendError};
 pub use renderer::{DeviceState, Dx12Renderer, RenderStats};
 pub use shadow::{CascadedShadowAtlas, DirectionalShadowMap};
 pub use sky::{SkyPushConstants, SkyRenderer};
 pub use ui_canvas::{GlyphQuad, GpuUiQuad, UiCanvas, UiCanvasPipeline, UiPushConstants};
-pub use wallmarks::{
-    GpuWallmarkVertex, WallmarkPushConstants, WallmarkRenderer, WallmarksManager,
-};
+pub use wallmarks::{GpuWallmarkVertex, WallmarkPushConstants, WallmarkRenderer, WallmarksManager};

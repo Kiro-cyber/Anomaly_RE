@@ -16,14 +16,14 @@ pub mod spatial;
 
 pub use backend::{AudioOutputBackend, WasapiAudioOutput};
 pub use manager::{
-    classify_material_name, resolve_surface_category, AudioEngineStats, AudioManager,
-    AudioManagerConfig, SurfaceMaterialCategory,
+    AudioEngineStats, AudioManager, AudioManagerConfig, SurfaceMaterialCategory,
+    classify_material_name, resolve_surface_category,
 };
-pub use mixer::{AudioCategory, SoundClip, SpatialAudioMixer, VoiceId, DEFAULT_MIXER_SAMPLE_RATE};
+pub use mixer::{AudioCategory, DEFAULT_MIXER_SAMPLE_RATE, SoundClip, SpatialAudioMixer, VoiceId};
 pub use ogg_vorbis::{
-    decode_ogg_bytes, decode_ogg_from_vfs, open_ogg_stream, resolve_sound_vpath, DecodedOggAudio,
-    OggVorbisError, VorbisStreamDecoder,
+    DecodedOggAudio, OggVorbisError, VorbisStreamDecoder, decode_ogg_bytes, decode_ogg_from_vfs,
+    open_ogg_stream, resolve_sound_vpath,
 };
 pub use spatial::{
-    compute_spatial_gains, AttenuationModel, AudioEmitter3D, AudioListener, SpatialMixGains,
+    AttenuationModel, AudioEmitter3D, AudioListener, SpatialMixGains, compute_spatial_gains,
 };

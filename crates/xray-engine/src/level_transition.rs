@@ -32,6 +32,7 @@ use xray_formats::vfs_bridge::{
 use xray_formats::world_maps::GameLevelsConfig;
 use xray_formats::xml_ui::{UiTextureAtlasMap, UiViewport};
 use xray_net::{LevelChangeNotice, LevelChangePhase};
+use xray_render_dx12::Dx12Backend;
 use xray_render_dx12::Dx12Renderer;
 use xray_vfs::VirtualFileSystem;
 
@@ -153,7 +154,10 @@ pub fn lookup_level_metadata(
 
     let mut title = default_title.to_string();
     if let Some(cfg) = game_levels
-        && let Some(entry) = cfg.levels.iter().find(|e| canonical_level_name(&e.name) == id)
+        && let Some(entry) = cfg
+            .levels
+            .iter()
+            .find(|e| canonical_level_name(&e.name) == id)
         && !entry.caption.trim().is_empty()
     {
         let clean = entry.caption.trim();
@@ -306,7 +310,11 @@ impl LevelChangerVolume {
 
     /// Test whether a world-space actor position lies inside this changer's trigger shapes.
     pub fn contains_point(&self, point: [f32; 3]) -> bool {
-        if !point.iter().chain(self.origin.iter()).all(|value| value.is_finite()) {
+        if !point
+            .iter()
+            .chain(self.origin.iter())
+            .all(|value| value.is_finite())
+        {
             return false;
         }
         if self.shapes.is_empty() {
@@ -330,7 +338,11 @@ impl LevelChangerVolume {
 
 /// Evaluate whether `point` lies within a `CSE_Shape` attached at entity `origin`.
 pub fn point_in_server_shape(point: [f32; 3], origin: [f32; 3], shape: &ServerShapeDef) -> bool {
-    if !point.iter().chain(origin.iter()).all(|value| value.is_finite()) {
+    if !point
+        .iter()
+        .chain(origin.iter())
+        .all(|value| value.is_finite())
+    {
         return false;
     }
     let rel = [
@@ -343,7 +355,8 @@ pub fn point_in_server_shape(point: [f32; 3], origin: [f32; 3], shape: &ServerSh
     }
     match shape {
         ServerShapeDef::Sphere { center, radius } => {
-            if !center.iter().all(|value| value.is_finite()) || !radius.is_finite() || *radius < 0.0 {
+            if !center.iter().all(|value| value.is_finite()) || !radius.is_finite() || *radius < 0.0
+            {
                 return false;
             }
             // Use f64 intermediates: finite f32 coordinates can still overflow
@@ -386,27 +399,32 @@ pub fn point_in_server_shape(point: [f32; 3], origin: [f32; 3], shape: &ServerSh
                 return false;
             }
 
-            let det_x = p[0] * (a11 * a22 - a12 * a21)
-                - a01 * (p[1] * a22 - a12 * p[2])
+            let det_x = p[0] * (a11 * a22 - a12 * a21) - a01 * (p[1] * a22 - a12 * p[2])
                 + a02 * (p[1] * a21 - a11 * p[2]);
-            let det_y = a00 * (p[1] * a22 - a12 * p[2])
-                - p[0] * (a10 * a22 - a12 * a20)
+            let det_y = a00 * (p[1] * a22 - a12 * p[2]) - p[0] * (a10 * a22 - a12 * a20)
                 + a02 * (a10 * p[2] - p[1] * a20);
-            let det_z = a00 * (a11 * p[2] - p[1] * a21)
-                - a01 * (a10 * p[2] - p[1] * a20)
+            let det_z = a00 * (a11 * p[2] - p[1] * a21) - a01 * (a10 * p[2] - p[1] * a20)
                 + p[0] * (a10 * a21 - a11 * a20);
 
             let u = det_x * inv_det;
             let v = det_y * inv_det;
             let w = det_z * inv_det;
-            u.is_finite() && v.is_finite() && w.is_finite()
-                && u.abs() <= 0.5001 && v.abs() <= 0.5001 && w.abs() <= 0.5001
+            u.is_finite()
+                && v.is_finite()
+                && w.is_finite()
+                && u.abs() <= 0.5001
+                && v.abs() <= 0.5001
+                && w.abs() <= 0.5001
         }
     }
 }
 
 fn advance_transition_elapsed(elapsed: f32, dt: f32) -> f32 {
-    let elapsed = if elapsed.is_finite() && elapsed >= 0.0 { elapsed } else { 0.0 };
+    let elapsed = if elapsed.is_finite() && elapsed >= 0.0 {
+        elapsed
+    } else {
+        0.0
+    };
     let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
     (f64::from(elapsed) + f64::from(dt)).min(f64::from(f32::MAX)) as f32
 }
@@ -428,14 +446,22 @@ pub struct TravelPrompt {
 }
 
 impl TravelPrompt {
-    fn read_dialog(&self, vfs: &VirtualFileSystem, size: [u32; 2], language: &str) -> Option<MessageBox> {
+    fn read_dialog(
+        &self,
+        vfs: &VirtualFileSystem,
+        size: [u32; 2],
+        language: &str,
+    ) -> Option<MessageBox> {
         let vp = UiViewport::new(size[0] as f32, size[1] as f32);
         let xml = load_ui_xml_for_viewport_from_vfs(vfs, "message_box.xml", &vp).ok()?;
         let table = load_localization_table_from_vfs(vfs, language).ok();
         let text = |key: &str, fallback: &str| {
-            table.as_ref().map(|table| table.translate(key))
+            table
+                .as_ref()
+                .map(|table| table.translate(key))
                 .filter(|value| *value != key && !value.is_empty())
-                .unwrap_or(fallback).to_owned()
+                .unwrap_or(fallback)
+                .to_owned()
         };
         let template = match (self.invitation.enabled, self.invitation.scripted) {
             (false, _) => "message_box_change_level_disabled",
@@ -446,7 +472,11 @@ impl TravelPrompt {
             let target = text(&self.invitation.hint, &format!("to {}", self.target_title));
             text("st_level_changer_descr", "Move %s?").replace("%s", &target)
         } else {
-            let fallback = if self.invitation.enabled { "Move to the next area?" } else { "This route is closed." };
+            let fallback = if self.invitation.enabled {
+                "Move to the next area?"
+            } else {
+                "This route is closed."
+            };
             text(&self.invitation.hint, fallback)
         };
         MessageBox::read(xml.navigate(template, 0)?, text, Some(message), "")
@@ -703,7 +733,12 @@ impl LevelTransitionManager {
         self.rejected_position = None;
         self.discover_authored_changers(world, alife, vfs);
         for manual in &self.manual_changers {
-            if manual.source_level == lvl && !self.changers.iter().any(|changer| changer.entity_id == manual.entity_id) {
+            if manual.source_level == lvl
+                && !self
+                    .changers
+                    .iter()
+                    .any(|changer| changer.entity_id == manual.entity_id)
+            {
                 self.changers.push(manual.clone());
             }
         }
@@ -779,7 +814,11 @@ impl LevelTransitionManager {
             spawn_angles: changer.spawn_angles,
             next_graph_vertex: changer.next_graph_vertex,
             next_level_vertex: changer.next_level_vertex,
-            invitation: self.invitations.get(&changer.entity_id).cloned().unwrap_or_default(),
+            invitation: self
+                .invitations
+                .get(&changer.entity_id)
+                .cloned()
+                .unwrap_or_default(),
         });
         None
     }
@@ -791,7 +830,11 @@ impl LevelTransitionManager {
         networked: bool,
         audio: Option<&mut AudioManager>,
     ) -> Option<LevelChangeNotice> {
-        if self.active_prompt.as_ref().is_some_and(|prompt| !prompt.invitation.enabled) {
+        if self
+            .active_prompt
+            .as_ref()
+            .is_some_and(|prompt| !prompt.invitation.enabled)
+        {
             return None;
         }
         let prompt = self.active_prompt.take()?;
@@ -841,7 +884,9 @@ impl LevelTransitionManager {
     }
 
     pub(crate) fn take_reject_position(&mut self) -> Option<([f32; 3], Option<[f32; 2]>)> {
-        self.rejected_position.take().map(|reject| (reject.feet, reject.pitch_yaw))
+        self.rejected_position
+            .take()
+            .map(|reject| (reject.feet, reject.pitch_yaw))
     }
 
     pub(crate) fn prepare_travel_dialog(
@@ -851,9 +896,13 @@ impl LevelTransitionManager {
         language: &str,
     ) {
         if let Some(prompt) = &self.active_prompt
-            && self.travel_dialog.as_ref().is_none_or(|(dialog_size, _)| *dialog_size != size)
+            && self
+                .travel_dialog
+                .as_ref()
+                .is_none_or(|(dialog_size, _)| *dialog_size != size)
         {
-            let dialog = vfs.and_then(|vfs| prompt.read_dialog(vfs, size, language))
+            let dialog = vfs
+                .and_then(|vfs| prompt.read_dialog(vfs, size, language))
                 .unwrap_or_else(|| prompt.fallback_dialog());
             self.travel_dialog = Some((size, dialog));
         }
@@ -922,9 +971,7 @@ impl LevelTransitionManager {
             return None;
         }
         let transition_id = if let Some(id) = explicit_id {
-            self.next_transition_id = self
-                .next_transition_id
-                .max(u64::from(id).saturating_add(1));
+            self.next_transition_id = self.next_transition_id.max(u64::from(id).saturating_add(1));
             id
         } else {
             let id = u32::try_from(self.next_transition_id).ok()?;
@@ -1005,7 +1052,10 @@ impl LevelTransitionManager {
         }
         self.prepare_travel_dialog(None, [viewport_w, viewport_h], "eng");
         let vp = UiViewport::new(viewport_w as f32, viewport_h as f32);
-        let choice = self.travel_dialog.as_ref().and_then(|(_, dialog)| dialog.choice_at(vp, input.mouse_position()));
+        let choice = self
+            .travel_dialog
+            .as_ref()
+            .and_then(|(_, dialog)| dialog.choice_at(vp, input.mouse_position()));
         if input.is_mouse_just_pressed(MouseButton::Left) {
             self.pressed_travel_choice = choice;
         }
@@ -1073,7 +1123,7 @@ impl LevelTransitionManager {
         vfs: Option<&VirtualFileSystem>,
         world: &mut Option<LoadedWorld>,
         alife: &mut Option<AlifeManager>,
-        renderer: &mut Option<Dx12Renderer>,
+        renderer: &mut Option<Dx12Backend>,
         render_bridge: &mut Option<RenderBridge>,
         inventory: &mut InventoryManager,
         hud_weapon: &mut HudWeaponController,
@@ -1105,38 +1155,44 @@ impl LevelTransitionManager {
                 actor_stats.position = active.spawn_pos;
                 actor_stats.angles = active.spawn_angles;
 
-                let (quests, weather_snapshot, game_time_ms, time_factor, normal_time_factor, peers) =
-                    if let Some(mgr) = alife.as_ref() {
-                        let mut q = mgr.graph_and_quests.clone();
-                        q.sync_registries();
-                        let weather_snap = world
-                            .as_ref()
-                            .map(|w| w.weather.to_scop_weather())
-                            .unwrap_or_else(|| mgr.weather_snapshot.clone());
-                        let peer_list: Vec<RemotePeerAvatar> =
-                            mgr.remote_peers.values().cloned().collect();
-                        (
-                            q,
-                            weather_snap,
-                            mgr.game_time_ms,
-                            mgr.time_factor,
-                            mgr.normal_time_factor,
-                            peer_list,
-                        )
-                    } else {
-                        let weather_snap = world
-                            .as_ref()
-                            .map(|w| w.weather.to_scop_weather())
-                            .unwrap_or_default();
-                        (
-                            ScopGraphAndQuests::default(),
-                            weather_snap,
-                            0,
-                            10.0,
-                            10.0,
-                            Vec::new(),
-                        )
-                    };
+                let (
+                    quests,
+                    weather_snapshot,
+                    game_time_ms,
+                    time_factor,
+                    normal_time_factor,
+                    peers,
+                ) = if let Some(mgr) = alife.as_ref() {
+                    let mut q = mgr.graph_and_quests.clone();
+                    q.sync_registries();
+                    let weather_snap = world
+                        .as_ref()
+                        .map(|w| w.weather.to_scop_weather())
+                        .unwrap_or_else(|| mgr.weather_snapshot.clone());
+                    let peer_list: Vec<RemotePeerAvatar> =
+                        mgr.remote_peers.values().cloned().collect();
+                    (
+                        q,
+                        weather_snap,
+                        mgr.game_time_ms,
+                        mgr.time_factor,
+                        mgr.normal_time_factor,
+                        peer_list,
+                    )
+                } else {
+                    let weather_snap = world
+                        .as_ref()
+                        .map(|w| w.weather.to_scop_weather())
+                        .unwrap_or_default();
+                    (
+                        ScopGraphAndQuests::default(),
+                        weather_snap,
+                        0,
+                        10.0,
+                        10.0,
+                        Vec::new(),
+                    )
+                };
 
                 active.carried = Some(CarriedWorldSnapshot {
                     scoc: scoc_saved,
@@ -1351,7 +1407,8 @@ impl LevelTransitionManager {
                 let synced = if !has_connected_peer {
                     true
                 } else if is_network_host {
-                    if active.peer_ready_received || active.elapsed_sec >= self.coop_sync_timeout_sec
+                    if active.peer_ready_received
+                        || active.elapsed_sec >= self.coop_sync_timeout_sec
                     {
                         if !active.commit_sent {
                             active.commit_sent = true;
@@ -1446,10 +1503,7 @@ impl LevelTransitionManager {
             renderer.ui_fill_rect(layout.loading_splash_rect, [0.06, 0.08, 0.08, 0.96]);
             drawn += 1;
             let splash_tex = vfs.and_then(|vfs_ref| {
-                for cand in [
-                    active.intro_dds_vpath.as_str(),
-                    "textures\\ui\\ui_load.dds",
-                ] {
+                for cand in [active.intro_dds_vpath.as_str(), "textures\\ui\\ui_load.dds"] {
                     if let Some(existing) = renderer.get_texture(cand) {
                         return Some(existing.descriptor_index);
                     }
@@ -1477,7 +1531,12 @@ impl LevelTransitionManager {
                     [0.14, 0.21, 0.18, 0.85],
                 );
                 renderer.ui_fill_rect(
-                    [sr[0] + 6.0, sr[1] + sr[3] * 0.62, sr[2] - 12.0, sr[3] * 0.30],
+                    [
+                        sr[0] + 6.0,
+                        sr[1] + sr[3] * 0.62,
+                        sr[2] - 12.0,
+                        sr[3] * 0.30,
+                    ],
                     [0.24, 0.19, 0.12, 0.85],
                 );
                 drawn += 2;
@@ -1516,7 +1575,10 @@ impl LevelTransitionManager {
                 drawn += f.draw_text(
                     renderer,
                     &header,
-                    [layout.loading_card_rect[0] + 20.0, layout.loading_card_rect[1] + 12.0],
+                    [
+                        layout.loading_card_rect[0] + 20.0,
+                        layout.loading_card_rect[1] + 12.0,
+                    ],
                     18.0,
                     [0.95, 0.92, 0.80, 1.0],
                 );
@@ -1549,9 +1611,17 @@ impl LevelTransitionManager {
                 fallback = prompt.fallback_dialog();
                 &fallback
             };
-            drawn += dialog.draw(&mut MenuArt {
-                renderer, vfs, atlas, vp: UiViewport::new(fw, fh),
-            }, font, None, None);
+            drawn += dialog.draw(
+                &mut MenuArt {
+                    renderer,
+                    vfs,
+                    atlas,
+                    vp: UiViewport::new(fw, fh),
+                },
+                font,
+                None,
+                None,
+            );
         }
 
         drawn
@@ -1592,51 +1662,134 @@ mod tests {
         manager.next_transition_id = u64::from(u32::MAX);
 
         manager.start_transition_internal(
-            None, 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
+            None,
+            0,
+            "l02_garbage",
+            "start",
+            [0.0; 3],
+            [0.0; 3],
+            0,
+            0,
+            false,
+            false,
         );
         assert_eq!(
-            manager.active_transition.as_ref().map(|active| active.transition_id),
+            manager
+                .active_transition
+                .as_ref()
+                .map(|active| active.transition_id),
             Some(u32::MAX)
         );
 
         manager.state = TransitionState::Idle;
         manager.active_transition = None;
-        assert!(manager.start_transition_internal(
-            None, 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
-        ).is_none());
+        assert!(
+            manager
+                .start_transition_internal(
+                    None,
+                    0,
+                    "l02_garbage",
+                    "start",
+                    [0.0; 3],
+                    [0.0; 3],
+                    0,
+                    0,
+                    false,
+                    false,
+                )
+                .is_none()
+        );
 
         let mut explicit = LevelTransitionManager::new("l01_escape");
         explicit.start_transition_internal(
-            Some(u32::MAX), 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
+            Some(u32::MAX),
+            0,
+            "l02_garbage",
+            "start",
+            [0.0; 3],
+            [0.0; 3],
+            0,
+            0,
+            false,
+            false,
         );
         explicit.state = TransitionState::Idle;
         explicit.active_transition = None;
-        assert!(explicit.start_transition_internal(
-            None, 0, "l02_garbage", "start", [0.0; 3], [0.0; 3], 0, 0, false, false,
-        ).is_none());
+        assert!(
+            explicit
+                .start_transition_internal(
+                    None,
+                    0,
+                    "l02_garbage",
+                    "start",
+                    [0.0; 3],
+                    [0.0; 3],
+                    0,
+                    0,
+                    false,
+                    false,
+                )
+                .is_none()
+        );
     }
 
     #[test]
     fn trigger_shapes_reject_non_finite_and_overflowing_geometry() {
-        let sphere = ServerShapeDef::Sphere { center: [0.0; 3], radius: 5.0 };
+        let sphere = ServerShapeDef::Sphere {
+            center: [0.0; 3],
+            radius: 5.0,
+        };
         assert!(point_in_server_shape([3.0, 0.0, 0.0], [0.0; 3], &sphere));
-        assert!(!point_in_server_shape([f32::NAN, 0.0, 0.0], [0.0; 3], &sphere));
-        assert!(!point_in_server_shape([0.0; 3], [f32::INFINITY, 0.0, 0.0], &sphere));
-        let infinite_radius = ServerShapeDef::Sphere { center: [0.0; 3], radius: f32::INFINITY };
+        assert!(!point_in_server_shape(
+            [f32::NAN, 0.0, 0.0],
+            [0.0; 3],
+            &sphere
+        ));
+        assert!(!point_in_server_shape(
+            [0.0; 3],
+            [f32::INFINITY, 0.0, 0.0],
+            &sphere
+        ));
+        let infinite_radius = ServerShapeDef::Sphere {
+            center: [0.0; 3],
+            radius: f32::INFINITY,
+        };
         assert!(!point_in_server_shape([0.0; 3], [0.0; 3], &infinite_radius));
         let huge_sphere = ServerShapeDef::Sphere {
             center: [-f32::MAX, 0.0, 0.0],
             radius: f32::MAX,
         };
-        assert!(!point_in_server_shape([f32::MAX, 0.0, 0.0], [0.0; 3], &huge_sphere));
+        assert!(!point_in_server_shape(
+            [f32::MAX, 0.0, 0.0],
+            [0.0; 3],
+            &huge_sphere
+        ));
         let invalid_box = ServerShapeDef::Box([
-            f32::NAN, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+            f32::NAN,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
         ]);
         assert!(!point_in_server_shape([0.0; 3], [0.0; 3], &invalid_box));
 
         let mut fallback = LevelChangerVolume::spherical(
-            1, "fallback", "l01_escape", "l02_garbage",
-            [0.0; 3], 5.0, [0.0; 3], [0.0; 3], false,
+            1,
+            "fallback",
+            "l01_escape",
+            "l02_garbage",
+            [0.0; 3],
+            5.0,
+            [0.0; 3],
+            [0.0; 3],
+            false,
         );
         fallback.shapes.clear();
         assert!(fallback.contains_point([3.0, 0.0, 0.0]));
@@ -1680,11 +1833,17 @@ mod tests {
         });
 
         // Outside all volumes
-        assert!(mgr.scan_player_triggers([0.0, 0.0, 0.0], 0, false).is_none());
+        assert!(
+            mgr.scan_player_triggers([0.0, 0.0, 0.0], 0, false)
+                .is_none()
+        );
         assert!(mgr.active_prompt.is_none());
 
         // Inside sphere volume -> prompts travel to Garbage
-        assert!(mgr.scan_player_triggers([13.0, 1.0, 241.0], 0, false).is_none());
+        assert!(
+            mgr.scan_player_triggers([13.0, 1.0, 241.0], 0, false)
+                .is_none()
+        );
         let prompt = mgr.active_prompt.as_ref().expect("expected travel prompt");
         assert_eq!(prompt.target_level, "l02_garbage");
         assert_eq!(prompt.target_title, "Garbage");
@@ -1696,13 +1855,25 @@ mod tests {
         mgr.scan_player_triggers([13.0, 1.0, 241.0], 0, false);
         assert!(mgr.active_prompt.is_some());
         mgr.cancel_prompt(None);
-        assert!(mgr.scan_player_triggers([13.0, 1.0, 241.0], 0, false).is_none());
+        assert!(
+            mgr.scan_player_triggers([13.0, 1.0, 241.0], 0, false)
+                .is_none()
+        );
         assert!(mgr.active_prompt.is_none());
 
         // Step outside then into box trigger -> prompts travel to Zaton
-        assert!(mgr.scan_player_triggers([0.0, 0.0, 0.0], 0, false).is_none());
-        assert!(mgr.scan_player_triggers([54.5, 2.5, -15.5], 0, false).is_none());
-        let zaton_prompt = mgr.active_prompt.as_ref().expect("expected Zaton box prompt");
+        assert!(
+            mgr.scan_player_triggers([0.0, 0.0, 0.0], 0, false)
+                .is_none()
+        );
+        assert!(
+            mgr.scan_player_triggers([54.5, 2.5, -15.5], 0, false)
+                .is_none()
+        );
+        let zaton_prompt = mgr
+            .active_prompt
+            .as_ref()
+            .expect("expected Zaton box prompt");
         assert_eq!(zaton_prompt.target_level, "zaton");
         assert_eq!(zaton_prompt.target_title, "Zaton");
 
@@ -1720,20 +1891,36 @@ mod tests {
         let mut mgr = LevelTransitionManager::new("l02_garbage");
         let spawn = [10.0, 2.0, 20.0];
         mgr.register_changer(LevelChangerVolume::spherical(
-            1, "Garbage route", "l02_garbage", "l01_escape", [0.0; 3],
-            2.0, spawn, [0.0; 3], false,
+            1,
+            "Garbage route",
+            "l02_garbage",
+            "l01_escape",
+            [0.0; 3],
+            2.0,
+            spawn,
+            [0.0; 3],
+            false,
         ));
-        mgr.invitations.insert(1, Invitation {
-            scripted: true,
-            reject: Some(RejectPosition { feet: [3.0, 0.0, 0.0], pitch_yaw: None }),
-            ..Invitation::default()
-        });
+        mgr.invitations.insert(
+            1,
+            Invitation {
+                scripted: true,
+                reject: Some(RejectPosition {
+                    feet: [3.0, 0.0, 0.0],
+                    pitch_yaw: None,
+                }),
+                ..Invitation::default()
+            },
+        );
 
         mgr.scan_player_triggers([0.0; 3], 0, false);
         assert_eq!(mgr.state, TransitionState::Idle);
         assert!(mgr.active_prompt.is_some());
         mgr.scan_player_triggers([5.0; 3], 0, false);
-        assert!(mgr.active_prompt.is_some(), "open dialog survives trigger scans");
+        assert!(
+            mgr.active_prompt.is_some(),
+            "open dialog survives trigger scans"
+        );
         mgr.cancel_prompt(None);
         assert_eq!(mgr.take_reject_position(), Some(([3.0, 0.0, 0.0], None)));
         mgr.advance_invitation_clock(6.0);

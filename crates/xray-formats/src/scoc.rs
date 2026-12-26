@@ -295,7 +295,9 @@ impl ScocValue {
     #[inline]
     pub fn as_i64_round(&self) -> Option<i64> {
         match self {
-            Self::Number(n) if n.is_finite() && *n >= -MAX_EXACT_LUA_INT && *n <= MAX_EXACT_LUA_INT => {
+            Self::Number(n)
+                if n.is_finite() && *n >= -MAX_EXACT_LUA_INT && *n <= MAX_EXACT_LUA_INT =>
+            {
                 Some(n.round() as i64)
             }
             _ => None,
@@ -383,13 +385,19 @@ impl ScocFile {
                 return Err(FormatError::UnexpectedEof);
             }
             if bytes[0] != SCOC_MAGIC {
-                return Err(FormatError::InvalidValue("invalid .scoc magic byte (expected 0x8e)"));
+                return Err(FormatError::InvalidValue(
+                    "invalid .scoc magic byte (expected 0x8e)",
+                ));
             }
             if bytes[1] != LUA_TTABLE {
-                return Err(FormatError::InvalidValue("invalid .scoc root Lua type (expected 0x05 table)"));
+                return Err(FormatError::InvalidValue(
+                    "invalid .scoc root Lua type (expected 0x05 table)",
+                ));
             }
             if bytes[2] != MAR_TVAL {
-                return Err(FormatError::InvalidValue("invalid .scoc root table flags (expected 0x02 MAR_TVAL)"));
+                return Err(FormatError::InvalidValue(
+                    "invalid .scoc root table flags (expected 0x02 MAR_TVAL)",
+                ));
             }
             return Err(FormatError::InvalidValue(
                 ".scoc payload length does not match file size",
@@ -460,7 +468,9 @@ pub fn decode_marshal_value(bytes: &[u8]) -> Result<ScocValue, FormatError> {
         return Err(FormatError::UnexpectedEof);
     }
     if bytes[0] != SCOC_MAGIC {
-        return Err(FormatError::InvalidValue("invalid lmarshal magic byte (expected 0x8e)"));
+        return Err(FormatError::InvalidValue(
+            "invalid lmarshal magic byte (expected 0x8e)",
+        ));
     }
     let mut cur = ByteCursor::new(&bytes[1..]);
     let mut seen = Vec::new();
@@ -516,16 +526,18 @@ fn encode_value_depth(
         ScocValue::UserTable(tbl) => {
             let mut inner = Vec::new();
             encode_table_payload_depth(tbl, &mut inner, depth + 1)?;
-            let len = u32::try_from(inner.len())
-                .map_err(|_| FormatError::InvalidValue(".scoc user table payload exceeds u32 max"))?;
+            let len = u32::try_from(inner.len()).map_err(|_| {
+                FormatError::InvalidValue(".scoc user table payload exceeds u32 max")
+            })?;
             out.push(LUA_TTABLE);
             out.push(MAR_TUSR);
             out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(&inner);
         }
         ScocValue::Function { bytecode, upvalues } => {
-            let bc_len = u32::try_from(bytecode.len())
-                .map_err(|_| FormatError::InvalidValue(".scoc function bytecode exceeds u32 max"))?;
+            let bc_len = u32::try_from(bytecode.len()).map_err(|_| {
+                FormatError::InvalidValue(".scoc function bytecode exceeds u32 max")
+            })?;
             let mut upval_buf = Vec::new();
             encode_table_payload_depth(upvalues, &mut upval_buf, depth + 1)?;
             let upval_len = u32::try_from(upval_buf.len())
@@ -738,7 +750,9 @@ fn decode_value_cursor(
                 _ => Ok(ScocValue::Nil),
             }
         }
-        _ => Err(FormatError::InvalidValue("unknown Lua type tag in .scoc stream")),
+        _ => Err(FormatError::InvalidValue(
+            "unknown Lua type tag in .scoc stream",
+        )),
     }
 }
 
@@ -1004,7 +1018,11 @@ impl ScocSkillLevel {
     }
 
     pub fn to_scoc_value(&self) -> ScocValue {
-        if self.scalar_only && self.extra.is_empty() && self.unlocked.is_none() && self.experience == 0.0 {
+        if self.scalar_only
+            && self.extra.is_empty()
+            && self.unlocked.is_none()
+            && self.experience == 0.0
+        {
             return ScocValue::int(self.current_level);
         }
         let mut tbl = ScocTable::new();
@@ -1394,7 +1412,9 @@ impl ScocPeerState {
             for entry in &self.visited_campfires {
                 match &entry.key {
                     ScocCampfireKey::Id(id) => cf_tbl.set_i64(*id, entry.state.clone()),
-                    ScocCampfireKey::Name(name) => cf_tbl.set_str(name.clone(), entry.state.clone()),
+                    ScocCampfireKey::Name(name) => {
+                        cf_tbl.set_str(name.clone(), entry.state.clone())
+                    }
                 }
             }
             root.set_str("visited_campfires", ScocValue::Table(cf_tbl));
@@ -1486,11 +1506,26 @@ mod tests {
 
         let decoded = ScocFile::parse(&bytes).expect("decode .scoc");
         assert_eq!(decoded, file);
-        assert_eq!(decoded.root.get_str("flag_true").unwrap().as_bool(), Some(true));
-        assert_eq!(decoded.root.get_str("flag_false").unwrap().as_bool(), Some(false));
-        assert_eq!(decoded.root.get_str("float_val").unwrap().as_f64(), Some(0.875));
-        assert_eq!(decoded.root.get_str("int_val").unwrap().as_i64(), Some(123_456_789));
-        assert_eq!(decoded.root.get_str("text_val").unwrap().as_str(), Some("wpn_ak74"));
+        assert_eq!(
+            decoded.root.get_str("flag_true").unwrap().as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            decoded.root.get_str("flag_false").unwrap().as_bool(),
+            Some(false)
+        );
+        assert_eq!(
+            decoded.root.get_str("float_val").unwrap().as_f64(),
+            Some(0.875)
+        );
+        assert_eq!(
+            decoded.root.get_str("int_val").unwrap().as_i64(),
+            Some(123_456_789)
+        );
+        assert_eq!(
+            decoded.root.get_str("text_val").unwrap().as_str(),
+            Some("wpn_ak74")
+        );
         assert_eq!(decoded.root.get_table("nested"), Some(&inner));
 
         // Verify generic `marshal.encode` / `marshal.decode` entrypoints for scalar roots too.
@@ -1532,7 +1567,11 @@ mod tests {
 
         let parsed = ScocFile::parse(&raw).expect("decode MAR_TREF stream");
         assert_eq!(
-            parsed.root.get_table("a").and_then(|t| t.get_str("shared")).and_then(ScocValue::as_bool),
+            parsed
+                .root
+                .get_table("a")
+                .and_then(|t| t.get_str("shared"))
+                .and_then(ScocValue::as_bool),
             Some(true)
         );
         assert_eq!(parsed.root.get_table("b"), parsed.root.get_table("a"));
@@ -1587,7 +1626,9 @@ mod tests {
         peer.head_tbl.head = Some("stalker_neutral_head_3".to_string());
         peer.head_tbl.visual = Some("actors\\stalker_hero\\stalker_hero_exo".to_string());
         peer.head_tbl.faction = Some("stalker".to_string());
-        peer.head_tbl.extra.set_str("skin_variant", ScocValue::int(2));
+        peer.head_tbl
+            .extra
+            .set_str("skin_variant", ScocValue::int(2));
 
         peer.visited_campfires.push(ScocCampfireEntry::by_id(1820));
         peer.visited_campfires
@@ -1628,7 +1669,15 @@ mod tests {
 
         let alt_bytes = ScocFile::new(alt_root).to_bytes().unwrap();
         let alt_file = ScocFile::parse(&alt_bytes).unwrap();
-        assert_eq!(alt_file.root.get_str("zone_ru").unwrap().as_xray_string().as_deref(), Some("Кордон"));
+        assert_eq!(
+            alt_file
+                .root
+                .get_str("zone_ru")
+                .unwrap()
+                .as_xray_string()
+                .as_deref(),
+            Some("Кордон")
+        );
         let alt_peer = alt_file.extract_peer_state();
         assert!(alt_peer.is_level_visited("jupiter"));
         assert_eq!(alt_peer.skills_levels["tinkering"].current_level, 5);
@@ -1642,7 +1691,10 @@ mod tests {
         let parsed_both = ScocInventoryItem::from_scoc_table(&with_both, None);
         assert_eq!(parsed_both.section, "wpn_ak74_m1");
         assert_eq!(
-            parsed_both.extra.get_str("name").and_then(ScocValue::as_str),
+            parsed_both
+                .extra
+                .get_str("name")
+                .and_then(ScocValue::as_str),
             Some("wpn_ak74_m1_4096")
         );
 

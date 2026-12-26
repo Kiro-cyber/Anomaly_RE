@@ -74,7 +74,12 @@ impl RenderGraph {
     }
 
     /// Declare a resource in the graph
-    pub fn create_resource(&mut self, name: &str, initial_state: ResourceState, is_transient: bool) -> ResourceHandle {
+    pub fn create_resource(
+        &mut self,
+        name: &str,
+        initial_state: ResourceState,
+        is_transient: bool,
+    ) -> ResourceHandle {
         let handle = ResourceHandle(self.resources.len() as u32);
         self.resources.push(ResourceDesc {
             name: name.to_string(),
@@ -136,18 +141,15 @@ impl RenderGraph {
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); pass_count];
         let mut in_degree: Vec<usize> = vec![0; pass_count];
         let mut last_writer: Vec<Option<usize>> = vec![None; self.resources.len()];
-        let mut readers_since_write: Vec<Vec<usize>> =
-            vec![Vec::new(); self.resources.len()];
+        let mut readers_since_write: Vec<Vec<usize>> = vec![Vec::new(); self.resources.len()];
 
-        let add_dependency = |from: usize,
-                              to: usize,
-                              adj: &mut Vec<Vec<usize>>,
-                              in_degree: &mut Vec<usize>| {
-            if from != to && !adj[from].contains(&to) {
-                adj[from].push(to);
-                in_degree[to] += 1;
-            }
-        };
+        let add_dependency =
+            |from: usize, to: usize, adj: &mut Vec<Vec<usize>>, in_degree: &mut Vec<usize>| {
+                if from != to && !adj[from].contains(&to) {
+                    adj[from].push(to);
+                    in_degree[to] += 1;
+                }
+            };
 
         for (pass_idx, pass) in self.passes.iter().enumerate() {
             for &(resource, _) in &pass.reads {
@@ -236,7 +238,10 @@ impl RenderGraph {
             }
 
             for (res, req_state, is_write) in required {
-                let cur_state = current_states.get(&res).copied().unwrap_or(ResourceState::Common);
+                let cur_state = current_states
+                    .get(&res)
+                    .copied()
+                    .unwrap_or(ResourceState::Common);
                 if cur_state != req_state {
                     barriers.push(ResourceBarrier::Transition {
                         resource: res,
@@ -269,12 +274,16 @@ pub struct PassBuilder<'a> {
 
 impl<'a> PassBuilder<'a> {
     pub fn read(self, resource: ResourceHandle, state: ResourceState) -> Self {
-        self.graph.passes[self.pass_handle.0 as usize].reads.push((resource, state));
+        self.graph.passes[self.pass_handle.0 as usize]
+            .reads
+            .push((resource, state));
         self
     }
 
     pub fn write(self, resource: ResourceHandle, state: ResourceState) -> Self {
-        self.graph.passes[self.pass_handle.0 as usize].writes.push((resource, state));
+        self.graph.passes[self.pass_handle.0 as usize]
+            .writes
+            .push((resource, state));
         self
     }
 
@@ -317,15 +326,25 @@ mod tests {
 
         // Lighting pass must transition gbuffer_albedo from RenderTarget to PixelShaderResource
         let lighting_pass = schedule.pass_order[2];
-        let barriers = schedule.pre_pass_barriers.get(&lighting_pass).expect("Expected barriers");
+        let barriers = schedule
+            .pre_pass_barriers
+            .get(&lighting_pass)
+            .expect("Expected barriers");
 
-        let albedo_barrier = barriers.iter().find(|b| match b {
-            ResourceBarrier::Transition { resource, .. } => *resource == gbuffer_albedo,
-            _ => false,
-        }).unwrap();
+        let albedo_barrier = barriers
+            .iter()
+            .find(|b| match b {
+                ResourceBarrier::Transition { resource, .. } => *resource == gbuffer_albedo,
+                _ => false,
+            })
+            .unwrap();
 
         match albedo_barrier {
-            ResourceBarrier::Transition { state_before, state_after, .. } => {
+            ResourceBarrier::Transition {
+                state_before,
+                state_after,
+                ..
+            } => {
                 assert_eq!(*state_before, ResourceState::RenderTarget);
                 assert_eq!(*state_after, ResourceState::PixelShaderResource);
             }
@@ -361,18 +380,24 @@ mod tests {
         let mut rg = RenderGraph::new();
         let resource = rg.create_resource("History", ResourceState::Common, false);
 
-        let first_write = rg.add_pass("WriteA")
+        let first_write = rg
+            .add_pass("WriteA")
             .write(resource, ResourceState::UnorderedAccess)
             .finish();
-        let read = rg.add_pass("ReadA")
+        let read = rg
+            .add_pass("ReadA")
             .read(resource, ResourceState::NonPixelShaderResource)
             .finish();
-        let second_write = rg.add_pass("WriteB")
+        let second_write = rg
+            .add_pass("WriteB")
             .write(resource, ResourceState::UnorderedAccess)
             .finish();
 
         let schedule = rg.compile().unwrap();
-        let positions: HashMap<_, _> = schedule.pass_order.iter().enumerate()
+        let positions: HashMap<_, _> = schedule
+            .pass_order
+            .iter()
+            .enumerate()
             .map(|(index, handle)| (*handle, index))
             .collect();
         assert!(positions[&first_write] < positions[&read]);
@@ -431,7 +456,10 @@ mod tests {
 
         let schedule = rg.compile().expect("Graph compilation failed");
         let step2_pass = schedule.pass_order[1];
-        let barriers = schedule.pre_pass_barriers.get(&step2_pass).expect("Expected UAV barrier");
+        let barriers = schedule
+            .pre_pass_barriers
+            .get(&step2_pass)
+            .expect("Expected UAV barrier");
 
         assert_eq!(barriers.len(), 1);
         match &barriers[0] {

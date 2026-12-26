@@ -17,12 +17,12 @@ use std::f32::consts::{PI, TAU};
 use crate::cform::CformBvh;
 use crate::lanims::pack_rgba_f32;
 use crate::ogf::{
-    matrix_mul_43, matrix_set_hpb, matrix_transform_point, XRayMatrix, XRAY_IDENTITY_MATRIX,
+    XRAY_IDENTITY_MATRIX, XRayMatrix, matrix_mul_43, matrix_set_hpb, matrix_transform_point,
 };
 use crate::particles::{
-    papi_flags, ped_flags, pg_effect_flags, CompiledParticleAction, ParticleActionKind,
-    ParticleCollisionParams, ParticleDomain, ParticleDomainType, ParticleEffectDef,
-    ParticleGroupDef, ParticlesLibrary,
+    CompiledParticleAction, ParticleActionKind, ParticleCollisionParams, ParticleDomain,
+    ParticleDomainType, ParticleEffectDef, ParticleGroupDef, ParticlesLibrary, papi_flags,
+    ped_flags, pg_effect_flags,
 };
 use crate::skinning::{matrix_transform_dir, normalize_vec3};
 
@@ -305,11 +305,7 @@ impl ParticleRng {
         // 24 precision bits divided by 2^24 stays strictly < 1.0 in f32 except tiny rounding
         let bits = (self.next_u64() >> 40) as u32;
         let v = (bits as f32) * (1.0 / 16_777_216.0);
-        if v >= 1.0 {
-            0.999_999_94
-        } else {
-            v
-        }
+        if v >= 1.0 { 0.999_999_94 } else { v }
     }
 
     /// Positive `(0.0, 1.0]` uniform sample safe for `ln()`.
@@ -336,7 +332,11 @@ impl ParticleRng {
             let y = -self.open_unit_f32().ln();
             let threshold = (-0.5 * (y - 1.0) * (y - 1.0)).exp();
             if self.unit_f32() <= threshold {
-                let sign = if (self.next_u64() & 1) != 0 { 1.0 } else { -1.0 };
+                let sign = if (self.next_u64() & 1) != 0 {
+                    1.0
+                } else {
+                    -1.0
+                };
                 return sign * y * sigma * ONE_OVER_SIGMA_EXP;
             }
         }
@@ -380,7 +380,8 @@ impl PerlinNoise3 {
             loop {
                 for comp in &mut v {
                     let rnd = msvcrt_rand();
-                    *comp = ((rnd % ((NOISE_B * 2) as i32)) - NOISE_B as i32) as f32 / NOISE_B as f32;
+                    *comp =
+                        ((rnd % ((NOISE_B * 2) as i32)) - NOISE_B as i32) as f32 / NOISE_B as f32;
                 }
                 s = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
                 if s <= 1.0 && s > 1e-12 {
@@ -821,7 +822,12 @@ impl RuntimeAction {
         }
     }
 
-    fn transform(&mut self, full: &XRayMatrix, translation_only: &XRayMatrix, parent_vel_arg: [f32; 3]) {
+    fn transform(
+        &mut self,
+        full: &XRayMatrix,
+        translation_only: &XRayMatrix,
+        parent_vel_arg: [f32; 3],
+    ) {
         let m = if (self.flags & papi_flags::ALLOW_ROTATE) != 0 {
             full
         } else {
@@ -996,13 +1002,13 @@ impl RuntimeAction {
     }
 }
 
-/// Stateful CPU simulator for a single `ParticleEffectDef` (`CParticleEffect`).
-#[derive(Debug, Clone)]
 fn valid_parent_transform(xform: &XRayMatrix, velocity: [f32; 3]) -> bool {
     xform.iter().flatten().all(|value| value.is_finite())
         && velocity.iter().all(|value| value.is_finite())
 }
 
+/// Stateful CPU simulator for a single `ParticleEffectDef` (`CParticleEffect`).
+#[derive(Debug, Clone)]
 pub struct ParticleEffectInstance {
     pub def: ParticleEffectDef,
     actions: Vec<RuntimeAction>,
@@ -1107,12 +1113,7 @@ impl ParticleEffectInstance {
     /// When `use_world_xform` is `false` (default in X-Ray), actions themselves are transformed
     /// into world space so particles simulate in world coordinates; when `true`, particles
     /// remain in local space and are transformed during billboard emission.
-    pub fn update_parent(
-        &mut self,
-        xform: XRayMatrix,
-        velocity: [f32; 3],
-        use_world_xform: bool,
-    ) {
+    pub fn update_parent(&mut self, xform: XRayMatrix, velocity: [f32; 3], use_world_xform: bool) {
         if !valid_parent_transform(&xform, velocity) {
             return;
         }
@@ -1349,8 +1350,7 @@ impl ParticleEffectInstance {
                             if dot3(vt, vt) <= params.sqr_cutoff {
                                 p_mut.vel = sub3(vt, vn_scaled);
                             } else {
-                                p_mut.vel =
-                                    sub3(scale3(vt, params.one_minus_friction), vn_scaled);
+                                p_mut.vel = sub3(scale3(vt, params.one_minus_friction), vn_scaled);
                             }
                             p_mut.pos = add3(p_mut.pos_b, scale3(p_mut.vel, dt));
                             pick_needed = true;
@@ -1995,7 +1995,8 @@ fn execute_action(
                 let t_cub_inv_3dt2 = (dt * dt * 3.0) / (t * t * t);
                 for p in particles.iter_mut() {
                     for k in 0..3 {
-                        let b = (-2.0 * t * p.vel[k] + 3.0 * p.pos_b[k] - 3.0 * p.pos[k]) * t_sqr_inv_2dt;
+                        let b = (-2.0 * t * p.vel[k] + 3.0 * p.pos_b[k] - 3.0 * p.pos[k])
+                            * t_sqr_inv_2dt;
                         let a = (t * p.vel[k] - 2.0 * p.pos_b[k] + 2.0 * p.pos[k]) * t_cub_inv_3dt2;
                         p.vel[k] += a + b;
                     }
@@ -2436,7 +2437,14 @@ fn execute_bounce(
                     continue;
                 }
                 let nmag = dot3(p.vel, position.p2);
-                apply_bounce_velocity(p, position.p2, nmag, one_minus_friction, resilience, cutoff_sqr);
+                apply_bounce_velocity(
+                    p,
+                    position.p2,
+                    nmag,
+                    one_minus_friction,
+                    resilience,
+                    cutoff_sqr,
+                );
             }
         }
         ParticleDomainType::Sphere => {
@@ -2479,7 +2487,14 @@ fn execute_bounce(
                 if rad2 > r1_sqr || rad2 < r2_sqr {
                     continue;
                 }
-                apply_bounce_velocity(p, position.p2, nv, one_minus_friction, resilience, cutoff_sqr);
+                apply_bounce_velocity(
+                    p,
+                    position.p2,
+                    nv,
+                    one_minus_friction,
+                    resilience,
+                    cutoff_sqr,
+                );
             }
         }
         ParticleDomainType::Triangle | ParticleDomainType::Rectangle => {
@@ -2511,7 +2526,14 @@ fn execute_bounce(
                 if outside {
                     continue;
                 }
-                apply_bounce_velocity(p, position.p2, nv, one_minus_friction, resilience, cutoff_sqr);
+                apply_bounce_velocity(
+                    p,
+                    position.p2,
+                    nv,
+                    one_minus_friction,
+                    resilience,
+                    cutoff_sqr,
+                );
             }
         }
         _ => {}
@@ -2541,10 +2563,7 @@ fn plane_uv_basis(dom: &ParticleDomain) -> Option<([f32; 3], [f32; 3])> {
     let u = dom.u;
     let v = dom.v;
     let w = cross3(u, v);
-    let denom = w[2] * u[0] * v[1]
-        - w[2] * u[1] * v[0]
-        - u[2] * w[0] * v[1]
-        - u[0] * v[2] * w[1]
+    let denom = w[2] * u[0] * v[1] - w[2] * u[1] * v[0] - u[2] * w[0] * v[1] - u[0] * v[2] * w[1]
         + v[2] * w[0] * u[1]
         + u[2] * v[0] * w[1];
     if denom.abs() <= 1e-12 {
@@ -2608,7 +2627,9 @@ impl GroupRuntimeItem {
     }
 
     fn is_playing(&self) -> bool {
-        self.effect.as_ref().is_some_and(ParticleEffectInstance::is_playing)
+        self.effect
+            .as_ref()
+            .is_some_and(ParticleEffectInstance::is_playing)
     }
 }
 
@@ -2691,8 +2712,14 @@ impl ParticleGroupInstance {
             .iter()
             .map(|it| {
                 it.effect.as_ref().map_or(0, |e| e.particles().len())
-                    + it.related_children.iter().map(|c| c.particles().len()).sum::<usize>()
-                    + it.free_children.iter().map(|c| c.particles().len()).sum::<usize>()
+                    + it.related_children
+                        .iter()
+                        .map(|c| c.particles().len())
+                        .sum::<usize>()
+                    + it.free_children
+                        .iter()
+                        .map(|c| c.particles().len())
+                        .sum::<usize>()
             })
             .sum()
     }
@@ -2862,7 +2889,9 @@ impl ParticleGroupInstance {
                     any_bounds = true;
                 }
             }
-            runtime.free_children.retain(ParticleEffectInstance::is_playing);
+            runtime
+                .free_children
+                .retain(ParticleEffectInstance::is_playing);
         }
 
         if self.deferred_stop && !any_playing {
@@ -3080,7 +3109,9 @@ impl ParticleGroupInstance {
                     any_bounds = true;
                 }
             }
-            runtime.free_children.retain(ParticleEffectInstance::is_playing);
+            runtime
+                .free_children
+                .retain(ParticleEffectInstance::is_playing);
         }
 
         if self.deferred_stop && !any_playing {
@@ -3133,7 +3164,10 @@ fn spawn_child_effect(
 ) -> ParticleEffectInstance {
     let mut child = ParticleEffectInstance::new(def, seed);
     let child_fstep = (child.def.update_step_ms.max(1) as f32) / 1000.0;
-    let mut vel = scale3(sub3(parent_particle.pos, parent_particle.pos_b), 1.0 / child_fstep);
+    let mut vel = scale3(
+        sub3(parent_particle.pos, parent_particle.pos_b),
+        1.0 / child_fstep,
+    );
     let mut m = if parent_use_xform {
         vel = matrix_transform_dir(&parent_xform, vel);
         parent_xform
@@ -3195,7 +3229,12 @@ fn dir_from_hp(h: f32, p: f32) -> [f32; 3] {
 }
 
 #[inline]
-fn merge_aabb(dst_min: &mut [f32; 3], dst_max: &mut [f32; 3], src_min: [f32; 3], src_max: [f32; 3]) {
+fn merge_aabb(
+    dst_min: &mut [f32; 3],
+    dst_max: &mut [f32; 3],
+    src_min: [f32; 3],
+    src_max: [f32; 3],
+) {
     for k in 0..3 {
         dst_min[k] = dst_min[k].min(src_min[k]);
         dst_max[k] = dst_max[k].max(src_max[k]);
@@ -3239,19 +3278,13 @@ mod tests {
             frame_q8: 0,
             animate_ccw: false,
         });
-        let billboards = instance.emit_billboards(
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        );
+        let billboards =
+            instance.emit_billboards([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
         assert_eq!(billboards[0].center, [1.0, 2.0, 3.0]);
 
         instance.update_parent(XRAY_IDENTITY_MATRIX, [f32::INFINITY, 0.0, 0.0], true);
-        let billboards = instance.emit_billboards(
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        );
+        let billboards =
+            instance.emit_billboards([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
         assert_eq!(billboards[0].center, [1.0, 2.0, 3.0]);
     }
 
@@ -3441,7 +3474,8 @@ mod tests {
         assert_eq!(bbs[0].uv_max, [1.0, 0.5]);
         assert_eq!(bbs[0].half_size, [1.0, 2.0]);
 
-        let (qverts, qidx) = inst.emit_billboard_mesh([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+        let (qverts, qidx) =
+            inst.emit_billboard_mesh([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
         assert_eq!(qverts.len(), 20);
         assert_eq!(qidx.len(), 30);
         assert_eq!(&qidx[0..6], &[0, 1, 2, 3, 2, 1]);

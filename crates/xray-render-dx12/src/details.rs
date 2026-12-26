@@ -5,11 +5,11 @@
 
 use std::ops::Range;
 
-use windows::core::{Error, Result as WinResult, HRESULT};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::geometry::UploadBuffer;
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
@@ -307,7 +307,11 @@ impl DetailRenderer {
         pso_desc.RTVFormats[..3].fill(DXGI_FORMAT_R8G8B8A8_UNORM);
         let gbuffer_pso = unsafe { device.CreateGraphicsPipelineState(&pso_desc)? };
 
-        Ok(Self { root, pso, gbuffer_pso })
+        Ok(Self {
+            root,
+            pso,
+            gbuffer_pso,
+        })
     }
 
     /// Render instanced foliage objects
@@ -328,8 +332,18 @@ impl DetailRenderer {
         height: u32,
     ) {
         self.render_into(
-            cmd, camera_va, bindless_heap, vertices_va, instances_va, vertex_count, instance_count,
-            push, &[rtv], dsv, width, height,
+            cmd,
+            camera_va,
+            bindless_heap,
+            vertices_va,
+            instances_va,
+            vertex_count,
+            instance_count,
+            push,
+            &[rtv],
+            dsv,
+            width,
+            height,
         );
     }
 
@@ -354,7 +368,11 @@ impl DetailRenderer {
         }
 
         unsafe {
-            let pipeline = if rtvs.len() == 3 { &self.gbuffer_pso } else { &self.pso };
+            let pipeline = if rtvs.len() == 3 {
+                &self.gbuffer_pso
+            } else {
+                &self.pso
+            };
             cmd.SetPipelineState(pipeline);
             cmd.SetGraphicsRootSignature(&self.root);
             cmd.SetDescriptorHeaps(&[Some(bindless_heap.clone())]);
@@ -399,7 +417,10 @@ impl DetailRenderer {
             }]);
 
             cmd.OMSetRenderTargets(
-                rtvs.len() as u32, Some(rtvs.as_ptr()), false, dsv.as_ref().map(std::ptr::from_ref),
+                rtvs.len() as u32,
+                Some(rtvs.as_ptr()),
+                false,
+                dsv.as_ref().map(std::ptr::from_ref),
             );
 
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -415,7 +436,10 @@ pub struct GpuDetailMesh {
 }
 
 impl GpuDetailMesh {
-    pub(crate) fn upload(device: &ID3D12Device, vertices: &[GpuDetailVertex]) -> WinResult<Option<Self>> {
+    pub(crate) fn upload(
+        device: &ID3D12Device,
+        vertices: &[GpuDetailVertex],
+    ) -> WinResult<Option<Self>> {
         if vertices.is_empty() {
             return Ok(None);
         }
@@ -531,9 +555,7 @@ impl DetailManager {
     pub fn instance_count(&self) -> usize {
         self.instances.len()
     }
-
 }
-
 
 #[cfg(test)]
 mod gpu_mesh_validation_tests {
@@ -567,10 +589,26 @@ mod gpu_mesh_validation_tests {
             min_scale: 1.0,
             max_scale: 1.0,
             vertices: vec![
-                DetailVertex { position: [0.0, 0.0, 0.0], u: 0.0, v: 0.0 },
-                DetailVertex { position: [1.0, 0.0, 0.0], u: 1.0, v: 0.0 },
-                DetailVertex { position: [0.0, 1.0, 0.0], u: 0.5, v: 1.0 },
-                DetailVertex { position: [0.0, f32::NAN, 0.0], u: 0.5, v: 1.0 },
+                DetailVertex {
+                    position: [0.0, 0.0, 0.0],
+                    u: 0.0,
+                    v: 0.0,
+                },
+                DetailVertex {
+                    position: [1.0, 0.0, 0.0],
+                    u: 1.0,
+                    v: 0.0,
+                },
+                DetailVertex {
+                    position: [0.0, 1.0, 0.0],
+                    u: 0.5,
+                    v: 1.0,
+                },
+                DetailVertex {
+                    position: [0.0, f32::NAN, 0.0],
+                    u: 0.5,
+                    v: 1.0,
+                },
             ],
             // First triangle is valid; the second has an invalid index; the
             // trailing index is not a complete triangle and must be ignored.
@@ -592,9 +630,21 @@ mod gpu_mesh_validation_tests {
             min_scale: 1.0,
             max_scale: 1.0,
             vertices: vec![
-                DetailVertex { position: [0.0, 0.0, 0.0], u: 0.0, v: 0.0 },
-                DetailVertex { position: [1.0, 0.0, 0.0], u: 1.0, v: 0.0 },
-                DetailVertex { position: [0.0, f32::INFINITY, 0.0], u: 0.5, v: 1.0 },
+                DetailVertex {
+                    position: [0.0, 0.0, 0.0],
+                    u: 0.0,
+                    v: 0.0,
+                },
+                DetailVertex {
+                    position: [1.0, 0.0, 0.0],
+                    u: 1.0,
+                    v: 0.0,
+                },
+                DetailVertex {
+                    position: [0.0, f32::INFINITY, 0.0],
+                    u: 0.5,
+                    v: 1.0,
+                },
             ],
             indices: vec![0, 1, 2],
         };

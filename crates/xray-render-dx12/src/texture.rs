@@ -6,33 +6,32 @@
 
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
-use windows::core::{Result as WinResult, HRESULT};
 use windows::Win32::Graphics::Direct3D12::{
-    ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource,
-    D3D12_CPU_DESCRIPTOR_HANDLE,
-    D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_TYPE_UPLOAD,
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_RANGE,
-    D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_0, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-    D3D12_RESOURCE_BARRIER_FLAG_NONE, D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
-    D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-    D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ,
+    D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, D3D12_HEAP_FLAG_NONE,
+    D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_TYPE_UPLOAD,
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_RANGE, D3D12_RESOURCE_BARRIER,
+    D3D12_RESOURCE_BARRIER_0, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+    D3D12_RESOURCE_BARRIER_FLAG_NONE, D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, D3D12_RESOURCE_DESC,
+    D3D12_RESOURCE_DIMENSION_BUFFER, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE,
+    D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ,
     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_TRANSITION_BARRIER,
     D3D12_SHADER_RESOURCE_VIEW_DESC, D3D12_SHADER_RESOURCE_VIEW_DESC_0,
-    D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_TEX2D_SRV,
-    D3D12_SRV_DIMENSION_TEXTURECUBE, D3D12_TEXCUBE_SRV,
-    D3D12_TEXTURE_COPY_LOCATION, D3D12_TEXTURE_COPY_LOCATION_0,
+    D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURECUBE, D3D12_TEX2D_SRV,
+    D3D12_TEXCUBE_SRV, D3D12_TEXTURE_COPY_LOCATION, D3D12_TEXTURE_COPY_LOCATION_0,
     D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-    D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_TEXTURE_LAYOUT_UNKNOWN,
-    D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+    D3D12_TEXTURE_LAYOUT_ROW_MAJOR, D3D12_TEXTURE_LAYOUT_UNKNOWN, ID3D12Device,
+    ID3D12GraphicsCommandList, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT, DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB, DXGI_FORMAT_BC2_UNORM,
-    DXGI_FORMAT_BC2_UNORM_SRGB, DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB,
-    DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_SNORM, DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_SNORM,
-    DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_B8G8R8A8_UNORM,
-    DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8X8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
-    DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT, DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+    DXGI_FORMAT_B8G8R8X8_UNORM, DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB,
+    DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB, DXGI_FORMAT_BC3_UNORM,
+    DXGI_FORMAT_BC3_UNORM_SRGB, DXGI_FORMAT_BC4_SNORM, DXGI_FORMAT_BC4_UNORM,
+    DXGI_FORMAT_BC5_SNORM, DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC7_UNORM,
+    DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
+    DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
+use windows::core::{HRESULT, Result as WinResult};
 
 use crate::bindless::DescriptorIndex;
 
@@ -181,7 +180,7 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
         return Err(TextureError::InvalidDimensions);
     }
     let mut is_cubemap = caps2 & 0x200 != 0;
-    let mut data_offset = 128;
+    let mut data_offset: usize = 128;
     let (format, is_bc, block_size) = if pf_flags & DDPF_FOURCC != 0 {
         if pf_fourcc == FOURCC_DX10 {
             if bytes.len() < 148 {
@@ -238,7 +237,8 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
             if pf_r_mask == 0x000000FF && pf_g_mask == 0x0000FF00 && pf_b_mask == 0x00FF0000 {
                 // RGBA
                 (DXGI_FORMAT_R8G8B8A8_UNORM, false, 4)
-            } else if pf_r_mask == 0x00FF0000 && pf_g_mask == 0x0000FF00 && pf_b_mask == 0x000000FF {
+            } else if pf_r_mask == 0x00FF0000 && pf_g_mask == 0x0000FF00 && pf_b_mask == 0x000000FF
+            {
                 // BGRA (D3DFMT_A8R8G8B8 / D3DFMT_X8R8G8B8 common in S.T.A.L.K.E.R. UI textures)
                 if pf_flags & DDPF_ALPHAPIXELS != 0 && _pf_a_mask != 0 {
                     (DXGI_FORMAT_B8G8R8A8_UNORM, false, 4)
@@ -263,8 +263,7 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
 
     let max_mip_count = width.max(height).ilog2() + 1;
     if mip_count > max_mip_count
-        || (is_cubemap && (width != height
-            || (data_offset == 128 && caps2 & 0xfc00 != 0xfc00)))
+        || (is_cubemap && (width != height || (data_offset == 128 && caps2 & 0xfc00 != 0xfc00)))
     {
         return Err(TextureError::InvalidDimensions);
     }
@@ -278,9 +277,9 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
         (width, height, mip_count)
     };
 
-    let faces = if is_cubemap { 6 } else { 1 };
+    let faces: u32 = if is_cubemap { 6 } else { 1 };
     let mut mips = Vec::new();
-    let mut current_offset = data_offset;
+    let mut current_offset: usize = data_offset;
 
     let mut mip_w = width;
     let mut mip_h = height;
@@ -295,19 +294,27 @@ pub fn parse_dds(bytes: &[u8]) -> Result<DdsImage<'_>, TextureError> {
             mip_h = height;
         }
         let (row_pitch, slice_pitch) = if is_bc {
-            let num_blocks_wide = mip_w.checked_add(3)
-                .ok_or(TextureError::InvalidDimensions)? / 4;
-            let num_blocks_high = mip_h.checked_add(3)
-                .ok_or(TextureError::InvalidDimensions)? / 4;
-            let row_bytes = num_blocks_wide.checked_mul(block_size)
+            let num_blocks_wide = mip_w
+                .checked_add(3)
+                .ok_or(TextureError::InvalidDimensions)?
+                / 4;
+            let num_blocks_high = mip_h
+                .checked_add(3)
+                .ok_or(TextureError::InvalidDimensions)?
+                / 4;
+            let row_bytes = num_blocks_wide
+                .checked_mul(block_size)
                 .ok_or(TextureError::InvalidDimensions)?;
-            let total_bytes = row_bytes.checked_mul(num_blocks_high)
+            let total_bytes = row_bytes
+                .checked_mul(num_blocks_high)
                 .ok_or(TextureError::InvalidDimensions)?;
             (row_bytes, total_bytes)
         } else {
-            let row_bytes = mip_w.checked_mul(block_size)
+            let row_bytes = mip_w
+                .checked_mul(block_size)
                 .ok_or(TextureError::InvalidDimensions)?;
-            let total_bytes = row_bytes.checked_mul(mip_h)
+            let total_bytes = row_bytes
+                .checked_mul(mip_h)
                 .ok_or(TextureError::InvalidDimensions)?;
             (row_bytes, total_bytes)
         };
@@ -370,17 +377,20 @@ pub fn upload_dds_texture(
     cmd: &ID3D12GraphicsCommandList,
     dds: &DdsImage,
 ) -> WinResult<(ID3D12Resource, ID3D12Resource)> {
-    let (alloc_w, alloc_h, alloc_mips) = if dds.is_block_compressed && dds.mip_count == 1
-        && !dds.is_cubemap && dds.depth == 1
-    {
-        // Anomaly UI DDS files can have partial edge blocks. The source already
-        // includes these blocks, even though DX12 requires aligned dimensions.
-        (u64::from(dds.width).next_multiple_of(4), dds.height.next_multiple_of(4), 1)
-    } else if dds.is_block_compressed && (dds.width < 4 || dds.height < 4) {
-        (dds.width.max(4) as u64, dds.height.max(4), 1)
-    } else {
-        (dds.width as u64, dds.height, dds.mip_count as usize)
-    };
+    let (alloc_w, alloc_h, alloc_mips) =
+        if dds.is_block_compressed && dds.mip_count == 1 && !dds.is_cubemap && dds.depth == 1 {
+            // Anomaly UI DDS files can have partial edge blocks. The source already
+            // includes these blocks, even though DX12 requires aligned dimensions.
+            (
+                u64::from(dds.width).next_multiple_of(4),
+                dds.height.next_multiple_of(4),
+                1,
+            )
+        } else if dds.is_block_compressed && (dds.width < 4 || dds.height < 4) {
+            (dds.width.max(4) as u64, dds.height.max(4), 1)
+        } else {
+            (dds.width as u64, dds.height, dds.mip_count as usize)
+        };
     let mip_count = alloc_mips;
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -627,7 +637,10 @@ impl TextureRegistry {
         if let Some(previous) = self.by_name.remove(&name) {
             let previous_index = previous.descriptor_index.0;
             if previous_index != descriptor_index
-                && !self.by_name.values().any(|entry| entry.descriptor_index.0 == previous_index)
+                && !self
+                    .by_name
+                    .values()
+                    .any(|entry| entry.descriptor_index.0 == previous_index)
             {
                 self.by_index.remove(&previous_index);
             }
@@ -661,7 +674,8 @@ impl TextureRegistry {
     }
 
     pub fn retire(&mut self, completed_fence: u64) {
-        self.submitted_staging.retain(|(fence, _)| *fence > completed_fence);
+        self.submitted_staging
+            .retain(|(fence, _)| *fence > completed_fence);
     }
 }
 
@@ -758,9 +772,13 @@ mod tests {
 
     #[test]
     fn uploads_partial_bc3_blocks_and_keeps_logical_dimensions() {
-        let Ok(mut renderer) = crate::Dx12Renderer::new(1) else { return };
+        let Ok(mut renderer) = crate::Dx12Renderer::new(1) else {
+            return;
+        };
         let buf = create_test_dds(5, 7, FOURCC_DXT5, 64);
-        let index = renderer.load_texture_from_dds("partial-block-ui", &buf).unwrap();
+        let index = renderer
+            .load_texture_from_dds("partial-block-ui", &buf)
+            .unwrap();
         let texture = renderer.get_texture_by_index(index).unwrap();
         assert_eq!((texture.width, texture.height), (5, 7));
         let footprint = unsafe { texture.resource.GetDesc() };

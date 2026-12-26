@@ -273,7 +273,6 @@ impl LoadingScreen {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::{Layout, LoadingScreen, LoadingTip};
@@ -301,7 +300,17 @@ mod tests {
         assert_eq!((layout.width, layout.height), (1.0, 1.0));
         assert!(layout.center_scale.is_finite());
         assert!(layout.side_width.is_finite());
-        assert!(layout.rect([10.0, 20.0, 30.0, 40.0]).into_iter().all(f32::is_finite));
-        assert!(layout.center([10.0, 20.0, 30.0, 40.0]).into_iter().all(f32::is_finite));
+        assert!(
+            layout
+                .rect([10.0, 20.0, 30.0, 40.0])
+                .into_iter()
+                .all(f32::is_finite)
+        );
+        assert!(
+            layout
+                .center([10.0, 20.0, 30.0, 40.0])
+                .into_iter()
+                .all(f32::is_finite)
+        );
     }
 }

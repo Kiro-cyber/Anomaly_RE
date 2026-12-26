@@ -117,12 +117,7 @@ impl TextureFormat {
     pub fn has_alpha_channel(self) -> bool {
         matches!(
             self,
-            Self::Adxt1
-                | Self::Dxt3
-                | Self::Dxt5
-                | Self::Rgba4444
-                | Self::Argb1555
-                | Self::Rgba
+            Self::Adxt1 | Self::Dxt3 | Self::Dxt5 | Self::Rgba4444 | Self::Argb1555 | Self::Rgba
         )
     }
 }
@@ -315,7 +310,9 @@ impl TextureParams {
     pub fn from_ltx_fallback(base_texture_name: &str, ltx_text: &str) -> Result<Self, FormatError> {
         let doc = LtxDocument::parse(ltx_text);
         if !doc.contains_section("texture") {
-            return Err(FormatError::MissingChunk(thm_chunks::THM_CHUNK_TEXTUREPARAM));
+            return Err(FormatError::MissingChunk(
+                thm_chunks::THM_CHUNK_TEXTUREPARAM,
+            ));
         }
 
         let mode = doc.read_str("texture", "bump_mode").unwrap_or("none");
@@ -326,7 +323,9 @@ impl TextureParams {
         } else if mode.eq_ignore_ascii_case("parallax") {
             (TextureBumpMode::UseParallax, true)
         } else {
-            return Err(FormatError::InvalidValue("invalid bump_mode in texture .ltx"));
+            return Err(FormatError::InvalidValue(
+                "invalid bump_mode in texture .ltx",
+            ));
         };
         let _ = steep;
 
@@ -378,7 +377,12 @@ impl TextureParams {
     /// Packed material ID + weight (`TextureDescrManager.cpp:93`: `material + (material < 4 ? material_weight : 0)`).
     #[inline]
     pub fn effective_material_id(&self) -> f32 {
-        (self.material as f32) + if self.material < 4 { self.material_weight } else { 0.0 }
+        (self.material as f32)
+            + if self.material < 4 {
+                self.material_weight
+            } else {
+                0.0
+            }
     }
 
     /// Resolve companion `_bump` & `_bump#` VFS `.dds` paths if bump mapping is active.
@@ -625,7 +629,11 @@ impl TextureDescrTable {
     ///
     /// Returns `Ok(true)` if inserted, `Ok(false)` if already present (`.thm` priority) or missing
     /// the `[texture]` section.
-    pub fn insert_ltx_fallback(&mut self, tex_name: &str, ltx_text: &str) -> Result<bool, FormatError> {
+    pub fn insert_ltx_fallback(
+        &mut self,
+        tex_name: &str,
+        ltx_text: &str,
+    ) -> Result<bool, FormatError> {
         let key = normalize_descr_key(tex_name);
         if self.entries.contains_key(&key) {
             return Ok(false);
@@ -1042,8 +1050,7 @@ impl DdsCubemapLayout {
             let Ok(misc_flag) = read_le_u32(dds_bytes, 136) else {
                 return false;
             };
-            (misc_flag & dds_caps2::DX10_MISC_TEXTURECUBE) != 0
-                || (caps2 & dds_caps2::CUBEMAP) != 0
+            (misc_flag & dds_caps2::DX10_MISC_TEXTURECUBE) != 0 || (caps2 & dds_caps2::CUBEMAP) != 0
         } else {
             (caps2 & dds_caps2::CUBEMAP) != 0
         }
@@ -1059,7 +1066,9 @@ impl DdsCubemapLayout {
             return Err(FormatError::InvalidValue("invalid DDS magic"));
         }
         if read_le_u32(dds_bytes, 4)? != 124 {
-            return Err(FormatError::InvalidValue("invalid DDS_HEADER dwSize (expected 124)"));
+            return Err(FormatError::InvalidValue(
+                "invalid DDS_HEADER dwSize (expected 124)",
+            ));
         }
 
         let flags = read_le_u32(dds_bytes, 8)?;
@@ -1111,7 +1120,9 @@ impl DdsCubemapLayout {
             if (misc_flag & dds_caps2::DX10_MISC_TEXTURECUBE) == 0
                 && (caps2 & dds_caps2::CUBEMAP) == 0
             {
-                return Err(FormatError::InvalidValue("DDS file is not marked as a cubemap"));
+                return Err(FormatError::InvalidValue(
+                    "DDS file is not marked as a cubemap",
+                ));
             }
             if array_size == 0 {
                 return Err(FormatError::InvalidValue(
@@ -1124,11 +1135,14 @@ impl DdsCubemapLayout {
                 ));
             }
             present_faces_mask = dds_caps2::CUBEMAP_ALLFACES;
-            DdsPixelFormatKind::from_dxgi_format(dxgi_fmt)
-                .ok_or(FormatError::InvalidValue("unsupported DX10 cubemap DXGI_FORMAT"))?
+            DdsPixelFormatKind::from_dxgi_format(dxgi_fmt).ok_or(FormatError::InvalidValue(
+                "unsupported DX10 cubemap DXGI_FORMAT",
+            ))?
         } else {
             if (caps2 & dds_caps2::CUBEMAP) == 0 {
-                return Err(FormatError::InvalidValue("DDS file is not marked as a cubemap"));
+                return Err(FormatError::InvalidValue(
+                    "DDS file is not marked as a cubemap",
+                ));
             }
             let face_bits = caps2 & dds_caps2::CUBEMAP_ALLFACES;
             if face_bits != 0 && face_bits != dds_caps2::CUBEMAP_ALLFACES {
@@ -1154,9 +1168,7 @@ impl DdsCubemapLayout {
                     _ => return Err(FormatError::InvalidValue("unsupported DDS cubemap FourCC")),
                 }
             } else if (pf_flags & DDPF_RGB) != 0 && pf_rgb_bits == 32 {
-                if pf_r_mask == 0x0000_00FF
-                    && pf_g_mask == 0x0000_FF00
-                    && pf_b_mask == 0x00FF_0000
+                if pf_r_mask == 0x0000_00FF && pf_g_mask == 0x0000_FF00 && pf_b_mask == 0x00FF_0000
                 {
                     DdsPixelFormatKind::Rgba8Unorm
                 } else if pf_r_mask == 0x00FF_0000
@@ -1169,10 +1181,14 @@ impl DdsCubemapLayout {
                         DdsPixelFormatKind::Bgrx8Unorm
                     }
                 } else {
-                    return Err(FormatError::InvalidValue("unsupported DDS cubemap RGB masks"));
+                    return Err(FormatError::InvalidValue(
+                        "unsupported DDS cubemap RGB masks",
+                    ));
                 }
             } else {
-                return Err(FormatError::InvalidValue("unsupported DDS cubemap pixel format"));
+                return Err(FormatError::InvalidValue(
+                    "unsupported DDS cubemap pixel format",
+                ));
             }
         };
 
@@ -1311,7 +1327,10 @@ mod tests {
         tp.extend_from_slice(&1024u32.to_le_bytes());
         w.write_chunk(THM_CHUNK_TEXTUREPARAM, &tp);
 
-        w.write_chunk(THM_CHUNK_TEXTURE_TYPE, &(TextureType::Image as u32).to_le_bytes());
+        w.write_chunk(
+            THM_CHUNK_TEXTURE_TYPE,
+            &(TextureType::Image as u32).to_le_bytes(),
+        );
 
         let mut det = Vec::new();
         det.extend_from_slice(b"detail\\detail_metal_det1\0");
@@ -1382,13 +1401,18 @@ mod tests {
         assert!((fb.effective_material_id() - 1.75).abs() < 1e-6);
         let fb_links = fb.bump_links().unwrap();
         assert_eq!(fb_links.bump_dds, "textures\\act\\act_stalker_bump.dds");
-        assert_eq!(fb_links.bump_hash_dds, "textures\\act\\act_stalker_bump#.dds");
+        assert_eq!(
+            fb_links.bump_hash_dds,
+            "textures\\act\\act_stalker_bump#.dds"
+        );
 
         // Error checks: missing TEXTUREPARAM or invalid ETFormat
         let empty = ChunkWriter::new();
         assert!(matches!(
             TextureParams::parse(&empty.into_bytes()),
-            Err(FormatError::MissingChunk(thm_chunks::THM_CHUNK_TEXTUREPARAM))
+            Err(FormatError::MissingChunk(
+                thm_chunks::THM_CHUNK_TEXTUREPARAM
+            ))
         ));
         let mut bad_fmt = ChunkWriter::new();
         let mut bad_tp = vec![0u8; 32];
@@ -1486,7 +1510,9 @@ mod tests {
         dds[140..144].copy_from_slice(&0u32.to_le_bytes());
         assert!(matches!(
             DdsCubemapLayout::parse(&dds),
-            Err(FormatError::InvalidValue("DX10 DDS cubemap arraySize must be at least 1"))
+            Err(FormatError::InvalidValue(
+                "DX10 DDS cubemap arraySize must be at least 1"
+            ))
         ));
     }
 
@@ -1600,10 +1626,18 @@ mod tests {
         assert!(!table.insert_thm("sky\\sky_01", &sky_thm));
 
         // .ltx cannot overwrite an existing .thm entry
-        let ltx_override_attempt = "[texture]\nbump_mode = use\nbump_name = wrong_bump\nmaterial = 0.5\n";
-        assert!(!table.insert_ltx_fallback("wall\\wall_brick", ltx_override_attempt).unwrap());
+        let ltx_override_attempt =
+            "[texture]\nbump_mode = use\nbump_name = wrong_bump\nmaterial = 0.5\n";
+        assert!(
+            !table
+                .insert_ltx_fallback("wall\\wall_brick", ltx_override_attempt)
+                .unwrap()
+        );
 
-        assert_eq!(table.get_bump_name("WALL\\wall_brick.TGA"), "wall\\wall_brick_bump");
+        assert_eq!(
+            table.get_bump_name("WALL\\wall_brick.TGA"),
+            "wall\\wall_brick_bump"
+        );
         assert!(table.use_steep_parallax("wall\\wall_brick"));
         assert!((table.get_material("wall\\wall_brick") - 2.25).abs() < 1e-6);
         assert_eq!(table.get_texture_usage("wall\\wall_brick"), (true, true));
@@ -1615,7 +1649,11 @@ mod tests {
 
         // .ltx fallback populates missing entry
         let fallback_ltx = "[texture]\nbump_mode = parallax\nmaterial = 1.75\n";
-        assert!(table.insert_ltx_fallback("floor\\tile_01", fallback_ltx).unwrap());
+        assert!(
+            table
+                .insert_ltx_fallback("floor\\tile_01", fallback_ltx)
+                .unwrap()
+        );
         assert_eq!(table.get_bump_name("floor\\tile_01"), "floor\\tile_01_bump");
         assert!(table.use_steep_parallax("floor\\tile_01"));
         assert!((table.get_material("floor\\tile_01") - 1.75).abs() < 1e-6);

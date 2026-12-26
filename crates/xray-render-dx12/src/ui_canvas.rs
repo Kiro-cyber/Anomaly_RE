@@ -7,12 +7,12 @@
 //! - Resolution-independent virtual coordinate mapping (e.g. 1024x768 base to active backbuffer)
 //! - Direct interop with `xray_formats::xml_ui::UiTextureRegion` and `UiWindowDef`
 
-use std::mem::ManuallyDrop;
-use windows::core::{HRESULT, Result as WinResult};
-use windows::Win32::Graphics::Direct3D12::*;
-use windows::Win32::Graphics::Dxgi::Common::*;
 use crate::bindless::DescriptorIndex;
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
+use std::mem::ManuallyDrop;
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{HRESULT, Result as WinResult};
 
 fn failure() -> windows::core::Error {
     windows::core::Error::from_hresult(HRESULT(0x80004005u32 as i32))
@@ -88,13 +88,21 @@ impl UiCanvasPipeline {
         let compiler = ShaderCompiler::new().map_err(|_| failure())?;
 
         let vs_bytes = compiler
-            .compile(&ShaderCompileRequest::new(source, "vs_main", ShaderTarget::Vertex6_0))
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "vs_main",
+                ShaderTarget::Vertex6_0,
+            ))
             .map_err(|e| {
                 eprintln!("[UiCanvasPipeline] vs compile failed: {:?}", e);
                 failure()
             })?;
         let ps_bytes = compiler
-            .compile(&ShaderCompileRequest::new(source, "ps_main", ShaderTarget::Pixel6_0))
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "ps_main",
+                ShaderTarget::Pixel6_0,
+            ))
             .map_err(|e| {
                 eprintln!("[UiCanvasPipeline] ps compile failed: {:?}", e);
                 failure()
@@ -181,10 +189,17 @@ impl UiCanvasPipeline {
             );
             if let Err(e) = res {
                 if let Some(err_b) = &error_blob {
-                    let err_msg = std::ffi::CStr::from_ptr(err_b.GetBufferPointer().cast()).to_string_lossy();
-                    eprintln!("[UiCanvasPipeline] D3D12SerializeRootSignature failed: {:?} - details: {}", e, err_msg);
+                    let err_msg =
+                        std::ffi::CStr::from_ptr(err_b.GetBufferPointer().cast()).to_string_lossy();
+                    eprintln!(
+                        "[UiCanvasPipeline] D3D12SerializeRootSignature failed: {:?} - details: {}",
+                        e, err_msg
+                    );
                 } else {
-                    eprintln!("[UiCanvasPipeline] D3D12SerializeRootSignature failed: {:?}", e);
+                    eprintln!(
+                        "[UiCanvasPipeline] D3D12SerializeRootSignature failed: {:?}",
+                        e
+                    );
                 }
                 return Err(e);
             }
@@ -194,7 +209,10 @@ impl UiCanvasPipeline {
             })?;
             match device.CreateRootSignature(
                 0,
-                std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()),
+                std::slice::from_raw_parts(
+                    blob.GetBufferPointer().cast::<u8>(),
+                    blob.GetBufferSize(),
+                ),
             ) {
                 Ok(sig) => sig,
                 Err(e) => {
@@ -263,7 +281,10 @@ impl UiCanvasPipeline {
             DepthStencilState: depth_stencil_state,
             PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
             NumRenderTargets: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             ..Default::default()
         };
         pso_desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -276,7 +297,10 @@ impl UiCanvasPipeline {
             match device.CreateGraphicsPipelineState(&pso_desc) {
                 Ok(p) => p,
                 Err(e) => {
-                    eprintln!("[UiCanvasPipeline] CreateGraphicsPipelineState failed: {:?}", e);
+                    eprintln!(
+                        "[UiCanvasPipeline] CreateGraphicsPipelineState failed: {:?}",
+                        e
+                    );
                     return Err(e);
                 }
             }
@@ -290,7 +314,9 @@ impl UiCanvasPipeline {
 }
 
 fn valid_ui_geometry(rect: [f32; 4], color: [f32; 4]) -> bool {
-    rect.iter().chain(color.iter()).all(|value| value.is_finite())
+    rect.iter()
+        .chain(color.iter())
+        .all(|value| value.is_finite())
         && rect[2] >= 0.0
         && rect[3] >= 0.0
         && (rect[0] + rect[2]).is_finite()
@@ -298,7 +324,8 @@ fn valid_ui_geometry(rect: [f32; 4], color: [f32; 4]) -> bool {
 }
 
 fn valid_ui_uv(uv: [f32; 4]) -> bool {
-    uv.iter().all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+    uv.iter()
+        .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
         && uv[2] >= uv[0]
         && uv[3] >= uv[1]
 }
@@ -397,7 +424,12 @@ impl UiCanvas {
         let half_thick = thickness * 0.5;
         // Top arm
         self.fill_rect(
-            [center[0] - half_thick, center[1] - gap - size, thickness, size],
+            [
+                center[0] - half_thick,
+                center[1] - gap - size,
+                thickness,
+                size,
+            ],
             color,
         );
         // Bottom arm
@@ -407,7 +439,12 @@ impl UiCanvas {
         );
         // Left arm
         self.fill_rect(
-            [center[0] - gap - size, center[1] - half_thick, size, thickness],
+            [
+                center[0] - gap - size,
+                center[1] - half_thick,
+                size,
+                thickness,
+            ],
             color,
         );
         // Right arm
@@ -427,7 +464,11 @@ impl UiCanvas {
     ) {
         // This immediate-mode path is also used outside FrameSubmit, so apply
         // the same finite geometry guarantees before writing GPU instance data.
-        if !rect.iter().chain(bg_color.iter()).chain(bar_color.iter()).all(|v| v.is_finite())
+        if !rect
+            .iter()
+            .chain(bg_color.iter())
+            .chain(bar_color.iter())
+            .all(|v| v.is_finite())
             || !fraction.is_finite()
             || rect[2] < 0.0
             || rect[3] < 0.0
@@ -440,10 +481,7 @@ impl UiCanvas {
         // Filled bar
         let clamped = fraction.clamp(0.0, 1.0);
         if clamped > 0.0 {
-            self.fill_rect(
-                [rect[0], rect[1], rect[2] * clamped, rect[3]],
-                bar_color,
-            );
+            self.fill_rect([rect[0], rect[1], rect[2] * clamped, rect[3]], bar_color);
         }
     }
 
@@ -452,11 +490,30 @@ impl UiCanvas {
         // Top
         self.fill_rect([rect[0], rect[1], rect[2], thickness], color);
         // Bottom
-        self.fill_rect([rect[0], rect[1] + rect[3] - thickness, rect[2], thickness], color);
+        self.fill_rect(
+            [rect[0], rect[1] + rect[3] - thickness, rect[2], thickness],
+            color,
+        );
         // Left
-        self.fill_rect([rect[0], rect[1] + thickness, thickness, rect[3] - thickness * 2.0], color);
+        self.fill_rect(
+            [
+                rect[0],
+                rect[1] + thickness,
+                thickness,
+                rect[3] - thickness * 2.0,
+            ],
+            color,
+        );
         // Right
-        self.fill_rect([rect[0] + rect[2] - thickness, rect[1] + thickness, thickness, rect[3] - thickness * 2.0], color);
+        self.fill_rect(
+            [
+                rect[0] + rect[2] - thickness,
+                rect[1] + thickness,
+                thickness,
+                rect[3] - thickness * 2.0,
+            ],
+            color,
+        );
     }
 
     /// Queue a batch of font glyph quads with a specific font atlas texture and text color
@@ -477,7 +534,6 @@ impl UiCanvas {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

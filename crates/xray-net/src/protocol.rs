@@ -152,8 +152,7 @@ impl ConnectRequest {
         }
         let protocol_version = u16::from_le_bytes([data[0], data[1]]);
         let lan_id = u64::from_le_bytes([
-            data[2], data[3], data[4], data[5],
-            data[6], data[7], data[8], data[9],
+            data[2], data[3], data[4], data[5], data[6], data[7], data[8], data[9],
         ]);
         let nick_len = data[10] as usize;
         if data.len() < 11 + nick_len {
@@ -185,8 +184,7 @@ impl ConnectChallenge {
             return Err("connect challenge truncated");
         }
         let cookie = u64::from_le_bytes([
-            data[0], data[1], data[2], data[3],
-            data[4], data[5], data[6], data[7],
+            data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
         ]);
         Ok(Self { cookie })
     }
@@ -219,8 +217,7 @@ impl ConnectResponse {
         let accepted = data[0] == 1;
         let assigned_slot = data[1];
         let session_id = u64::from_le_bytes([
-            data[2], data[3], data[4], data[5],
-            data[6], data[7], data[8], data[9],
+            data[2], data[3], data[4], data[5], data[6], data[7], data[8], data[9],
         ]);
         let tick_rate = data[10];
 
@@ -273,22 +270,39 @@ impl EntityDelta {
         let mut offset = 6;
 
         let read_f32 = |offset: &mut usize| -> f32 {
-            let val = f32::from_le_bytes([data[*offset], data[*offset + 1], data[*offset + 2], data[*offset + 3]]);
+            let val = f32::from_le_bytes([
+                data[*offset],
+                data[*offset + 1],
+                data[*offset + 2],
+                data[*offset + 3],
+            ]);
             *offset += 4;
             val
         };
 
-        let pos = [read_f32(&mut offset), read_f32(&mut offset), read_f32(&mut offset)];
+        let pos = [
+            read_f32(&mut offset),
+            read_f32(&mut offset),
+            read_f32(&mut offset),
+        ];
         let yaw = read_f32(&mut offset);
         let pitch = read_f32(&mut offset);
-        let vel = [read_f32(&mut offset), read_f32(&mut offset), read_f32(&mut offset)];
+        let vel = [
+            read_f32(&mut offset),
+            read_f32(&mut offset),
+            read_f32(&mut offset),
+        ];
 
         let anim_state = u16::from_le_bytes([data[offset], data[offset + 1]]);
         offset += 2;
         let weapon_state = u16::from_le_bytes([data[offset], data[offset + 1]]);
         offset += 2;
         let health = read_f32(&mut offset);
-        if pos.into_iter().chain([yaw, pitch]).chain(vel).any(|value| !value.is_finite())
+        if pos
+            .into_iter()
+            .chain([yaw, pitch])
+            .chain(vel)
+            .any(|value| !value.is_finite())
             || !health.is_finite()
         {
             return Err("entity delta contains a non-finite numeric value");
@@ -340,7 +354,13 @@ mod tests {
 
     #[test]
     fn test_header_roundtrip() {
-        let header = PacketHeader::new(PacketType::EntityDelta, flags::RELIABLE | flags::ACK_REQUIRED, 1024, 1020, 0b1111);
+        let header = PacketHeader::new(
+            PacketType::EntityDelta,
+            flags::RELIABLE | flags::ACK_REQUIRED,
+            1024,
+            1020,
+            0b1111,
+        );
         let mut buf = Vec::new();
         header.write_to(&mut buf);
         assert_eq!(buf.len(), HEADER_SIZE);
@@ -378,7 +398,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn connect_response_rejects_noncanonical_boolean_flags() {
         let mut bytes = vec![2, 0];
         bytes.extend_from_slice(&7u64.to_le_bytes());
@@ -393,6 +412,7 @@ mod tests {
         assert!(!ConnectResponse::read_from(&bytes).unwrap().accepted);
     }
 
+    #[test]
     fn test_connect_response_roundtrip() {
         let resp = ConnectResponse {
             accepted: true,
@@ -576,7 +596,8 @@ impl LevelChangeNotice {
             return Err("level change transform truncated");
         }
         let read_f32 = |off: &mut usize| -> f32 {
-            let v = f32::from_le_bytes([data[*off], data[*off + 1], data[*off + 2], data[*off + 3]]);
+            let v =
+                f32::from_le_bytes([data[*off], data[*off + 1], data[*off + 2], data[*off + 3]]);
             *off += 4;
             v
         };
@@ -590,7 +611,11 @@ impl LevelChangeNotice {
             read_f32(&mut offset),
             read_f32(&mut offset),
         ];
-        if spawn_pos.into_iter().chain(spawn_angles).any(|value| !value.is_finite()) {
+        if spawn_pos
+            .into_iter()
+            .chain(spawn_angles)
+            .any(|value| !value.is_finite())
+        {
             return Err("level change notice contains a non-finite spawn transform");
         }
         let game_vertex_id = u16::from_le_bytes([data[offset], data[offset + 1]]);
@@ -616,7 +641,6 @@ impl LevelChangeNotice {
         })
     }
 }
-
 
 #[cfg(test)]
 mod entity_delta_validation_tests {
@@ -653,7 +677,6 @@ mod entity_delta_validation_tests {
         assert!(EntityDelta::read_from(&bytes).is_err());
     }
 }
-
 
 #[cfg(test)]
 mod level_change_numeric_validation_tests {

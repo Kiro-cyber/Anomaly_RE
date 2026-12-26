@@ -13,16 +13,15 @@ pub mod stun;
 pub mod transport;
 
 pub use protocol::{
-    flags, ConnectChallenge, ConnectRequest, ConnectResponse, EntityDelta, Heartbeat,
-    LevelChangeNotice, LevelChangePhase, PacketHeader, PacketType, PROTOCOL_MAGIC,
-    PROTOCOL_VERSION,
+    ConnectChallenge, ConnectRequest, ConnectResponse, EntityDelta, Heartbeat, LevelChangeNotice,
+    LevelChangePhase, PROTOCOL_MAGIC, PROTOCOL_VERSION, PacketHeader, PacketType, flags,
 };
-pub use relay::{RelayClient, RelayHeader, RelayServer, RELAY_HEADER_SIZE, RELAY_MAGIC};
+pub use relay::{RELAY_HEADER_SIZE, RELAY_MAGIC, RelayClient, RelayHeader, RelayServer};
 pub use reliability::ReliabilityTracker;
 pub use session::{ClientSession, ClientState, HostSession, PeerInfo, SessionRole};
 pub use stun::{
-    build_binding_request, parse_binding_response, HolePunchCoordinator, HolePunchState, NatType,
     ATTR_MAPPED_ADDRESS, ATTR_XOR_MAPPED_ADDRESS, BINDING_REQUEST, BINDING_RESPONSE,
-    DEFAULT_STUN_SERVERS, STUN_MAGIC_COOKIE,
+    DEFAULT_STUN_SERVERS, HolePunchCoordinator, HolePunchState, NatType, STUN_MAGIC_COOKIE,
+    build_binding_request, parse_binding_response,
 };
 pub use transport::{TransportConfig, UdpTransport};

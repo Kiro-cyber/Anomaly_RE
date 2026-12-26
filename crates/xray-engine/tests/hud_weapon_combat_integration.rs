@@ -12,18 +12,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use xray_engine::SurfaceMaterialCategory;
 use xray_engine::alife_manager::{AlifeManager, EntityRole, LiveAlifeEntity};
 use xray_engine::game_loop::{EngineConfig, EngineRuntime};
-use xray_engine::hud_weapon::{hud_projection_matrix, WeaponState};
+use xray_engine::hud_weapon::{WeaponState, hud_projection_matrix};
 use xray_engine::input::{EngineInput, MouseButton};
 use xray_engine::window::{WindowConfig, WindowEvent};
 use xray_engine::world_loader::{LevelLoadConfig, WorldLoader};
-use xray_engine::SurfaceMaterialCategory;
 use xray_formats::cform::{CformModel, CformTriangle};
 use xray_formats::chunk::ChunkWriter;
-use xray_formats::gamemtl::{gamemtl_chunks, gamemtl_root_chunks, GameMaterial};
-use xray_formats::level::{d3d_decl_type, d3d_decl_usage, level_chunks, VertexElement9};
-use xray_formats::ogf::{ogf_chunks, skel_vert_type, OgfVisualType, VertBoned1W};
+use xray_formats::gamemtl::{GameMaterial, gamemtl_chunks, gamemtl_root_chunks};
+use xray_formats::level::{VertexElement9, d3d_decl_type, d3d_decl_usage, level_chunks};
+use xray_formats::ogf::{OgfVisualType, VertBoned1W, ogf_chunks, skel_vert_type};
 use xray_formats::scop::ScopAlifeKind;
 use xray_vfs::VirtualFileSystem;
 
@@ -186,9 +186,9 @@ fn write_combat_cform(path: &std::path::Path) {
     let tris = vec![
         CformTriangle::from_raw([0, 1, 2], 1),
         CformTriangle::from_raw([0, 2, 3], 1),
-        CformTriangle::from_raw([4, 5, 6], 0), // wood
-        CformTriangle::from_raw([4, 6, 7], 0), // wood
-        CformTriangle::from_raw([8, 9, 10], 1), // concrete
+        CformTriangle::from_raw([4, 5, 6], 0),   // wood
+        CformTriangle::from_raw([4, 6, 7], 0),   // wood
+        CformTriangle::from_raw([8, 9, 10], 1),  // concrete
         CformTriangle::from_raw([8, 10, 11], 1), // concrete
     ];
     let cform = CformModel::from_parts(verts, tris).expect("cform");
@@ -196,7 +196,13 @@ fn write_combat_cform(path: &std::path::Path) {
     buf.extend_from_slice(&cform.header.version.to_le_bytes());
     buf.extend_from_slice(&(cform.vertices.len() as u32).to_le_bytes());
     buf.extend_from_slice(&(cform.triangles.len() as u32).to_le_bytes());
-    for f in cform.header.aabb.min.into_iter().chain(cform.header.aabb.max) {
+    for f in cform
+        .header
+        .aabb
+        .min
+        .into_iter()
+        .chain(cform.header.aabb.max)
+    {
         buf.extend_from_slice(&f.to_le_bytes());
     }
     for v in &cform.vertices {
@@ -327,7 +333,7 @@ fn test_engine_hud_weapon_ads_ballistics_wallmarks_and_audio_integration() {
     cfg.fixed_dt = 1.0 / 60.0;
 
     let mut runtime = EngineRuntime::new(cfg, false).expect("init headless runtime");
-    runtime.attach_vfs(vfs);
+    runtime.attach_vfs(vfs).expect("attach vfs");
     runtime.attach_world(world);
     runtime.attach_alife(alife);
 
@@ -338,18 +344,19 @@ fn test_engine_hud_weapon_ads_ballistics_wallmarks_and_audio_integration() {
     runtime.camera.pitch = 0.0;
 
     // 1. Hold RMB for 15 frames -> ADS FOV zoom + crosshair auto-hide
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseDown {
-            button: MouseButton::Right,
-        });
+    runtime.window.push_synthetic_event(WindowEvent::MouseDown {
+        button: MouseButton::Right,
+    });
     for _ in 0..15 {
         runtime.timer.simulate_elapsed(1.0 / 60.0);
         runtime.step_frame().expect("step ADS");
     }
     assert_eq!(runtime.hud_weapon.state, WeaponState::Aiming);
     assert!(!runtime.hud.show_crosshair);
-    assert!(runtime.camera.fov_deg < 60.0, "ADS should tighten camera FOV");
+    assert!(
+        runtime.camera.fov_deg < 60.0,
+        "ADS should tighten camera FOV"
+    );
     let hud_proj = hud_projection_matrix(
         runtime.hud_weapon.current_hud_fov_factor(),
         runtime.camera.aspect,
@@ -364,23 +371,17 @@ fn test_engine_hud_weapon_ads_ballistics_wallmarks_and_audio_integration() {
     assert_eq!(hud_parts.len(), 2);
 
     // 2. Fire LMB -> penetrates wood wall (z=5), hits bandit at z=8, stops at concrete wall (z=11)
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseDown {
-            button: MouseButton::Left,
-        });
+    runtime.window.push_synthetic_event(WindowEvent::MouseDown {
+        button: MouseButton::Left,
+    });
     runtime.timer.simulate_elapsed(1.0 / 60.0);
     runtime.step_frame().expect("step fire shot");
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseUp {
-            button: MouseButton::Left,
-        });
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseUp {
-            button: MouseButton::Right,
-        });
+    runtime.window.push_synthetic_event(WindowEvent::MouseUp {
+        button: MouseButton::Left,
+    });
+    runtime.window.push_synthetic_event(WindowEvent::MouseUp {
+        button: MouseButton::Right,
+    });
 
     let report = runtime
         .hud_weapon
@@ -416,18 +417,14 @@ fn test_engine_hud_weapon_ads_ballistics_wallmarks_and_audio_integration() {
     assert_eq!(astats.bullet_impacts_triggered, 2);
 
     // 3. Reload ('R') -> clip restores to 30, then swap to Slot 2 (`PM` pistol)
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyDown {
-            vk: EngineInput::VK_KEY_R,
-        });
+    runtime.window.push_synthetic_event(WindowEvent::KeyDown {
+        vk: EngineInput::VK_KEY_R,
+    });
     runtime.timer.simulate_elapsed(1.0 / 60.0);
     runtime.step_frame().expect("step reload start");
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyUp {
-            vk: EngineInput::VK_KEY_R,
-        });
+    runtime.window.push_synthetic_event(WindowEvent::KeyUp {
+        vk: EngineInput::VK_KEY_R,
+    });
     assert_eq!(runtime.hud_weapon.state, WeaponState::Reloading);
 
     for _ in 0..140 {
@@ -436,18 +433,14 @@ fn test_engine_hud_weapon_ads_ballistics_wallmarks_and_audio_integration() {
     }
     assert_eq!(runtime.hud_weapon.active_weapon().ammo_in_clip, 30);
 
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyDown {
-            vk: EngineInput::VK_KEY_2,
-        });
+    runtime.window.push_synthetic_event(WindowEvent::KeyDown {
+        vk: EngineInput::VK_KEY_2,
+    });
     runtime.timer.simulate_elapsed(1.0 / 60.0);
     runtime.step_frame().expect("step holster");
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyUp {
-            vk: EngineInput::VK_KEY_2,
-        });
+    runtime.window.push_synthetic_event(WindowEvent::KeyUp {
+        vk: EngineInput::VK_KEY_2,
+    });
     for _ in 0..45 {
         runtime.timer.simulate_elapsed(1.0 / 60.0);
         runtime.step_frame().expect("step swap");
