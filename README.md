@@ -1,5 +1,7 @@
 # Anomaly_RE
 
+[English](README.md) | [Русский](README.ru.md)
+
 **A clean-room Rust port of the S.T.A.L.K.E.R. Anomaly X-Ray runtime.**
 
 Anomaly_RE aims to run the original Anomaly game data on an independent Rust engine, without relying on the original C++ X-Ray runtime. The project targets Anomaly 1.5.3 and a compatibility set of 22 mods.
