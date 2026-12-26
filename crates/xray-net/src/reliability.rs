@@ -12,6 +12,9 @@ pub const DEFAULT_RTO_MS: u64 = 200;
 /// Maximum number of retransmission attempts before declaring a disconnect.
 pub const MAX_RESENDS: u32 = 10;
 
+/// Bound queued reliable payload memory per peer (approximately 358 KiB at MTU).
+pub const MAX_PENDING_RELIABLE: usize = 256;
+
 /// Pending unacknowledged reliable packet.
 #[derive(Debug, Clone)]
 pub struct PendingPacket {
@@ -61,38 +64,58 @@ impl ReliabilityTracker {
     }
 
     /// Registers a packet queued as reliable so it can be tracked for ACKs and resends.
+    /// Registers a reliable packet while preserving the original unit-returning API.
+    /// Over-limit requests are rejected without growing the queue.
     pub fn queue_reliable(&mut self, sequence: u32, payload: Vec<u8>) {
+        let _ = self.try_queue_reliable(sequence, payload);
+    }
+
+    /// Fallible variant for transports that need to observe queue saturation.
+    pub fn try_queue_reliable(&mut self, sequence: u32, payload: Vec<u8>) -> bool {
+        if !self.can_queue_reliable() {
+            return false;
+        }
         self.pending_reliable.push_back(PendingPacket {
             sequence,
             payload,
             sent_at: Instant::now(),
             resend_count: 0,
         });
+        true
     }
 
     /// Records an incoming packet's sequence number and updates local ACK information.
-    pub fn on_packet_received(&mut self, sequence: u32) {
-        if self.received_sequences.is_empty() {
-            self.received_sequences.push_back(sequence);
-            return;
-        }
+    /// Returns true only for a new sequence inside the 64-packet receive window.
+    pub fn record_received_packet(&mut self, sequence: u32) -> bool {
+        let Some(&highest) = self.received_sequences.front() else {
+            self.received_sequences.push_front(sequence);
+            return true;
+        };
 
-        let highest = *self.received_sequences.front().unwrap();
-
-        // Sequence numbers use modular wrapping arithmetic.
+        // Sequence numbers use modular wrapping arithmetic. A signed modular
+        // difference keeps the comparison correct across u32 rollover.
         let diff = sequence.wrapping_sub(highest) as i32;
         if diff > 0 {
-            // New highest sequence number received.
             self.received_sequences.push_front(sequence);
             if self.received_sequences.len() > 64 {
                 self.received_sequences.pop_back();
             }
-        } else if diff < 0 && diff > -64 {
-            // Older sequence within window; insert if not already present.
-            if !self.received_sequences.contains(&sequence) {
-                self.received_sequences.push_back(sequence);
+            true
+        } else if diff < 0 && diff > -64 && !self.received_sequences.contains(&sequence) {
+            self.received_sequences.push_back(sequence);
+            if self.received_sequences.len() > 64 {
+                self.received_sequences.pop_back();
             }
+            true
+        } else {
+            // Reject duplicates and packets older than the receive window.
+            false
         }
+    }
+
+    /// Compatibility wrapper for callers that only need ACK tracking.
+    pub fn on_packet_received(&mut self, sequence: u32) {
+        let _ = self.record_received_packet(sequence);
     }
 
     /// Whether at least one incoming sequence has been observed; ACK zero is otherwise ambiguous.
@@ -159,7 +182,8 @@ impl ReliabilityTracker {
     /// Collects reliable packets that have exceeded the retransmission timeout (RTO).
     pub fn collect_resends(&mut self) -> Vec<PendingPacket> {
         let rto = Duration::from_millis(
-            ((self.srtt_ms + 4.0 * self.rtt_variance_ms).max(DEFAULT_RTO_MS as f32) as u64).min(1000),
+            ((self.srtt_ms + 4.0 * self.rtt_variance_ms).max(DEFAULT_RTO_MS as f32) as u64)
+                .min(1000),
         );
 
         let now = Instant::now();
@@ -202,6 +226,10 @@ impl ReliabilityTracker {
     pub fn pending_reliable_count(&self) -> usize {
         self.pending_reliable.len()
     }
+
+    pub fn can_queue_reliable(&self) -> bool {
+        !self.exhausted && self.pending_reliable.len() < MAX_PENDING_RELIABLE
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +242,24 @@ mod tests {
         assert_eq!(tracker.next_sequence(), 0);
         assert_eq!(tracker.next_sequence(), 1);
         assert_eq!(tracker.next_sequence(), 2);
+    }
+
+    #[test]
+    fn receive_window_rejects_duplicate_and_stale_sequences_across_wrap() {
+        let mut tracker = ReliabilityTracker::new();
+        assert!(tracker.record_received_packet(u32::MAX - 1));
+        assert!(tracker.record_received_packet(u32::MAX));
+        assert!(tracker.record_received_packet(0));
+        assert!(!tracker.record_received_packet(u32::MAX));
+        assert!(!tracker.record_received_packet(u32::MAX - 1));
+        assert!(tracker.record_received_packet(u32::MAX - 2));
+        assert_eq!(tracker.generate_ack().0, 0);
+
+        let mut stale = ReliabilityTracker::new();
+        assert!(stale.record_received_packet(100));
+        assert!(stale.record_received_packet(165));
+        assert!(!stale.record_received_packet(100));
+        assert_eq!(stale.generate_ack().0, 165);
     }
 
     #[test]
@@ -248,6 +294,21 @@ mod tests {
         assert!(tracker.collect_resends().is_empty());
         assert!(tracker.is_exhausted());
         assert_eq!(tracker.pending_reliable_count(), 0);
+        assert!(!tracker.try_queue_reliable(2, vec![4, 5, 6]));
+        assert_eq!(tracker.pending_reliable_count(), 0);
+    }
+
+    #[test]
+    fn reliable_queue_has_a_hard_per_peer_limit() {
+        let mut tracker = ReliabilityTracker::new();
+        for sequence in 0..MAX_PENDING_RELIABLE {
+            assert!(tracker.can_queue_reliable());
+            assert!(tracker.try_queue_reliable(sequence as u32, vec![0; 1400]));
+        }
+        assert_eq!(tracker.pending_reliable_count(), MAX_PENDING_RELIABLE);
+        assert!(!tracker.can_queue_reliable());
+        assert!(!tracker.try_queue_reliable(u32::MAX, vec![1; 1400]));
+        assert_eq!(tracker.pending_reliable_count(), MAX_PENDING_RELIABLE);
     }
 
     #[test]

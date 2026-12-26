@@ -4,7 +4,9 @@ use crate::ffi::{
     XR_DX12_ERR_INVALID_STATE, XR_DX12_ERR_NULL_PTR, XR_DX12_ERR_PANIC, XR_DX12_OK,
 };
 use crate::geometry::PushDrawConstants;
-use crate::geometry_abi::{CameraConstants, MeshHandle, indices_in_bounds, mesh_byte_sizes, vertices_are_finite};
+use crate::geometry_abi::{
+    CameraConstants, MeshHandle, indices_in_bounds, mesh_byte_sizes, vertices_are_finite,
+};
 use crate::renderer::Dx12Renderer;
 use std::ffi::c_void;
 use std::panic::catch_unwind;

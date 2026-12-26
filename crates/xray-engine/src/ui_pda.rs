@@ -114,7 +114,10 @@ impl PdaLayout {
         let tab_h = 26.0;
         let tab_rects = [
             (PdaTab::Map, [fx + 16.0, fy + 8.0, tab_w, tab_h]),
-            (PdaTab::Quests, [fx + 16.0 + tab_w + 8.0, fy + 8.0, tab_w, tab_h]),
+            (
+                PdaTab::Quests,
+                [fx + 16.0 + tab_w + 8.0, fy + 8.0, tab_w, tab_h],
+            ),
             (
                 PdaTab::Contacts,
                 [fx + 16.0 + (tab_w + 8.0) * 2.0, fy + 8.0, tab_w, tab_h],
@@ -122,7 +125,8 @@ impl PdaLayout {
         ];
         let close_rect = [fx + frame_w - 38.0, fy + 8.0, 26.0, 24.0];
 
-        let sidebar_w = (frame_w * 0.31).clamp(120.0, 320.0)
+        let sidebar_w = (frame_w * 0.31)
+            .clamp(120.0, 320.0)
             .min((frame_w - 160.0).max(80.0));
         let content_y = fy + 44.0;
         let content_h = (frame_h - 58.0).max(80.0);
@@ -540,7 +544,12 @@ impl PdaManager {
         renderer.ui_fill_rect([0.0, 0.0, fw, fh], [0.02, 0.03, 0.04, 0.50]);
         renderer.ui_fill_rect(layout.frame_rect, [0.09, 0.11, 0.12, 0.96]);
         renderer.ui_fill_rect(
-            [layout.frame_rect[0], layout.frame_rect[1], layout.frame_rect[2], 38.0],
+            [
+                layout.frame_rect[0],
+                layout.frame_rect[1],
+                layout.frame_rect[2],
+                38.0,
+            ],
             [0.14, 0.17, 0.19, 0.98],
         );
         renderer.ui_fill_rect(layout.close_rect, [0.70, 0.22, 0.22, 0.95]);
@@ -562,7 +571,13 @@ impl PdaManager {
                     PdaTab::Quests => "QUESTS",
                     PdaTab::Contacts => "CONTACTS",
                 };
-                drawn += f.draw_text(renderer, title, [rect[0] + 10.0, rect[1] + 5.0], 14.0, [0.95, 0.95, 0.90, 1.0]);
+                drawn += f.draw_text(
+                    renderer,
+                    title,
+                    [rect[0] + 10.0, rect[1] + 5.0],
+                    14.0,
+                    [0.95, 0.95, 0.90, 1.0],
+                );
             }
         }
 
@@ -575,8 +590,16 @@ impl PdaManager {
         } else {
             1.0
         };
-        let pan_x = if self.map_pan[0].is_finite() { self.map_pan[0] } else { 0.0 };
-        let pan_y = if self.map_pan[1].is_finite() { self.map_pan[1] } else { 0.0 };
+        let pan_x = if self.map_pan[0].is_finite() {
+            self.map_pan[0]
+        } else {
+            0.0
+        };
+        let pan_y = if self.map_pan[1].is_finite() {
+            self.map_pan[1]
+        } else {
+            0.0
+        };
         let uv_span = 1.0 / zoom;
         let center_uv = [
             (0.5 + pan_x).clamp(uv_span * 0.5, 1.0 - uv_span * 0.5),
@@ -659,7 +682,12 @@ impl PdaManager {
         // Right Sidebar: Quests or Co-op / Stalker Contacts
         renderer.ui_fill_rect(layout.sidebar_rect, [0.07, 0.08, 0.10, 0.94]);
         renderer.ui_fill_rect(
-            [layout.sidebar_rect[0], layout.sidebar_rect[1], layout.sidebar_rect[2], 24.0],
+            [
+                layout.sidebar_rect[0],
+                layout.sidebar_rect[1],
+                layout.sidebar_rect[2],
+                24.0,
+            ],
             [0.13, 0.17, 0.18, 0.98],
         );
         drawn += 2;
@@ -676,10 +704,19 @@ impl PdaManager {
                 }
                 let c = contacts[idx];
                 renderer.ui_fill_rect(*rect, [0.12, 0.15, 0.17, 0.92]);
-                renderer.ui_fill_rect([rect[0] + 4.0, rect[1] + 8.0, 8.0, 8.0], c.kind.color_rgba());
+                renderer.ui_fill_rect(
+                    [rect[0] + 4.0, rect[1] + 8.0, 8.0, 8.0],
+                    c.kind.color_rgba(),
+                );
                 drawn += 2;
                 if let Some(f) = font {
-                    drawn += f.draw_text(renderer, &c.label, [rect[0] + 18.0, rect[1] + 8.0], 13.0, [0.94, 0.94, 0.90, 1.0]);
+                    drawn += f.draw_text(
+                        renderer,
+                        &c.label,
+                        [rect[0] + 18.0, rect[1] + 8.0],
+                        13.0,
+                        [0.94, 0.94, 0.90, 1.0],
+                    );
                 }
             }
         } else {
@@ -704,7 +741,13 @@ impl PdaManager {
                 );
                 drawn += 2;
                 if let Some(f) = font {
-                    drawn += f.draw_text(renderer, &q.title, [rect[0] + 10.0, rect[1] + 6.0], 13.0, [0.95, 0.94, 0.88, 1.0]);
+                    drawn += f.draw_text(
+                        renderer,
+                        &q.title,
+                        [rect[0] + 10.0, rect[1] + 6.0],
+                        13.0,
+                        [0.95, 0.94, 0.88, 1.0],
+                    );
                 }
             }
         }
@@ -729,7 +772,10 @@ mod invalid_world_transform_tests {
     #[test]
     fn pda_map_projection_and_blips_ignore_non_finite_world_transforms() {
         let mut pda = PdaManager::new();
-        assert_eq!(pda.project_world_to_uv("test", [f32::NAN, 0.0, 0.0]), [0.5, 0.5]);
+        assert_eq!(
+            pda.project_world_to_uv("test", [f32::NAN, 0.0, 0.0]),
+            [0.5, 0.5]
+        );
 
         let mut alife = AlifeManager::default();
         alife.insert_entity(crate::alife_manager::LiveAlifeEntity {
@@ -754,7 +800,11 @@ mod invalid_world_transform_tests {
             source_scop: None,
         });
         pda.sync_from_world_state("test", [0.0; 3], 0.0, Some(&alife));
-        assert!(pda.blips.iter().all(|blip| blip.uv.iter().all(|value| value.is_finite())));
+        assert!(
+            pda.blips
+                .iter()
+                .all(|blip| blip.uv.iter().all(|value| value.is_finite()))
+        );
         assert!(pda.blips.iter().all(|blip| blip.id != 8));
 
         pda.sync_from_world_state("test", [f32::NAN, 0.0, 0.0], 0.0, Some(&alife));
@@ -844,11 +894,19 @@ bound_rect = -200.0, -200.0, 200.0, 200.0
         assert!(pda.quests[0].is_active);
         assert_eq!(pda.quests[0].task_id, "esc_meet_wolf");
 
-        let player_blip = pda.blips.iter().find(|b| b.kind == MapBlipKind::Player).unwrap();
+        let player_blip = pda
+            .blips
+            .iter()
+            .find(|b| b.kind == MapBlipKind::Player)
+            .unwrap();
         assert!((player_blip.uv[0] - 0.5).abs() < 1e-4);
         assert!((player_blip.uv[1] - 0.5).abs() < 1e-4);
 
-        let peer_blip = pda.blips.iter().find(|b| b.kind == MapBlipKind::CoopPeer).unwrap();
+        let peer_blip = pda
+            .blips
+            .iter()
+            .find(|b| b.kind == MapBlipKind::CoopPeer)
+            .unwrap();
         assert_eq!(peer_blip.label, "Falcon");
         assert!((peer_blip.uv[0] - 0.75).abs() < 1e-4);
         assert!((peer_blip.uv[1] - 0.75).abs() < 1e-4);
@@ -858,7 +916,6 @@ bound_rect = -200.0, -200.0, 200.0, 200.0
         assert_eq!(audio.stats().ui_sounds_triggered, 2);
     }
 }
-
 
 #[cfg(test)]
 mod small_viewport_layout_tests {

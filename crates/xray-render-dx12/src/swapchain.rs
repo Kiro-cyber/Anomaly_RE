@@ -4,28 +4,28 @@
 //! presentation synchronization, and window resize operations.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::core::{Interface, Result as WinResult};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::Graphics::Direct3D12::{
-    ID3D12CommandQueue, ID3D12DescriptorHeap, ID3D12Device, ID3D12Resource,
     D3D12_CLEAR_VALUE, D3D12_CLEAR_VALUE_0, D3D12_CPU_DESCRIPTOR_HANDLE,
     D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_DEPTH_STENCIL_VALUE, D3D12_DEPTH_STENCIL_VIEW_DESC,
     D3D12_DEPTH_STENCIL_VIEW_DESC_0, D3D12_DESCRIPTOR_HEAP_DESC, D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
     D3D12_DESCRIPTOR_HEAP_TYPE_DSV, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, D3D12_DSV_DIMENSION_TEXTURE2D,
     D3D12_DSV_FLAG_NONE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT,
     D3D12_MEMORY_POOL_UNKNOWN, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE,
-    D3D12_TEX2D_DSV, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_TEX2D_DSV,
+    D3D12_TEXTURE_LAYOUT_UNKNOWN, ID3D12CommandQueue, ID3D12DescriptorHeap, ID3D12Device,
+    ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIFactory4, IDXGISwapChain3, IDXGISwapChain4, DXGI_SCALING_STRETCH,
-    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
-    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
+    DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
+    DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_DISCARD,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory4, IDXGISwapChain3, IDXGISwapChain4,
 };
 use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::core::{Interface, Result as WinResult};
 
 use crate::device::FRAME_BUFFER_COUNT;
 
@@ -110,7 +110,11 @@ impl SwapChainManager {
         let swapchain: IDXGISwapChain4 = swapchain_base.cast()?;
         let frame_latency = if desc.Flags != 0 {
             let handle = unsafe { swapchain.GetFrameLatencyWaitableObject() };
-            (!handle.is_invalid()).then(|| FrameLatency { handle, limit: 1, waited: AtomicBool::new(false) })
+            (!handle.is_invalid()).then(|| FrameLatency {
+                handle,
+                limit: 1,
+                waited: AtomicBool::new(false),
+            })
         } else {
             None
         };
@@ -134,7 +138,8 @@ impl SwapChainManager {
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
             NodeMask: 0,
         };
-        let dsv_heap: ID3D12DescriptorHeap = unsafe { device.CreateDescriptorHeap(&dsv_heap_desc)? };
+        let dsv_heap: ID3D12DescriptorHeap =
+            unsafe { device.CreateDescriptorHeap(&dsv_heap_desc)? };
 
         let mut mgr = Self {
             swapchain,
@@ -298,9 +303,15 @@ impl SwapChainManager {
 
     pub(crate) fn set_menu_latency(&mut self, in_menu: bool) -> WinResult<()> {
         if let Some(latency) = &mut self.frame_latency {
-            let limit = if in_menu { 1 } else { FRAME_BUFFER_COUNT as u32 };
+            let limit = if in_menu {
+                1
+            } else {
+                FRAME_BUFFER_COUNT as u32
+            };
             if limit != latency.limit {
-                unsafe { self.swapchain.SetMaximumFrameLatency(limit)?; }
+                unsafe {
+                    self.swapchain.SetMaximumFrameLatency(limit)?;
+                }
                 latency.limit = limit;
             }
         }
@@ -308,9 +319,13 @@ impl SwapChainManager {
     }
 
     pub(crate) fn wait_for_frame(&self) {
-        if let Some(latency) = &self.frame_latency && !latency.waited.swap(true, Ordering::Relaxed) {
+        if let Some(latency) = &self.frame_latency
+            && !latency.waited.swap(true, Ordering::Relaxed)
+        {
             // A minimized or occluded window may stop presenting temporarily.
-            unsafe { WaitForSingleObject(latency.handle, 50); }
+            unsafe {
+                WaitForSingleObject(latency.handle, 50);
+            }
         }
     }
 
@@ -321,7 +336,12 @@ impl SwapChainManager {
         }
         let sync_interval = if vsync { 1 } else { 0 };
         unsafe {
-            self.swapchain.Present(sync_interval, windows::Win32::Graphics::Dxgi::DXGI_PRESENT(0)).ok()
+            self.swapchain
+                .Present(
+                    sync_interval,
+                    windows::Win32::Graphics::Dxgi::DXGI_PRESENT(0),
+                )
+                .ok()
         }
     }
 }

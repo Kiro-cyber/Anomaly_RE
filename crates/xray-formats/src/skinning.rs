@@ -7,14 +7,14 @@
 use crate::cform::ray_triangle_test;
 use crate::chunk::FormatError;
 use crate::ogf::{
-    matrix_invert_43, matrix_mul_43, matrix_transform_point, BonePoseMatrices, OgfBBox, OgfModel,
-    OgfObb, OgfSkeleton, OgfTextureLink, OgfVertices, OgfVisualType, StaticVertex, XRayMatrix,
-    XRAY_IDENTITY_MATRIX,
+    BonePoseMatrices, OgfBBox, OgfModel, OgfObb, OgfSkeleton, OgfTextureLink, OgfVertices,
+    OgfVisualType, StaticVertex, XRAY_IDENTITY_MATRIX, XRayMatrix, matrix_invert_43, matrix_mul_43,
+    matrix_transform_point,
 };
 use crate::omf::{
     AnimationBlend, AnimationChannels, BlendCurvature, BoneKeyframe, BonePartitionSet,
-    ChannelMixType, MotionID, OmfMotions, MAX_ANIM_CHANNELS, MAX_BLENDED_PER_CHANNEL,
-    MAX_BLENDED_POOL, MAX_PARTS,
+    ChannelMixType, MAX_ANIM_CHANNELS, MAX_BLENDED_PER_CHANNEL, MAX_BLENDED_POOL, MAX_PARTS,
+    MotionID, OmfMotions,
 };
 
 /// Transposed 4x3 shader bone matrix (`3 x float4` rows) matching `SkeletonX.cpp:136-138`:
@@ -144,10 +144,16 @@ impl BonePalette {
                 "model_transforms count does not match skeleton bone count",
             ));
         }
-        if model_transforms.iter().chain(bind_poses.iter().map(|bind| &bind.m2b_transform))
-            .flatten().flatten().any(|value| !value.is_finite())
+        if model_transforms
+            .iter()
+            .chain(bind_poses.iter().map(|bind| &bind.m2b_transform))
+            .flatten()
+            .flatten()
+            .any(|value| !value.is_finite())
         {
-            return Err(FormatError::InvalidValue("bone palette input contains non-finite transforms"));
+            return Err(FormatError::InvalidValue(
+                "bone palette input contains non-finite transforms",
+            ));
         }
 
         let render_transforms: Vec<XRayMatrix> = model_transforms
@@ -155,8 +161,15 @@ impl BonePalette {
             .zip(bind_poses)
             .map(|(world, bind)| matrix_mul_43(world, &bind.m2b_transform))
             .collect();
-        if render_transforms.iter().flatten().flatten().any(|value| !value.is_finite()) {
-            return Err(FormatError::InvalidValue("bone palette result contains non-finite transforms"));
+        if render_transforms
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|value| !value.is_finite())
+        {
+            return Err(FormatError::InvalidValue(
+                "bone palette result contains non-finite transforms",
+            ));
         }
 
         Ok(Self {
@@ -275,7 +288,9 @@ fn validate_skin_vec3(value: [f32; 3]) -> Result<(), FormatError> {
 }
 
 fn validate_skin_weights(weights: &[f32]) -> Result<(), FormatError> {
-    if weights.iter().any(|weight| !weight.is_finite() || *weight < 0.0)
+    if weights
+        .iter()
+        .any(|weight| !weight.is_finite() || *weight < 0.0)
         || weights.iter().sum::<f32>() > 1.0 + 1.0e-4
     {
         return Err(FormatError::InvalidValue(
@@ -300,13 +315,21 @@ pub fn skin_vertices(
     skin_vertices_with_basis(vertices, palette, None)
 }
 
-fn validate_skinned_output(vertices: Vec<SkinnedVertex>) -> Result<Vec<SkinnedVertex>, FormatError> {
+fn validate_skinned_output(
+    vertices: Vec<SkinnedVertex>,
+) -> Result<Vec<SkinnedVertex>, FormatError> {
     if vertices.iter().any(|vertex| {
-        vertex.position.iter().chain(vertex.normal.iter())
-            .chain(vertex.uv.iter()).chain(vertex.tangent.iter())
+        vertex
+            .position
+            .iter()
+            .chain(vertex.normal.iter())
+            .chain(vertex.uv.iter())
+            .chain(vertex.tangent.iter())
             .any(|value| !value.is_finite())
     }) {
-        return Err(FormatError::InvalidValue("skinning produced non-finite vertex data"));
+        return Err(FormatError::InvalidValue(
+            "skinning produced non-finite vertex data",
+        ));
     }
     Ok(vertices)
 }
@@ -319,10 +342,13 @@ fn skin_vertices_with_basis(
     let mats = &palette.render_transforms;
 
     let get_mat = |bone_id: usize| -> Result<&XRayMatrix, FormatError> {
-        let matrix = mats.get(bone_id)
-            .ok_or(FormatError::InvalidValue("vertex references bone index outside BonePalette"))?;
+        let matrix = mats.get(bone_id).ok_or(FormatError::InvalidValue(
+            "vertex references bone index outside BonePalette",
+        ))?;
         if matrix.iter().flatten().any(|value| !value.is_finite()) {
-            return Err(FormatError::InvalidValue("bone palette contains a non-finite render transform"));
+            return Err(FormatError::InvalidValue(
+                "bone palette contains a non-finite render transform",
+            ));
         }
         Ok(matrix)
     };
@@ -340,15 +366,22 @@ fn skin_vertices_with_basis(
                 validate_skin_vec3(vertex.position)?;
                 validate_skin_vec3(vertex.normal)?;
                 if vertex.uv0.iter().any(|value| !value.is_finite()) {
-                    return Err(FormatError::InvalidValue("static vertex contains a non-finite UV"));
+                    return Err(FormatError::InvalidValue(
+                        "static vertex contains a non-finite UV",
+                    ));
                 }
             }
-            validate_skinned_output(static_verts.iter().map(|v| SkinnedVertex {
-                position: v.position,
-                normal: v.normal,
-                uv: v.uv0,
-                tangent: [1.0, 0.0, 0.0],
-            }).collect())
+            validate_skinned_output(
+                static_verts
+                    .iter()
+                    .map(|v| SkinnedVertex {
+                        position: v.position,
+                        normal: v.normal,
+                        uv: v.uv0,
+                        tangent: [1.0, 0.0, 0.0],
+                    })
+                    .collect(),
+            )
         }
         OgfVertices::Skinned1W(verts) => {
             let mut out = Vec::with_capacity(verts.len());
@@ -358,7 +391,14 @@ fn skin_vertices_with_basis(
                 validate_skin_vec3(v.tangent)?;
                 validate_skin_vec3(v.binormal)?;
                 if !v.u.is_finite() || !v.v.is_finite() {
-                    return Err(FormatError::InvalidValue("skinned vertex contains a non-finite UV"));
+                    return Err(FormatError::InvalidValue(
+                        "skinned vertex contains a non-finite UV",
+                    ));
+                }
+                if v.matrix > u16::MAX as u32 {
+                    return Err(FormatError::InvalidValue(
+                        "1W vertex bone index exceeds u16",
+                    ));
                 }
                 let m = get_mat(v.matrix as usize)?;
                 if let Some(out) = &mut bitangents {
@@ -381,7 +421,9 @@ fn skin_vertices_with_basis(
                 validate_skin_vec3(v.tangent)?;
                 validate_skin_vec3(v.binormal)?;
                 if !v.u.is_finite() || !v.v.is_finite() {
-                    return Err(FormatError::InvalidValue("skinned vertex contains a non-finite UV"));
+                    return Err(FormatError::InvalidValue(
+                        "skinned vertex contains a non-finite UV",
+                    ));
                 }
                 validate_skin_weights(&[1.0 - v.weight, v.weight])?;
                 let m0 = get_mat(v.matrix0 as usize)?;
@@ -434,7 +476,9 @@ fn skin_vertices_with_basis(
                 validate_skin_vec3(v.tangent)?;
                 validate_skin_vec3(v.binormal)?;
                 if !v.u.is_finite() || !v.v.is_finite() {
-                    return Err(FormatError::InvalidValue("skinned vertex contains a non-finite UV"));
+                    return Err(FormatError::InvalidValue(
+                        "skinned vertex contains a non-finite UV",
+                    ));
                 }
                 let w2 = 1.0 - v.weights[0] - v.weights[1];
                 let weights = [v.weights[0], v.weights[1], w2];
@@ -474,7 +518,9 @@ fn skin_vertices_with_basis(
                 validate_skin_vec3(v.tangent)?;
                 validate_skin_vec3(v.binormal)?;
                 if !v.u.is_finite() || !v.v.is_finite() {
-                    return Err(FormatError::InvalidValue("skinned vertex contains a non-finite UV"));
+                    return Err(FormatError::InvalidValue(
+                        "skinned vertex contains a non-finite UV",
+                    ));
                 }
                 let w3 = 1.0 - v.weights[0] - v.weights[1] - v.weights[2];
                 let weights = [v.weights[0], v.weights[1], v.weights[2], w3];
@@ -505,11 +551,17 @@ fn skin_vertices_with_basis(
                 });
             }
             if out.iter().any(|vertex: &SkinnedVertex| {
-                vertex.position.iter().chain(vertex.normal.iter())
-                    .chain(vertex.uv.iter()).chain(vertex.tangent.iter())
+                vertex
+                    .position
+                    .iter()
+                    .chain(vertex.normal.iter())
+                    .chain(vertex.uv.iter())
+                    .chain(vertex.tangent.iter())
                     .any(|value| !value.is_finite())
             }) {
-                return Err(FormatError::InvalidValue("skinning produced non-finite vertex data"));
+                return Err(FormatError::InvalidValue(
+                    "skinning produced non-finite vertex data",
+                ));
             }
             validate_skinned_output(out)
         }
@@ -624,7 +676,9 @@ impl BoneMask {
     #[inline]
     fn mask_tail(bits: &mut [u64], bone_count: usize) {
         let rem = bone_count % 64;
-        if rem != 0 && let Some(last) = bits.last_mut() {
+        if rem != 0
+            && let Some(last) = bits.last_mut()
+        {
             *last &= (1u64 << rem) - 1;
         }
     }
@@ -712,7 +766,11 @@ pub fn skin_position_with_links(
             1.0 - weights[0] - weights[1] - weights[2],
         ])?,
         0 | 1 => {}
-        _ => return Err(FormatError::InvalidValue("invalid skeletal skinning link count")),
+        _ => {
+            return Err(FormatError::InvalidValue(
+                "invalid skeletal skinning link count",
+            ));
+        }
     }
     let get_mat = |bone_id: u16| -> Result<&XRayMatrix, FormatError> {
         render_transforms
@@ -808,9 +866,9 @@ pub fn skin_vertex_pos_and_influences(
 ) -> Result<SkinnedVertexInfluence, FormatError> {
     match vertices {
         OgfVertices::Static { vertices, .. } => {
-            let v = vertices
-                .get(vertex_idx)
-                .ok_or(FormatError::InvalidValue("static vertex index out of bounds"))?;
+            let v = vertices.get(vertex_idx).ok_or(FormatError::InvalidValue(
+                "static vertex index out of bounds",
+            ))?;
             Ok(SkinnedVertexInfluence {
                 skinned_pos: v.position,
                 bind_pos: v.position,
@@ -911,10 +969,9 @@ pub struct SkeletonCollisionIndex<'a> {
 impl<'a> SkeletonCollisionIndex<'a> {
     /// Collect all active mesh leaves and build per-bone face lists (`CSkeletonX_ST`/`PM::AfterLoad`).
     pub fn from_ogf(root: &'a OgfModel) -> Result<Self, FormatError> {
-        let skeleton = root
-            .skeleton
-            .as_ref()
-            .ok_or(FormatError::MissingChunk(crate::ogf::ogf_chunks::OGF_S_BONE_NAMES))?;
+        let skeleton = root.skeleton.as_ref().ok_or(FormatError::MissingChunk(
+            crate::ogf::ogf_chunks::OGF_S_BONE_NAMES,
+        ))?;
         let bone_count = skeleton.bones.len();
 
         let mut leaves = Vec::new();
@@ -986,11 +1043,12 @@ impl<'a> SkeletonCollisionIndex<'a> {
                         }
                         OgfVertices::Skinned1W(verts) => {
                             let b = verts[vi].matrix as usize;
-                            let slots = bone_child_faces.get_mut(b).ok_or(
-                                FormatError::InvalidValue(
-                                    "1W vertex references bone index outside OgfSkeleton",
-                                ),
-                            )?;
+                            let slots =
+                                bone_child_faces
+                                    .get_mut(b)
+                                    .ok_or(FormatError::InvalidValue(
+                                        "1W vertex references bone index outside OgfSkeleton",
+                                    ))?;
                             slots[leaf_idx].push(face_u32);
                         }
                         OgfVertices::Skinned2W(verts) => {
@@ -1047,7 +1105,12 @@ impl<'a> SkeletonCollisionIndex<'a> {
         self.skeleton
             .bones
             .get(bone_id as usize)
-            .is_some_and(|bone| bone.ik.as_ref().map(|ik| ik.shape.is_pickable()).unwrap_or(true))
+            .is_some_and(|bone| {
+                bone.ik
+                    .as_ref()
+                    .map(|ik| ik.shape.is_pickable())
+                    .unwrap_or(true)
+            })
     }
 
     /// Build animated model-space OBBs (`BD.obb.transform(mTransform)`) for all bones.
@@ -1225,7 +1288,8 @@ pub fn pick_ogf_bone(
     let s = matrix_transform_point(&inv_parent, origin_world);
     let d = matrix_transform_dir(&inv_parent, dir_world);
 
-    let (mut hit, _) = index.pick_nearest_model_space_with_obbs(palette, visible_bones, max_dist, s, d);
+    let (mut hit, _) =
+        index.pick_nearest_model_space_with_obbs(palette, visible_bones, max_dist, s, d);
     if let Some(ref mut h) = hit {
         h.tri = [
             matrix_transform_point(parent_xform, h.tri[0]),
@@ -1256,16 +1320,11 @@ impl AnimatedBlendInstance {
             if pool.get(pool_idx).is_some_and(|b| b.fall_at_end) {
                 return;
             }
-            if let Some((min_pos, _)) = self
-                .blends
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| {
-                    let wa = pool.get(**a).map_or(0.0, |x| x.blend_amount);
-                    let wb = pool.get(**b).map_or(0.0, |x| x.blend_amount);
-                    wa.total_cmp(&wb)
-                })
-            {
+            if let Some((min_pos, _)) = self.blends.iter().enumerate().min_by(|(_, a), (_, b)| {
+                let wa = pool.get(**a).map_or(0.0, |x| x.blend_amount);
+                let wb = pool.get(**b).map_or(0.0, |x| x.blend_amount);
+                wa.total_cmp(&wb)
+            }) {
                 self.blends.remove(min_pos);
             }
         }
@@ -1948,7 +2007,7 @@ mod tests {
     use crate::chunk::ChunkWriter;
     use crate::ogf::ogf_chunks::*;
     use crate::ogf::{
-        skel_vert_type, OgfObb, OgfVisualType, VertBoned1W, VertBoned2W, VertBoned3W, VertBoned4W,
+        OgfObb, OgfVisualType, VertBoned1W, VertBoned2W, VertBoned3W, VertBoned4W, skel_vert_type,
     };
     use crate::omf::{motion_def_flags, motion_key_flags};
     use std::f32::consts::FRAC_PI_2;
@@ -2108,7 +2167,10 @@ mod tests {
         // 1. Bind pose leaves vertices completely unchanged and 4x3 matrices equal identity
         let bind_pal = BonePalette::bind_pose(&skel).unwrap();
         let gpu4x3 = bind_pal.to_gpu_4x3_matrices();
-        assert_eq!(gpu4x3, vec![BoneMatrix4x3::IDENTITY, BoneMatrix4x3::IDENTITY]);
+        assert_eq!(
+            gpu4x3,
+            vec![BoneMatrix4x3::IDENTITY, BoneMatrix4x3::IDENTITY]
+        );
 
         let v2w = OgfVertices::Skinned2W(vec![VertBoned2W {
             matrix0: 0,
@@ -2217,7 +2279,9 @@ mod tests {
         }]);
         assert!(matches!(
             skin_vertices(&oversized_bone, &bind_pal),
-            Err(FormatError::InvalidValue("1W vertex bone index exceeds u16"))
+            Err(FormatError::InvalidValue(
+                "1W vertex bone index exceeds u16"
+            ))
         ));
 
         // Hierarchy helper sanity check on child mesh
@@ -2265,7 +2329,10 @@ mod tests {
 
     #[test]
     fn test_skeleton_collision_index_picking_animated_obbs_flags_and_swi() {
-        use crate::ogf::{bone_shape_flags, matrix_set_xyz_translate, OgfBone, BoneIkData, BoneIkSection, BoneShape, BoneShapeType};
+        use crate::ogf::{
+            BoneIkData, BoneIkSection, BoneShape, BoneShapeType, OgfBone, bone_shape_flags,
+            matrix_set_xyz_translate,
+        };
 
         fn make_obb_bone(
             id: u16,
@@ -2362,7 +2429,15 @@ mod tests {
         // Replace bones with explicit OBB extents covering their triangles
         let skel = model.skeleton.as_mut().unwrap();
         skel.bones[0] = make_obb_bone(0, "root", "", None, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], false);
-        skel.bones[1] = make_obb_bone(1, "arm", "root", Some(0), [0.0, 2.0, 0.0], [0.0, 0.0, 0.0], false);
+        skel.bones[1] = make_obb_bone(
+            1,
+            "arm",
+            "root",
+            Some(0),
+            [0.0, 2.0, 0.0],
+            [0.0, 0.0, 0.0],
+            false,
+        );
 
         // Child mesh with 3 triangles:
         // tri 0 (bone 0, z=0 facing -Z): (-0.5, -0.5, 0), (0.0, 0.5, 0), (0.5, -0.5, 0)
@@ -2444,16 +2519,18 @@ mod tests {
         // Hiding bone 1 in BoneMask makes `pick_ogf_bone` miss y=2
         let mut only_root = BoneMask::all(2);
         only_root.set_visible(1, false);
-        assert!(pick_ogf_bone(
-            &index,
-            &bind_pal,
-            &parent_xform,
-            &only_root,
-            100.0,
-            [10.0, 2.0, -5.0],
-            [0.0, 0.0, 1.0],
-        )
-        .is_none());
+        assert!(
+            pick_ogf_bone(
+                &index,
+                &bind_pal,
+                &parent_xform,
+                &only_root,
+                100.0,
+                [10.0, 2.0, -5.0],
+                [0.0, 0.0, 1.0],
+            )
+            .is_none()
+        );
 
         // Shifting bone 1 to X=+3 moves both bone 1's OBB and triangle from X=0 to X=3 (world X=13)
         let moved_models = [
@@ -2461,16 +2538,18 @@ mod tests {
             matrix_set_xyz_translate([0.0, 0.0, 0.0], [3.0, 2.0, 0.0]),
         ];
         let moved_pal = BonePalette::from_model_transforms(index.skeleton, &moved_models).unwrap();
-        assert!(pick_ogf_bone(
-            &index,
-            &moved_pal,
-            &parent_xform,
-            &all_vis,
-            100.0,
-            [10.0, 2.0, -5.0],
-            [0.0, 0.0, 1.0],
-        )
-        .is_none());
+        assert!(
+            pick_ogf_bone(
+                &index,
+                &moved_pal,
+                &parent_xform,
+                &all_vis,
+                100.0,
+                [10.0, 2.0, -5.0],
+                [0.0, 0.0, 1.0],
+            )
+            .is_none()
+        );
         let moved_hit = pick_ogf_bone(
             &index,
             &moved_pal,
@@ -2491,26 +2570,30 @@ mod tests {
             .shape
             .flags |= bone_shape_flags::SF_NO_PICKABLE;
         let index_nopick = SkeletonCollisionIndex::from_ogf(&model).unwrap();
-        assert!(pick_ogf_bone(
-            &index_nopick,
-            &bind_pal,
-            &parent_xform,
-            &all_vis,
-            100.0,
-            [10.0, 2.0, -5.0],
-            [0.0, 0.0, 1.0],
-        )
-        .is_none());
-        assert!(pick_ogf_single_bone(
-            &index_nopick,
-            &bind_pal,
-            &parent_xform,
-            1,
-            100.0,
-            [10.0, 2.0, -5.0],
-            [0.0, 0.0, 1.0],
-        )
-        .is_some());
+        assert!(
+            pick_ogf_bone(
+                &index_nopick,
+                &bind_pal,
+                &parent_xform,
+                &all_vis,
+                100.0,
+                [10.0, 2.0, -5.0],
+                [0.0, 0.0, 1.0],
+            )
+            .is_none()
+        );
+        assert!(
+            pick_ogf_single_bone(
+                &index_nopick,
+                &bind_pal,
+                &parent_xform,
+                1,
+                100.0,
+                [10.0, 2.0, -5.0],
+                [0.0, 0.0, 1.0],
+            )
+            .is_some()
+        );
 
         // Explicit `link_count` handles repeated consecutive bone IDs in 3W without C++ sentinel mis-dispatch
         let p_links = skin_position_with_links(
@@ -2746,7 +2829,10 @@ mod tests {
             .unwrap();
         assert_eq!(mixer.blend_fx.len(), 1);
         mixer.update_tracks(&skel, 0.5, 2, false, false);
-        assert_eq!(mixer.blend_pool[fx_pool].curvature, crate::omf::BlendCurvature::Falloff);
+        assert_eq!(
+            mixer.blend_pool[fx_pool].curvature,
+            crate::omf::BlendCurvature::Falloff
+        );
         mixer.update_tracks(&skel, 0.6, 3, false, false);
         assert!(mixer.blend_fx.is_empty());
         assert!(mixer.blend_pool[fx_pool].is_free());
@@ -2760,34 +2846,15 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod wallmark_skin_weight_validation_tests {
     use super::*;
 
     #[test]
     fn rejects_invalid_weights_in_wallmark_position_skinning() {
-        assert!(skin_position_with_links(
-            [0.0; 3],
-            2,
-            [0; 4],
-            [f32::NAN, 0.0, 0.0],
-            &[],
-        ).is_err());
-        assert!(skin_position_with_links(
-            [0.0; 3],
-            3,
-            [0; 4],
-            [-0.1, 0.5, 0.0],
-            &[],
-        ).is_err());
-        assert!(skin_position_with_links(
-            [0.0; 3],
-            4,
-            [0; 4],
-            [0.6, 0.6, 0.0],
-            &[],
-        ).is_err());
+        assert!(skin_position_with_links([0.0; 3], 2, [0; 4], [f32::NAN, 0.0, 0.0], &[],).is_err());
+        assert!(skin_position_with_links([0.0; 3], 3, [0; 4], [-0.1, 0.5, 0.0], &[],).is_err());
+        assert!(skin_position_with_links([0.0; 3], 4, [0; 4], [0.6, 0.6, 0.0], &[],).is_err());
     }
 }
 

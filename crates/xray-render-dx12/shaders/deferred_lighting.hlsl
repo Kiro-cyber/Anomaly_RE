@@ -28,7 +28,6 @@ cbuffer FrameConstants : register(b1)
 
 SamplerState g_point_sampler : register(s0);
 
-[numthreads(8, 8, 1)]
 float3 safe_normalize(float3 value, float3 fallback)
 {
     float len_sq = dot(value, value);
@@ -37,6 +36,7 @@ float3 safe_normalize(float3 value, float3 fallback)
         : fallback;
 }
 
+[numthreads(8, 8, 1)]
 void cs_main(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
     if (dispatch_thread_id.x >= cb_lighting.screen_width || dispatch_thread_id.y >= cb_lighting.screen_height)

@@ -4,14 +4,12 @@
 //! Non-overlapping Render Graph passes alias the same physical VRAM allocations,
 //! drastically reducing GPU memory footprint for render targets and transient buffers.
 
-use windows::core::Result as WinResult;
 use windows::Win32::Graphics::Direct3D12::{
-    ID3D12Device, ID3D12Heap, ID3D12Resource,
-    D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES,
-    D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT,
-    D3D12_RESOURCE_DESC, D3D12_RESOURCE_STATES,
-    D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
+    D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT, D3D12_HEAP_DESC,
+    D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT,
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_STATES, ID3D12Device, ID3D12Heap, ID3D12Resource,
 };
+use windows::core::Result as WinResult;
 
 /// 64 KB standard alignment for D3D12 buffers and standard textures
 pub const DEFAULT_ALIGNMENT: u64 = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT as u64;
@@ -56,11 +54,25 @@ impl TransientHeapPlanner {
     }
 
     /// Register a transient resource request with its active pass lifetime
-    pub fn add_request(&mut self, id: u32, size_bytes: u64, alignment: u64, first_pass: u32, last_pass: u32) {
-        if first_pass > last_pass || size_bytes == 0 || self.requests.iter().any(|request| request.id == id) {
+    pub fn add_request(
+        &mut self,
+        id: u32,
+        size_bytes: u64,
+        alignment: u64,
+        first_pass: u32,
+        last_pass: u32,
+    ) {
+        if first_pass > last_pass
+            || size_bytes == 0
+            || self.requests.iter().any(|request| request.id == id)
+        {
             return;
         }
-        let align = if alignment == 0 { DEFAULT_ALIGNMENT } else { alignment };
+        let align = if alignment == 0 {
+            DEFAULT_ALIGNMENT
+        } else {
+            alignment
+        };
         self.requests.push(TransientResourceRequest {
             id,
             size_bytes,
@@ -94,7 +106,8 @@ impl TransientHeapPlanner {
                 // Align candidate offset
                 let remainder = candidate_offset % req.alignment;
                 if remainder != 0 {
-                    let Some(aligned) = candidate_offset.checked_add(req.alignment - remainder) else {
+                    let Some(aligned) = candidate_offset.checked_add(req.alignment - remainder)
+                    else {
                         return (Vec::new(), Vec::new(), 0);
                     };
                     candidate_offset = aligned;
@@ -108,12 +121,16 @@ impl TransientHeapPlanner {
                 let mut conflict = false;
                 for existing in &placements {
                     // Check lifetime overlap
-                    let lifetimes_overlap = !(req.last_pass < existing.first_pass || req.first_pass > existing.last_pass);
+                    let lifetimes_overlap = !(req.last_pass < existing.first_pass
+                        || req.first_pass > existing.last_pass);
                     if lifetimes_overlap {
-                        let Some(existing_end) = existing.heap_offset.checked_add(existing.size_bytes) else {
+                        let Some(existing_end) =
+                            existing.heap_offset.checked_add(existing.size_bytes)
+                        else {
                             return (Vec::new(), Vec::new(), 0);
                         };
-                        let memory_overlaps = !(candidate_end <= existing.heap_offset || candidate_offset >= existing_end);
+                        let memory_overlaps = !(candidate_end <= existing.heap_offset
+                            || candidate_offset >= existing_end);
                         if memory_overlaps {
                             // Advance candidate offset past the conflicting allocation
                             candidate_offset = existing_end;
@@ -204,12 +221,17 @@ impl TransientHeapManager {
     /// Create hardware transient heap with D3D12_HEAP_FLAG_ALLOW_ALL_BUFFERS_AND_TEXTURES (Tier 2)
     pub fn new(device: &ID3D12Device, capacity_bytes: u64) -> WinResult<Self> {
         if capacity_bytes == 0 {
-            return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057u32 as i32)));
+            return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                0x80070057u32 as i32,
+            )));
         }
         let remainder = capacity_bytes % DEFAULT_ALIGNMENT;
         let aligned_capacity = if remainder != 0 {
-            capacity_bytes.checked_add(DEFAULT_ALIGNMENT - remainder)
-                .ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057u32 as i32)))?
+            capacity_bytes
+                .checked_add(DEFAULT_ALIGNMENT - remainder)
+                .ok_or_else(|| {
+                    windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057u32 as i32))
+                })?
         } else {
             capacity_bytes
         };
@@ -218,8 +240,10 @@ impl TransientHeapManager {
             SizeInBytes: aligned_capacity,
             Properties: D3D12_HEAP_PROPERTIES {
                 Type: D3D12_HEAP_TYPE_DEFAULT,
-                CPUPageProperty: windows::Win32::Graphics::Direct3D12::D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
-                MemoryPoolPreference: windows::Win32::Graphics::Direct3D12::D3D12_MEMORY_POOL_UNKNOWN,
+                CPUPageProperty:
+                    windows::Win32::Graphics::Direct3D12::D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+                MemoryPoolPreference:
+                    windows::Win32::Graphics::Direct3D12::D3D12_MEMORY_POOL_UNKNOWN,
                 CreationNodeMask: 0,
                 VisibleNodeMask: 0,
             },
@@ -228,8 +252,12 @@ impl TransientHeapManager {
         };
 
         let mut heap: Option<ID3D12Heap> = None;
-        unsafe { device.CreateHeap(&heap_desc, &mut heap)?; }
-        let heap = heap.ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32)))?;
+        unsafe {
+            device.CreateHeap(&heap_desc, &mut heap)?;
+        }
+        let heap = heap.ok_or_else(|| {
+            windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32))
+        })?;
 
         Ok(Self {
             device: device.clone(),
@@ -253,9 +281,9 @@ impl TransientHeapManager {
             desc.Alignment
         };
         if !valid_placed_offset(offset, self.heap_capacity, alignment) {
-            return Err(windows::core::Error::from_hresult(
-                windows::core::HRESULT(0x80070057u32 as i32),
-            ));
+            return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                0x80070057u32 as i32,
+            )));
         }
         let mut resource: Option<ID3D12Resource> = None;
         unsafe {
@@ -268,7 +296,9 @@ impl TransientHeapManager {
                 &mut resource,
             )?;
         }
-        resource.ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32)))
+        resource.ok_or_else(|| {
+            windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32))
+        })
     }
 
     /// Total heap capacity in bytes
@@ -284,9 +314,17 @@ mod tests {
     #[test]
     fn placed_resource_offsets_must_be_aligned_and_inside_heap() {
         assert!(valid_placed_offset(0, 1024 * 1024, DEFAULT_ALIGNMENT));
-        assert!(valid_placed_offset(DEFAULT_ALIGNMENT, 1024 * 1024, DEFAULT_ALIGNMENT));
+        assert!(valid_placed_offset(
+            DEFAULT_ALIGNMENT,
+            1024 * 1024,
+            DEFAULT_ALIGNMENT
+        ));
         assert!(!valid_placed_offset(1, 1024 * 1024, DEFAULT_ALIGNMENT));
-        assert!(!valid_placed_offset(DEFAULT_ALIGNMENT, DEFAULT_ALIGNMENT, DEFAULT_ALIGNMENT));
+        assert!(!valid_placed_offset(
+            DEFAULT_ALIGNMENT,
+            DEFAULT_ALIGNMENT,
+            DEFAULT_ALIGNMENT
+        ));
         assert!(!valid_placed_offset(0, 1024 * 1024, 0));
     }
 
@@ -324,8 +362,15 @@ mod tests {
 
         assert_eq!(placements.len(), 2);
         assert_eq!(placements[0].heap_offset, 0);
-        assert_eq!(placements[1].heap_offset, 0, "Disjoint resource must alias offset 0");
-        assert_eq!(total_size, 10 * 1024 * 1024, "Total heap size must equal max single allocation, not sum");
+        assert_eq!(
+            placements[1].heap_offset, 0,
+            "Disjoint resource must alias offset 0"
+        );
+        assert_eq!(
+            total_size,
+            10 * 1024 * 1024,
+            "Total heap size must equal max single allocation, not sum"
+        );
 
         // Transition barrier must be emitted at Pass 2
         assert_eq!(transitions.len(), 1);
@@ -348,9 +393,16 @@ mod tests {
 
         assert_eq!(placements.len(), 2);
         assert_eq!(placements[0].heap_offset, 0);
-        assert_eq!(placements[1].heap_offset, 10 * 1024 * 1024, "Overlapping resources must not share offsets");
+        assert_eq!(
+            placements[1].heap_offset,
+            10 * 1024 * 1024,
+            "Overlapping resources must not share offsets"
+        );
         assert_eq!(total_size, 20 * 1024 * 1024);
-        assert!(transitions.is_empty(), "No aliasing barrier between non-aliased memory");
+        assert!(
+            transitions.is_empty(),
+            "No aliasing barrier between non-aliased memory"
+        );
     }
 
     #[test]
@@ -373,11 +425,10 @@ mod tests {
     fn test_hardware_placed_resource_and_aliasing_barrier() {
         use crate::device::Dx12DeviceContext;
         use windows::Win32::Graphics::Direct3D12::{
-            D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
-            D3D12_RESOURCE_BARRIER_FLAG_NONE, D3D12_RESOURCE_ALIASING_BARRIER,
-            D3D12_RESOURCE_DIMENSION_BUFFER, D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON,
-            D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE,
+            D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_RESOURCE_ALIASING_BARRIER,
+            D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_FLAG_NONE,
+            D3D12_RESOURCE_BARRIER_TYPE_ALIASING, D3D12_RESOURCE_DIMENSION_BUFFER,
+            D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON, D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             ID3D12CommandList,
         };
         use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
@@ -411,45 +462,41 @@ mod tests {
             DepthOrArraySize: 1,
             MipLevels: 1,
             Format: DXGI_FORMAT_UNKNOWN,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
             Flags: D3D12_RESOURCE_FLAG_NONE,
         };
 
-        let res_a = heap_mgr.create_placed_resource(
-            0,
-            &buf_desc,
-            D3D12_RESOURCE_STATE_COMMON,
-        ).expect("Creating placed resource A must succeed");
+        let res_a = heap_mgr
+            .create_placed_resource(0, &buf_desc, D3D12_RESOURCE_STATE_COMMON)
+            .expect("Creating placed resource A must succeed");
 
-        let res_b = heap_mgr.create_placed_resource(
-            0,
-            &buf_desc,
-            D3D12_RESOURCE_STATE_COMMON,
-        ).expect("Creating placed resource B must succeed");
+        let res_b = heap_mgr
+            .create_placed_resource(0, &buf_desc, D3D12_RESOURCE_STATE_COMMON)
+            .expect("Creating placed resource B must succeed");
 
         unsafe {
-            let cmd_alloc: windows::Win32::Graphics::Direct3D12::ID3D12CommandAllocator =
-                ctx.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)
-                    .expect("Creating command allocator must succeed");
+            let cmd_alloc: windows::Win32::Graphics::Direct3D12::ID3D12CommandAllocator = ctx
+                .device
+                .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)
+                .expect("Creating command allocator must succeed");
 
-            let cmd_list: windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList =
-                ctx.device.CreateCommandList(
-                    0,
-                    D3D12_COMMAND_LIST_TYPE_DIRECT,
-                    &cmd_alloc,
-                    None,
-                ).expect("Creating command list must succeed");
+            let cmd_list: windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList = ctx
+                .device
+                .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &cmd_alloc, None)
+                .expect("Creating command list must succeed");
 
             let mut barrier = D3D12_RESOURCE_BARRIER::default();
             barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
             barrier.Flags = D3D12_RESOURCE_BARRIER_FLAG_NONE;
-            barrier.Anonymous.Aliasing = std::mem::ManuallyDrop::new(
-                D3D12_RESOURCE_ALIASING_BARRIER {
+            barrier.Anonymous.Aliasing =
+                std::mem::ManuallyDrop::new(D3D12_RESOURCE_ALIASING_BARRIER {
                     pResourceBefore: std::mem::transmute_copy(&res_a),
                     pResourceAfter: std::mem::transmute_copy(&res_b),
-                }
-            );
+                });
 
             cmd_list.ResourceBarrier(&[barrier]);
             cmd_list.Close().expect("Closing command list must succeed");
@@ -457,10 +504,13 @@ mod tests {
             let command_lists = [Some(ID3D12CommandList::from(cmd_list))];
             ctx.direct_queue.ExecuteCommandLists(&command_lists);
 
-            let fence: windows::Win32::Graphics::Direct3D12::ID3D12Fence =
-                ctx.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)
-                    .expect("Creating fence must succeed");
-            ctx.direct_queue.Signal(&fence, 1).expect("Signaling fence must succeed");
+            let fence: windows::Win32::Graphics::Direct3D12::ID3D12Fence = ctx
+                .device
+                .CreateFence(0, D3D12_FENCE_FLAG_NONE)
+                .expect("Creating fence must succeed");
+            ctx.direct_queue
+                .Signal(&fence, 1)
+                .expect("Signaling fence must succeed");
             while fence.GetCompletedValue() < 1 {
                 std::thread::yield_now();
             }

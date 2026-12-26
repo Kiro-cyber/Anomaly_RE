@@ -21,8 +21,8 @@ use crate::ai_graph::{
     XRAI_LARGE_VERSION,
 };
 use crate::chunk::{ByteCursor, ChunkReader, ChunkWriter, FormatError};
-use crate::lanims::{unpack_argb_f32, LightAnimLibrary};
-use crate::level::{d3d_light_type, LevelLight};
+use crate::lanims::{LightAnimLibrary, unpack_argb_f32};
+use crate::level::{LevelLight, d3d_light_type};
 use crate::ogf::{matrix_forward_dir, matrix_set_xyz_translate};
 
 pub const WAY_BASE: u32 = 0x1000;
@@ -185,7 +185,9 @@ impl PatrolPath {
         for idx in 0..pcount {
             let pos = pcur.read_f32_3()?;
             if pos.into_iter().any(|value| !value.is_finite()) {
-                return Err(FormatError::InvalidValue("patrol point contains a non-finite position"));
+                return Err(FormatError::InvalidValue(
+                    "patrol point contains a non-finite position",
+                ));
             }
             let flags = pcur.read_u32()?;
             let pt_name = pcur.read_zstring()?;
@@ -208,7 +210,9 @@ impl PatrolPath {
             let to = u32::from(lcur.read_u16()?);
             let probability = lcur.read_f32()?;
             if !probability.is_finite() || probability < 0.0 {
-                return Err(FormatError::InvalidValue("patrol edge probability must be finite and non-negative"));
+                return Err(FormatError::InvalidValue(
+                    "patrol edge probability must be finite and non-negative",
+                ));
             }
             if from as usize >= pcount || to as usize >= pcount {
                 return Err(FormatError::InvalidValue(
@@ -258,8 +262,14 @@ impl PatrolPath {
         let mut links = Vec::new();
         links.extend_from_slice(&(self.edges.len() as u16).to_le_bytes());
         for edge in &self.edges {
-            let f_idx = index_by_vid.get(&edge.from).copied().unwrap_or(edge.from as u16);
-            let t_idx = index_by_vid.get(&edge.to).copied().unwrap_or(edge.to as u16);
+            let f_idx = index_by_vid
+                .get(&edge.from)
+                .copied()
+                .unwrap_or(edge.from as u16);
+            let t_idx = index_by_vid
+                .get(&edge.to)
+                .copied()
+                .unwrap_or(edge.to as u16);
             links.extend_from_slice(&f_idx.to_le_bytes());
             links.extend_from_slice(&t_idx.to_le_bytes());
             links.extend_from_slice(&edge.probability.to_le_bytes());
@@ -290,7 +300,9 @@ impl PatrolPath {
             let pt_name = pcur.read_zstring()?;
             let pos = pcur.read_f32_3()?;
             if pos.into_iter().any(|value| !value.is_finite()) {
-                return Err(FormatError::InvalidValue("patrol point contains a non-finite position"));
+                return Err(FormatError::InvalidValue(
+                    "patrol point contains a non-finite position",
+                ));
             }
             let flags = pcur.read_u32()?;
             let level_vertex_id = pcur.read_u32()?;
@@ -323,7 +335,9 @@ impl PatrolPath {
                     let to = ecur.read_u32()?;
                     let probability = ecur.read_f32()?;
                     if !probability.is_finite() || probability < 0.0 {
-                        return Err(FormatError::InvalidValue("patrol edge probability must be finite and non-negative"));
+                        return Err(FormatError::InvalidValue(
+                            "patrol edge probability must be finite and non-negative",
+                        ));
                     }
                     if !vertex_ids.contains(&from) || !vertex_ids.contains(&to) {
                         return Err(FormatError::InvalidValue(
@@ -435,7 +449,9 @@ impl PatrolPath {
 
         let points_csv = doc
             .read_str(patrol_name, "points")
-            .ok_or(FormatError::InvalidValue("missing 'points' in patrol path section"))?;
+            .ok_or(FormatError::InvalidValue(
+                "missing 'points' in patrol path section",
+            ))?;
 
         let point_keys: Vec<&str> = points_csv
             .split(',')
@@ -450,27 +466,33 @@ impl PatrolPath {
             let name_key = format!("{pt_key}:name");
             let pt_name = doc
                 .read_str(patrol_name, &name_key)
-                .ok_or(FormatError::InvalidValue("missing <pt>:name in patrol_paths.ltx"))?
+                .ok_or(FormatError::InvalidValue(
+                    "missing <pt>:name in patrol_paths.ltx",
+                ))?
                 .trim_matches('"')
                 .to_string();
 
             let pos_key = format!("{pt_key}:position");
             let pos = doc
                 .read_vec3(patrol_name, &pos_key)
-                .ok_or(FormatError::InvalidValue("missing <pt>:position in patrol_paths.ltx"))?;
+                .ok_or(FormatError::InvalidValue(
+                    "missing <pt>:position in patrol_paths.ltx",
+                ))?;
 
             let lvid_key = format!("{pt_key}:level_vertex_id");
             let gvid_key = format!("{pt_key}:game_vertex_id");
-            let (level_vertex_id, game_vertex_id) =
-                match (doc.read_u32(patrol_name, &lvid_key), doc.read_u16(patrol_name, &gvid_key)) {
-                    (Some(lv), Some(gv)) => (lv, gv),
-                    _ if level_override.is_some() => (INVALID_AI_VERTEX, INVALID_GAME_VERTEX),
-                    _ => {
-                        return Err(FormatError::InvalidValue(
-                            "patrol point missing level_vertex_id/game_vertex_id without 'level'",
-                        ));
-                    }
-                };
+            let (level_vertex_id, game_vertex_id) = match (
+                doc.read_u32(patrol_name, &lvid_key),
+                doc.read_u16(patrol_name, &gvid_key),
+            ) {
+                (Some(lv), Some(gv)) => (lv, gv),
+                _ if level_override.is_some() => (INVALID_AI_VERTEX, INVALID_GAME_VERTEX),
+                _ => {
+                    return Err(FormatError::InvalidValue(
+                        "patrol point missing level_vertex_id/game_vertex_id without 'level'",
+                    ));
+                }
+            };
 
             let flags_key = format!("{pt_key}:flags");
             let flags = doc.read_u32(patrol_name, &flags_key).unwrap_or(0);
@@ -492,22 +514,31 @@ impl PatrolPath {
             let Some(links_csv) = doc.read_str(patrol_name, &links_key) else {
                 continue;
             };
-            for link in links_csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                let open = link
-                    .find('(')
-                    .ok_or(FormatError::InvalidValue("invalid patrol point link syntax"))?;
-                let close = link
-                    .rfind(')')
-                    .filter(|&c| c > open)
-                    .ok_or(FormatError::InvalidValue("invalid patrol point link syntax"))?;
+            for link in links_csv
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let open = link.find('(').ok_or(FormatError::InvalidValue(
+                    "invalid patrol point link syntax",
+                ))?;
+                let close =
+                    link.rfind(')')
+                        .filter(|&c| c > open)
+                        .ok_or(FormatError::InvalidValue(
+                            "invalid patrol point link syntax",
+                        ))?;
                 let target_key = link[..open].trim();
                 let weight_str = link[open + 1..close].trim();
                 let probability: f32 = weight_str
                     .parse()
                     .map_err(|_| FormatError::InvalidValue("invalid patrol point link weight"))?;
-                let &target_vid = vertex_ids_by_key
-                    .get(target_key)
-                    .ok_or(FormatError::InvalidValue("patrol link target not in 'points'"))?;
+                let &target_vid =
+                    vertex_ids_by_key
+                        .get(target_key)
+                        .ok_or(FormatError::InvalidValue(
+                            "patrol link target not in 'points'",
+                        ))?;
                 edges.push(PatrolEdge {
                     from: idx as u32,
                     to: target_vid,
@@ -686,7 +717,9 @@ impl AlifeObjectState {
             game_vertex_id = cur.read_u16()?;
             distance = cur.read_f32()?;
             if !distance.is_finite() {
-                return Err(FormatError::InvalidValue("ALife object distance is not finite"));
+                return Err(FormatError::InvalidValue(
+                    "ALife object distance is not finite",
+                ));
             }
         }
 
@@ -834,7 +867,11 @@ impl SpawnPacket {
         let rp = cur.read_u8()?;
         let position = cur.read_f32_3()?;
         let angle = cur.read_f32_3()?;
-        if position.into_iter().chain(angle).any(|value| !value.is_finite()) {
+        if position
+            .into_iter()
+            .chain(angle)
+            .any(|value| !value.is_finite())
+        {
             return Err(FormatError::InvalidValue(
                 "M_SPAWN transform contains a non-finite value",
             ));
@@ -1169,7 +1206,9 @@ impl AlifeSpawnArchive {
                     let to = ecur.read_u16()?;
                     let weight = ecur.read_f32()?;
                     if !weight.is_finite() || weight < 0.0 {
-                        return Err(FormatError::InvalidValue("spawn edge weight must be finite and non-negative"));
+                        return Err(FormatError::InvalidValue(
+                            "spawn edge weight must be finite and non-negative",
+                        ));
                     }
                     edges.push(SpawnEdge { from, to, weight });
                 }
@@ -1180,7 +1219,9 @@ impl AlifeSpawnArchive {
         let art_bytes = root.require_chunk(2)?;
         let mut acur = ByteCursor::new(&art_bytes);
         let art_count = acur.read_u32()? as usize;
-        let need_art = art_count.checked_mul(20).ok_or(FormatError::UnexpectedEof)?;
+        let need_art = art_count
+            .checked_mul(20)
+            .ok_or(FormatError::UnexpectedEof)?;
         let raw_art = acur.read_bytes(need_art)?;
         let mut artefact_spawn_positions = Vec::with_capacity(art_count);
         for rec in raw_art.as_chunks::<20>().0 {
@@ -1385,7 +1426,10 @@ impl<'a> LtxView<'a> {
 /// Collision shape attached to space restrictors / anomaly zones (`CSE_Shape`, `xrServer_Objects.cpp:24-85`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerShapeDef {
-    Sphere { center: [f32; 3], radius: f32 },
+    Sphere {
+        center: [f32; 3],
+        radius: f32,
+    },
     /// 4x3 transform matrix (`i`, `j`, `k`, `c`) as serialized by `NET_Packet::r_matrix` / `w_matrix`.
     Box([f32; 12]),
 }
@@ -1595,7 +1639,11 @@ impl AlifeLevelChangerState {
             (gvid, lvid, pos, ang)
         };
 
-        if next_position.into_iter().chain(next_angles).any(|value| !value.is_finite()) {
+        if next_position
+            .into_iter()
+            .chain(next_angles)
+            .any(|value| !value.is_finite())
+        {
             return Err(FormatError::InvalidValue(
                 "ALife level-changer transform contains a non-finite value",
             ));
@@ -2107,7 +2155,9 @@ impl AlifeCustomZoneState {
         let restrictor = AlifeSpaceRestrictorState::parse_from_cursor(version, cur)?;
         let max_power = cur.read_f32()?;
         if !max_power.is_finite() {
-            return Err(FormatError::InvalidValue("ALife custom zone max power is not finite"));
+            return Err(FormatError::InvalidValue(
+                "ALife custom zone max power is not finite",
+            ));
         }
         if version < 113 {
             let _ = cur.read_f32()?;
@@ -3618,7 +3668,9 @@ impl AlifeStationaryMgunState {
         self.skeleton.write_to(&mut out);
         out.push(self.ammo_type);
         out.extend_from_slice(&self.ammo_elapsed.to_le_bytes());
-        out.extend_from_slice(&(self.barrel_ammo_elapsed.len().min(u16::MAX as usize) as u16).to_le_bytes());
+        out.extend_from_slice(
+            &(self.barrel_ammo_elapsed.len().min(u16::MAX as usize) as u16).to_le_bytes(),
+        );
         for &elapsed in self.barrel_ammo_elapsed.iter().take(u16::MAX as usize) {
             out.extend_from_slice(&elapsed.to_le_bytes());
         }
@@ -3876,9 +3928,7 @@ impl SpawnPacket {
         AlifeCarState::parse(self.version, &self.state_payload)
     }
 
-    pub fn decode_stationary_mgun_state(
-        &self,
-    ) -> Result<AlifeStationaryMgunState, FormatError> {
+    pub fn decode_stationary_mgun_state(&self) -> Result<AlifeStationaryMgunState, FormatError> {
         AlifeStationaryMgunState::parse(self.version, &self.state_payload)
     }
 
@@ -3907,7 +3957,14 @@ mod tests {
 
         let mut points = Vec::new();
         points.extend_from_slice(&1u16.to_le_bytes());
-        points.extend_from_slice(&[0.0f32.to_le_bytes(), 0.0f32.to_le_bytes(), 0.0f32.to_le_bytes()].concat());
+        points.extend_from_slice(
+            &[
+                0.0f32.to_le_bytes(),
+                0.0f32.to_le_bytes(),
+                0.0f32.to_le_bytes(),
+            ]
+            .concat(),
+        );
         points.extend_from_slice(&0u32.to_le_bytes());
         points.extend_from_slice(b"p0\0");
         writer.write_chunk(wayobject_chunks::POINTS, &points);
@@ -3921,7 +3978,9 @@ mod tests {
 
         assert!(matches!(
             PatrolPath::from_raw_chunk(&writer.into_bytes()),
-            Err(FormatError::InvalidValue("patrol edge references a point outside the path"))
+            Err(FormatError::InvalidValue(
+                "patrol edge references a point outside the path"
+            ))
         ));
     }
 
@@ -3982,7 +4041,14 @@ mod tests {
         assert_eq!(parsed.rpoints[1].rp_profile.as_deref(), Some("medkit_mp"));
         let path = parsed.find_patrol_path("esc_bridge_walk").unwrap();
         assert_eq!(path.points.len(), 2);
-        assert_eq!(path.edges[0], PatrolEdge { from: 0, to: 1, probability: 0.75 });
+        assert_eq!(
+            path.edges[0],
+            PatrolEdge {
+                from: 0,
+                to: 1,
+                probability: 0.75
+            }
+        );
     }
 
     #[test]
@@ -4159,7 +4225,12 @@ p1:position = 4, 2, 6
             header: SpawnHeader {
                 version: XRAI_CURRENT_VERSION,
                 guid: [0xAA; 16],
-                graph_guid: [0x11u64, 0x22].into_iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>().try_into().unwrap(),
+                graph_guid: [0x11u64, 0x22]
+                    .into_iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap(),
                 spawn_count: 2,
                 level_count: 1,
             },
@@ -4243,8 +4314,18 @@ p1:position = 4, 2, 6
         let raw = archive.to_bytes();
         let parsed = AlifeSpawnArchive::parse(&raw).unwrap();
         assert_eq!(parsed.header.guid, [0xAA; 16]);
-        assert_eq!(parsed.find_spawn_by_name("esc_medkit_01").unwrap().spawn_id, 5);
-        assert_eq!(parsed.edges, vec![SpawnEdge { from: 0, to: 5, weight: 0.8 }]);
+        assert_eq!(
+            parsed.find_spawn_by_name("esc_medkit_01").unwrap().spawn_id,
+            5
+        );
+        assert_eq!(
+            parsed.edges,
+            vec![SpawnEdge {
+                from: 0,
+                to: 5,
+                weight: 0.8
+            }]
+        );
         assert_eq!(parsed.artefact_spawn_positions.len(), 1);
         let pp = parsed.find_patrol_path("esc_patrol_u32").unwrap();
         assert_eq!(pp.points[0].vertex_id, 100_000);
@@ -4305,7 +4386,10 @@ p1:position = 4, 2, 6
                     trailing: Vec::new(),
                 },
                 condition: 0.85,
-                upgrades: vec!["up_sect_firsta_ak74".to_string(), "up_sect_secona_ak74".to_string()],
+                upgrades: vec![
+                    "up_sect_firsta_ak74".to_string(),
+                    "up_sect_secona_ak74".to_string(),
+                ],
                 trailing: Vec::new(),
             },
             ammo_current: 90,
@@ -4335,7 +4419,8 @@ p1:position = 4, 2, 6
         let mut tbytes = Vec::new();
         trader.write_to(&mut tbytes);
         let mut tcur = ByteCursor::new(&tbytes);
-        let trader_decoded = AlifeTraderAbstractState::parse_from_cursor(SPAWN_VERSION, &mut tcur).unwrap();
+        let trader_decoded =
+            AlifeTraderAbstractState::parse_from_cursor(SPAWN_VERSION, &mut tcur).unwrap();
         assert_eq!(trader_decoded, trader);
         assert!(tcur.is_eof());
     }
@@ -4357,7 +4442,12 @@ p1:position = 4, 2, 6
         // Quantized bone state + CSE_PHSkeleton
         let bone = ServerPhBoneState::from_world_position_quat(
             [1.5, -2.0, 3.0],
-            [0.0, std::f32::consts::FRAC_1_SQRT_2, 0.0, std::f32::consts::FRAC_1_SQRT_2],
+            [
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ],
             [-10.0, -10.0, -10.0],
             [10.0, 10.0, 10.0],
             true,
@@ -4500,7 +4590,7 @@ p1:position = 4, 2, 6
 
     #[test]
     fn test_hanging_lamp_vehicles_mgun_squad_smartcover_and_items_codecs() {
-        use crate::lanims::{pack_argb, LightAnimItem, LightAnimLibrary, LANIM_VERSION};
+        use crate::lanims::{LANIM_VERSION, LightAnimItem, LightAnimLibrary, pack_argb};
 
         let base_alife = AlifeObjectState {
             game_vertex_id: 100,
@@ -4572,11 +4662,18 @@ p1:position = 4, 2, 6
             items: vec![anim],
         };
         // setXYZ([PI/2, 0, 0]) pitches +90 deg so forward k points +Y!
-        let spot_ll = lamp.to_level_light([1.0, 3.0, 2.0], [std::f32::consts::FRAC_PI_2, 0.0, 0.0], Some(&lib), 0.0);
+        let spot_ll = lamp.to_level_light(
+            [1.0, 3.0, 2.0],
+            [std::f32::consts::FRAC_PI_2, 0.0, 0.0],
+            Some(&lib),
+            0.0,
+        );
         assert!(spot_ll.is_spot());
         assert!((spot_ll.direction[1] - 1.0).abs() < 1e-5);
         assert!((spot_ll.diffuse[1] - 2.0).abs() < 1e-5 && spot_ll.diffuse[0].abs() < 1e-5);
-        let amb_ll = lamp.to_ambient_level_light([1.0, 3.0, 2.0], Some(&lib), 0.0).unwrap();
+        let amb_ll = lamp
+            .to_ambient_level_light([1.0, 3.0, 2.0], Some(&lib), 0.0)
+            .unwrap();
         assert!(amb_ll.is_point());
         assert!((amb_ll.diffuse[1] - 0.4).abs() < 1e-5);
 
@@ -4586,7 +4683,10 @@ p1:position = 4, 2, 6
             health: 75.0,
             trailing: Vec::new(),
         };
-        assert_eq!(AlifeObjectBreakableState::parse(SPAWN_VERSION, &brk.to_bytes()).unwrap(), brk);
+        assert_eq!(
+            AlifeObjectBreakableState::parse(SPAWN_VERSION, &brk.to_bytes()).unwrap(),
+            brk
+        );
 
         let climb = AlifeObjectClimableState {
             alife: base_alife.clone(),
@@ -4596,7 +4696,10 @@ p1:position = 4, 2, 6
             material: "materials\\fake_ladders".to_string(),
             trailing: Vec::new(),
         };
-        assert_eq!(AlifeObjectClimableState::parse(SPAWN_VERSION, &climb.to_bytes()).unwrap(), climb);
+        assert_eq!(
+            AlifeObjectClimableState::parse(SPAWN_VERSION, &climb.to_bytes()).unwrap(),
+            climb
+        );
 
         let heli = AlifeHelicopterState {
             base: dyn_vis.clone(),
@@ -4608,7 +4711,10 @@ p1:position = 4, 2, 6
             engine_sound: "vehicles\\mi24_engine".to_string(),
             trailing: Vec::new(),
         };
-        assert_eq!(AlifeHelicopterState::parse(SPAWN_VERSION, &heli.to_bytes()).unwrap(), heli);
+        assert_eq!(
+            AlifeHelicopterState::parse(SPAWN_VERSION, &heli.to_bytes()).unwrap(),
+            heli
+        );
 
         let mut raw_car = Vec::new();
         dyn_vis.write_to(&mut raw_car);
@@ -4616,7 +4722,10 @@ p1:position = 4, 2, 6
         raw_car.extend_from_slice(&80.0f32.to_le_bytes()); // legacy > 1.0 health normalized -> 0.8
         let car = AlifeCarState::parse(SPAWN_VERSION, &raw_car).unwrap();
         assert!((car.health - 0.8).abs() < 1e-6);
-        assert_eq!(AlifeCarState::parse(SPAWN_VERSION, &car.to_bytes()).unwrap(), car);
+        assert_eq!(
+            AlifeCarState::parse(SPAWN_VERSION, &car.to_bytes()).unwrap(),
+            car
+        );
 
         let mgun = AlifeStationaryMgunState {
             base: dyn_vis,
@@ -4684,16 +4793,20 @@ p1:position = 4, 2, 6
         assert_eq!(pkt.decode_smart_cover_state().unwrap(), cover);
 
         // Ensure leaf item type aliases remain wired to InventoryItem/Weapon wire layouts
-        let torch: AlifeItemTorchState = AlifeItemTorchState::parse(SPAWN_VERSION, &AlifeInventoryItemState {
-            base: lamp.base.clone(),
-            condition: 1.0,
-            upgrades: Vec::new(),
-            trailing: Vec::new(),
-        }.to_bytes()).unwrap();
+        let torch: AlifeItemTorchState = AlifeItemTorchState::parse(
+            SPAWN_VERSION,
+            &AlifeInventoryItemState {
+                base: lamp.base.clone(),
+                condition: 1.0,
+                upgrades: Vec::new(),
+                trailing: Vec::new(),
+            }
+            .to_bytes(),
+        )
+        .unwrap();
         assert_eq!(torch.condition, 1.0);
     }
 }
-
 
 #[cfg(test)]
 mod inventory_item_state_validation_tests {
@@ -4725,7 +4838,6 @@ mod inventory_item_state_validation_tests {
         assert!(AlifeInventoryItemState::parse(128, &state.to_bytes()).is_err());
     }
 }
-
 
 #[cfg(test)]
 mod alife_health_validation_tests {
@@ -4773,7 +4885,6 @@ mod alife_health_validation_tests {
         assert!(AlifeObjectBreakableState::parse(128, &breakable.to_bytes()).is_err());
     }
 }
-
 
 #[cfg(test)]
 mod alife_environment_validation_tests {
@@ -4876,7 +4987,6 @@ mod alife_environment_validation_tests {
         assert!(AlifeObjectHangingLampState::parse(128, &lamp.to_bytes()).is_err());
     }
 }
-
 
 #[cfg(test)]
 mod server_shape_validation_tests {
@@ -4985,17 +5095,23 @@ mod patrol_numeric_validation_tests {
     fn rejects_non_finite_patrol_positions_and_invalid_edge_probabilities() {
         let non_finite_position = path_with_values([f32::NAN, 0.0, 0.0], 1.0);
         assert!(PatrolPath::from_raw_chunk(&non_finite_position.to_raw_chunk()).is_err());
-        assert!(PatrolPath::from_serialized_chunks(
-            "test_path".to_string(),
-            &non_finite_position.to_serialized_chunks(),
-        ).is_err());
+        assert!(
+            PatrolPath::from_serialized_chunks(
+                "test_path".to_string(),
+                &non_finite_position.to_serialized_chunks(),
+            )
+            .is_err()
+        );
 
         let negative_probability = path_with_values([0.0; 3], -0.5);
         assert!(PatrolPath::from_raw_chunk(&negative_probability.to_raw_chunk()).is_err());
-        assert!(PatrolPath::from_serialized_chunks(
-            "test_path".to_string(),
-            &negative_probability.to_serialized_chunks(),
-        ).is_err());
+        assert!(
+            PatrolPath::from_serialized_chunks(
+                "test_path".to_string(),
+                &negative_probability.to_serialized_chunks(),
+            )
+            .is_err()
+        );
     }
 }
 

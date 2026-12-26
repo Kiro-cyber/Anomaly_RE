@@ -95,9 +95,17 @@ mod tests {
         let t = Instant::now();
         let size = [1024, 768];
         let mut pointer = MenuPointer::default();
-        assert_eq!(pointer.update((120.0, 240.0), size, t, true), (120.0, 240.0));
         assert_eq!(
-            pointer.update((f32::NAN, f32::INFINITY), size, t + Duration::from_millis(16), true),
+            pointer.update((120.0, 240.0), size, t, true),
+            (120.0, 240.0)
+        );
+        assert_eq!(
+            pointer.update(
+                (f32::NAN, f32::INFINITY),
+                size,
+                t + Duration::from_millis(16),
+                true
+            ),
             (120.0, 240.0)
         );
         assert_eq!(pointer.position(), Some((120.0, 240.0)));

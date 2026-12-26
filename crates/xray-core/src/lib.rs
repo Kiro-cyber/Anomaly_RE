@@ -182,7 +182,10 @@ impl<'a> LtxDocument<'a> {
     }
 
     /// Merge a batch of DltxItems into doc according to DLTX precedence rules.
-    pub fn materialize_raw_items(doc: &mut LtxDocument<'a>, raw_items: HashMap<&'a str, Vec<DltxItem<'a>>>) {
+    pub fn materialize_raw_items(
+        doc: &mut LtxDocument<'a>,
+        raw_items: HashMap<&'a str, Vec<DltxItem<'a>>>,
+    ) {
         for (sec_name, mut items) in raw_items {
             if doc.deleted_sections.contains(sec_name) {
                 continue;
@@ -288,7 +291,10 @@ impl<'a> LtxDocument<'a> {
             vals[1].parse::<f32>().ok()?,
             vals[2].parse::<f32>().ok()?,
         ];
-        value.iter().all(|component| component.is_finite()).then_some(value)
+        value
+            .iter()
+            .all(|component| component.is_finite())
+            .then_some(value)
     }
 
     /// Check whether `section` exists (and has not been deleted).
@@ -369,11 +375,14 @@ mod tests {
     fn test_dltx_precedence_deeper_vs_shallower() {
         // Shallower depth (e.g. -200 from mod) must beat deeper depth (e.g. 0 from base)
         let mut doc = LtxDocument::default();
-        doc.sections.insert("wpn_ak74", LtxSection {
-            name: "wpn_ak74",
-            parents: vec![],
-            entries: HashMap::new(),
-        });
+        doc.sections.insert(
+            "wpn_ak74",
+            LtxSection {
+                name: "wpn_ak74",
+                parents: vec![],
+                entries: HashMap::new(),
+            },
+        );
 
         let mut raw_items = HashMap::new();
         raw_items.insert(
@@ -414,11 +423,14 @@ mod tests {
         // Winning tombstone (DLTX_DELETE) at lower depth must suppress key entirely
         // and NOT fall back to deeper non-delete candidate.
         let mut doc = LtxDocument::default();
-        doc.sections.insert("outfit", LtxSection {
-            name: "outfit",
-            parents: vec![],
-            entries: HashMap::new(),
-        });
+        doc.sections.insert(
+            "outfit",
+            LtxSection {
+                name: "outfit",
+                parents: vec![],
+                entries: HashMap::new(),
+            },
+        );
 
         let mut raw_items = HashMap::new();
         raw_items.insert(
@@ -527,7 +539,10 @@ mod tests {
         let doc = LtxDocument::parse_sources(&[(0, base), (-200, mod_override)]);
         assert!(doc.contains_section("wpn_ak74"));
         assert_eq!(doc.read_f32("wpn_ak74", "hit_power", 0.0), 0.72);
-        assert_eq!(doc.read_vec3("wpn_ak74", "position"), Some([0.1, -0.25, 1.5]));
+        assert_eq!(
+            doc.read_vec3("wpn_ak74", "position"),
+            Some([0.1, -0.25, 1.5])
+        );
         assert_eq!(doc.read_str("wpn_ak74", "# base comment"), None);
     }
 
@@ -553,7 +568,10 @@ mod tests {
             ]);
             assert_eq!(merged.read_f32("ammo_base", "k_dist", 0.0), 1.0);
             assert!(!merged.read_bool("wpn_knife", "firepos", true));
-            assert_eq!(merged.read_str("part_1", "partition_name"), Some("left_hand"));
+            assert_eq!(
+                merged.read_str("part_1", "partition_name"),
+                Some("left_hand")
+            );
             assert_eq!(merged.read_str("part_0", "bip01"), Some(""));
         }
     }

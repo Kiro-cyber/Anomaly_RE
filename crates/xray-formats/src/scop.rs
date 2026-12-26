@@ -25,19 +25,19 @@ use std::collections::BTreeMap;
 use crate::ai_graph::{INVALID_AI_VERTEX, INVALID_GAME_VERTEX};
 use crate::chunk::{ByteCursor, ChunkReader, ChunkWriter, FormatError};
 use crate::savegames::{
-    compress_scop, decompress_scop, ActorStatSection, GameDateTime, GameTaskRegistryData,
-    SaveGameTime, SaveObjectRecord, SaveRegistries, SaveSpawnHeader, SavedGameTask, SavegameFile,
-    ALIFE_VERSION, SAVE_EXTENSION, SAVE_MAGIC,
+    ALIFE_VERSION, ActorStatSection, GameDateTime, GameTaskRegistryData, SAVE_EXTENSION,
+    SAVE_MAGIC, SaveGameTime, SaveObjectRecord, SaveRegistries, SaveSpawnHeader, SavedGameTask,
+    SavegameFile, compress_scop, decompress_scop,
 };
 use crate::spawns::{
-    alife_object_flags, m_spawn_flags, AlifeAnomalousZoneState, AlifeCreatureActorState,
-    AlifeHumanStalkerState, AlifeInventoryBoxState, AlifeInventoryItemState,
-    AlifeItemWeaponState, AlifeLevelChangerState, AlifeMonsterBaseState, AlifeObjectPhysicState,
-    AlifeObjectState, AlifeOnlineOfflineGroupState, AlifeSmartCoverState, AlifeSmartZoneState,
-    AlifeSpaceRestrictorState, AlifeTraderState, ServerVisualState, SpawnPacket, INVALID_OBJECT_ID,
-    INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, M_UPDATE, SPAWN_VERSION,
+    AlifeAnomalousZoneState, AlifeCreatureActorState, AlifeHumanStalkerState,
+    AlifeInventoryBoxState, AlifeInventoryItemState, AlifeItemWeaponState, AlifeLevelChangerState,
+    AlifeMonsterBaseState, AlifeObjectPhysicState, AlifeObjectState, AlifeOnlineOfflineGroupState,
+    AlifeSmartCoverState, AlifeSmartZoneState, AlifeSpaceRestrictorState, AlifeTraderState,
+    INVALID_OBJECT_ID, INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, M_UPDATE, SPAWN_VERSION,
+    ServerVisualState, SpawnPacket, alife_object_flags, m_spawn_flags,
 };
-use crate::weather::{MixedEnvironment, WetnessState, DAY_LENGTH};
+use crate::weather::{DAY_LENGTH, MixedEnvironment, WetnessState};
 
 pub const SCOP_EXTENSION: &str = SAVE_EXTENSION;
 pub const SCOP_MAGIC: u32 = SAVE_MAGIC;
@@ -194,7 +194,10 @@ impl ScopActorStats {
             || !radiation.is_finite()
             || !stamina.is_finite()
             || !bleeding.is_finite()
-            || position.into_iter().chain(angles).any(|value| !value.is_finite())
+            || position
+                .into_iter()
+                .chain(angles)
+                .any(|value| !value.is_finite())
         {
             return Err(FormatError::InvalidValue(
                 "actor stats contain a non-finite floating-point value",
@@ -334,11 +337,15 @@ impl ScopHeader {
         let mut cur = ByteCursor::new(data);
         let sig = cur.read_bytes(4)?;
         if sig != SCOP_HEADER_SIGNATURE {
-            return Err(FormatError::InvalidValue("invalid structured .scop header signature"));
+            return Err(FormatError::InvalidValue(
+                "invalid structured .scop header signature",
+            ));
         }
         let format_version = cur.read_u32()?;
         if format_version == 0 || format_version > SCOP_FORMAT_VERSION {
-            return Err(FormatError::InvalidValue("unsupported .scop Chunk 0 format version"));
+            return Err(FormatError::InvalidValue(
+                "unsupported .scop Chunk 0 format version",
+            ));
         }
         let alife_version = cur.read_u32()?;
         if alife_version < ALIFE_VERSION {
@@ -437,7 +444,9 @@ impl ScopAlifeKind {
             12 => Ok(Self::Weapon),
             13 => Ok(Self::InventoryItem),
             14 => Ok(Self::DynamicObject),
-            _ => Err(FormatError::InvalidValue("unknown .scop ALife entity kind tag")),
+            _ => Err(FormatError::InvalidValue(
+                "unknown .scop ALife entity kind tag",
+            )),
         }
     }
 
@@ -466,8 +475,8 @@ pub struct ScopSmartTerrainState {
 impl ScopSmartTerrainState {
     pub fn new(smart_name: impl Into<String>, zone: AlifeSmartZoneState) -> Self {
         let smart_name = smart_name.into();
-        let max_population = parse_custom_data_u16(&zone.alife.custom_data, "max_population")
-            .unwrap_or(0);
+        let max_population =
+            parse_custom_data_u16(&zone.alife.custom_data, "max_population").unwrap_or(0);
         let squad_id = parse_custom_data_u16(&zone.alife.custom_data, "squad_id").unwrap_or(0);
         let script_state = zone.trailing.clone();
         Self {
@@ -482,7 +491,11 @@ impl ScopSmartTerrainState {
         }
     }
 
-    pub fn parse_ext(cur: &mut ByteCursor<'_>, smart_name: String, zone: AlifeSmartZoneState) -> Result<Self, FormatError> {
+    pub fn parse_ext(
+        cur: &mut ByteCursor<'_>,
+        smart_name: String,
+        zone: AlifeSmartZoneState,
+    ) -> Result<Self, FormatError> {
         let max_population = cur.read_u16()?;
         let squad_id = cur.read_u16()?;
         let staying_time_ms = cur.read_u64()?;
@@ -697,7 +710,9 @@ impl ScopAlifeEntity {
         // CActorCondition saves alcohol, flags, satiety, medicine and timed boosters.
         packet.read_bytes(2 + 11 * size_of::<f32>()).ok()?;
         let boosters = usize::from(packet.read_u8().ok()?);
-        packet.read_bytes(boosters * (1 + 2 * size_of::<f32>())).ok()?;
+        packet
+            .read_bytes(boosters * (1 + 2 * size_of::<f32>()))
+            .ok()?;
         let active_slot = packet.read_u8().ok()?;
         packet.read_zstring().ok()?; // CCharacterInfo start dialog
         packet.read_zstring().ok()?; // actor name
@@ -714,7 +729,10 @@ impl ScopAlifeEntity {
                 return None;
             }
         }
-        Some(ScopActorInventory { active_slot, quick_slots })
+        Some(ScopActorInventory {
+            active_slot,
+            quick_slots,
+        })
     }
     /// Construct a new typed `.scop` entity from high-level fields and an explicit `ScopAlifePayload`.
     pub fn new(
@@ -891,7 +909,9 @@ impl ScopAlifeEntity {
             let update_len = usize::from(cur.read_u16()?);
             let update_bytes = cur.read_bytes(update_len)?;
             if update_bytes.len() < 2 {
-                return Err(FormatError::InvalidValue("truncated M_UPDATE packet in .scop Chunk 1"));
+                return Err(FormatError::InvalidValue(
+                    "truncated M_UPDATE packet in .scop Chunk 1",
+                ));
             }
             let update_msg_id = u16::from_le_bytes([update_bytes[0], update_bytes[1]]);
             if update_msg_id != M_UPDATE {
@@ -926,7 +946,10 @@ impl ScopAlifeEntity {
     pub fn encode_list(entities: &[Self]) -> Result<Vec<u8>, FormatError> {
         let entity_count = u32::try_from(entities.len())
             .map_err(|_| FormatError::InvalidValue(".scop entity count exceeds u32"))?;
-        let capacity = entities.len().checked_mul(96).and_then(|n| n.checked_add(4))
+        let capacity = entities
+            .len()
+            .checked_mul(96)
+            .and_then(|n| n.checked_add(4))
             .ok_or(FormatError::InvalidValue(".scop entity list size overflow"))?;
         let mut out = Vec::new();
         out.try_reserve_exact(capacity)
@@ -938,14 +961,16 @@ impl ScopAlifeEntity {
             let mut spawn = entity.spawn.clone();
             spawn.state_payload = entity.payload.to_state_bytes();
             let spawn_bytes = spawn.to_bytes();
-            let spawn_len = u16::try_from(spawn_bytes.len())
-                .map_err(|_| FormatError::InvalidValue("spawn packet exceeds u16 in .scop Chunk 1"))?;
+            let spawn_len = u16::try_from(spawn_bytes.len()).map_err(|_| {
+                FormatError::InvalidValue("spawn packet exceeds u16 in .scop Chunk 1")
+            })?;
             out.extend_from_slice(&spawn_len.to_le_bytes());
             out.extend_from_slice(&spawn_bytes);
 
             let update_total = entity.update_payload.len() + 2;
-            let update_len = u16::try_from(update_total)
-                .map_err(|_| FormatError::InvalidValue("update packet exceeds u16 in .scop Chunk 1"))?;
+            let update_len = u16::try_from(update_total).map_err(|_| {
+                FormatError::InvalidValue("update packet exceeds u16 in .scop Chunk 1")
+            })?;
             out.extend_from_slice(&update_len.to_le_bytes());
             out.extend_from_slice(&entity.update_msg_id.to_le_bytes());
             out.extend_from_slice(&entity.update_payload);
@@ -1098,11 +1123,15 @@ fn decode_payload_exact(
     let v = spawn.version;
     let b = &spawn.state_payload;
     match kind {
-        ScopAlifeKind::Actor => Ok(ScopAlifePayload::Actor(AlifeCreatureActorState::parse(v, b)?)),
-        ScopAlifeKind::Stalker => {
-            Ok(ScopAlifePayload::Stalker(AlifeHumanStalkerState::parse(v, b)?))
-        }
-        ScopAlifeKind::Mutant => Ok(ScopAlifePayload::Mutant(AlifeMonsterBaseState::parse(v, b)?)),
+        ScopAlifeKind::Actor => Ok(ScopAlifePayload::Actor(AlifeCreatureActorState::parse(
+            v, b,
+        )?)),
+        ScopAlifeKind::Stalker => Ok(ScopAlifePayload::Stalker(AlifeHumanStalkerState::parse(
+            v, b,
+        )?)),
+        ScopAlifeKind::Mutant => Ok(ScopAlifePayload::Mutant(AlifeMonsterBaseState::parse(
+            v, b,
+        )?)),
         ScopAlifeKind::SmartTerrain => {
             let zone = AlifeSmartZoneState::parse(v, b)?;
             Ok(ScopAlifePayload::SmartTerrain(ScopSmartTerrainState::new(
@@ -1110,24 +1139,24 @@ fn decode_payload_exact(
                 zone,
             )))
         }
-        ScopAlifeKind::PhysicsObject => {
-            Ok(ScopAlifePayload::PhysicsObject(AlifeObjectPhysicState::parse(v, b)?))
-        }
+        ScopAlifeKind::PhysicsObject => Ok(ScopAlifePayload::PhysicsObject(
+            AlifeObjectPhysicState::parse(v, b)?,
+        )),
         ScopAlifeKind::SpaceRestrictor => Ok(ScopAlifePayload::SpaceRestrictor(
             AlifeSpaceRestrictorState::parse(v, b)?,
         )),
-        ScopAlifeKind::InventoryBox => {
-            Ok(ScopAlifePayload::InventoryBox(AlifeInventoryBoxState::parse(v, b)?))
-        }
-        ScopAlifeKind::LevelChanger => {
-            Ok(ScopAlifePayload::LevelChanger(AlifeLevelChangerState::parse(v, b)?))
-        }
+        ScopAlifeKind::InventoryBox => Ok(ScopAlifePayload::InventoryBox(
+            AlifeInventoryBoxState::parse(v, b)?,
+        )),
+        ScopAlifeKind::LevelChanger => Ok(ScopAlifePayload::LevelChanger(
+            AlifeLevelChangerState::parse(v, b)?,
+        )),
         ScopAlifeKind::AnomalousZone => Ok(ScopAlifePayload::AnomalousZone(
             AlifeAnomalousZoneState::parse(v, b)?,
         )),
-        ScopAlifeKind::SmartCover => {
-            Ok(ScopAlifePayload::SmartCover(AlifeSmartCoverState::parse(v, b)?))
-        }
+        ScopAlifeKind::SmartCover => Ok(ScopAlifePayload::SmartCover(AlifeSmartCoverState::parse(
+            v, b,
+        )?)),
         ScopAlifeKind::OnlineOfflineGroup => Ok(ScopAlifePayload::OnlineOfflineGroup(
             AlifeOnlineOfflineGroupState::parse(v, b)?,
         )),
@@ -1136,9 +1165,9 @@ fn decode_payload_exact(
         ScopAlifeKind::InventoryItem => Ok(ScopAlifePayload::InventoryItem(
             AlifeInventoryItemState::parse(v, b)?,
         )),
-        ScopAlifeKind::DynamicObject => {
-            Ok(ScopAlifePayload::DynamicObject(AlifeObjectState::parse(v, b)?))
-        }
+        ScopAlifeKind::DynamicObject => Ok(ScopAlifePayload::DynamicObject(
+            AlifeObjectState::parse(v, b)?,
+        )),
     }
 }
 
@@ -1441,7 +1470,9 @@ impl ScopWeatherState {
         let mut cur = ByteCursor::new(data);
         let version = cur.read_u32()?;
         if version != SCOP_FORMAT_VERSION {
-            return Err(FormatError::InvalidValue("unsupported .scop weather Chunk 3 version"));
+            return Err(FormatError::InvalidValue(
+                "unsupported .scop weather Chunk 3 version",
+            ));
         }
         Ok(Self {
             current_weather: cur.read_zstring()?,
@@ -1496,8 +1527,8 @@ impl ScopWeatherState {
 
     /// Compute normalized cycle time `[0, DAY_LENGTH)` from a [`GameDateTime`].
     pub fn cycle_seconds_from_date_time(dt: GameDateTime) -> f32 {
-        let sec = (dt.hour * 3600 + dt.minute * 60 + dt.second) as f32
-            + (dt.millisecond as f32) * 0.001;
+        let sec =
+            (dt.hour * 3600 + dt.minute * 60 + dt.second) as f32 + (dt.millisecond as f32) * 0.001;
         sec.rem_euclid(DAY_LENGTH)
     }
 }
@@ -1615,7 +1646,12 @@ impl ScopSaveFile {
             .collect::<Result<_, _>>()?;
 
         let mut actor_stats = ScopActorStats::default();
-        if let Some((_, secs)) = save.registries.actor_statistics.iter().find(|(id, _)| *id == 0) {
+        if let Some((_, secs)) = save
+            .registries
+            .actor_statistics
+            .iter()
+            .find(|(id, _)| *id == 0)
+        {
             actor_stats.statistics = secs.clone();
         }
         if let Some(actor_ent) = entities.iter().find(|e| e.id() == 0) {
@@ -1643,11 +1679,7 @@ impl ScopSaveFile {
             }
         }
 
-        let level_name = save
-            .spawn_info
-            .level_name
-            .clone()
-            .unwrap_or_default();
+        let level_name = save.spawn_info.level_name.clone().unwrap_or_default();
 
         let header = ScopHeader {
             alife_version: save.alife_version,
@@ -1660,9 +1692,8 @@ impl ScopSaveFile {
             actor_stats,
         };
 
-        let mut graph_mappings = Vec::with_capacity(
-            save.spawn_info.spawn_updates.len().max(entities.len()),
-        );
+        let mut graph_mappings =
+            Vec::with_capacity(save.spawn_info.spawn_updates.len().max(entities.len()));
         let default_level_id = save.spawn_info.level_id.unwrap_or(0);
         for (idx, (spawn_vertex_id, update_bytes)) in
             save.spawn_info.spawn_updates.iter().enumerate()
@@ -1671,7 +1702,8 @@ impl ScopSaveFile {
             graph_mappings.push(ScopGraphMapping {
                 entity_id: matched.map_or(INVALID_OBJECT_ID, ScopAlifeEntity::id),
                 spawn_id: matched.map_or(INVALID_OBJECT_ID, |e| e.spawn.spawn_id),
-                game_vertex_id: matched.map_or(INVALID_GAME_VERTEX, ScopAlifeEntity::game_vertex_id),
+                game_vertex_id: matched
+                    .map_or(INVALID_GAME_VERTEX, ScopAlifeEntity::game_vertex_id),
                 level_vertex_id: matched
                     .map_or(INVALID_AI_VERTEX, ScopAlifeEntity::level_vertex_id),
                 level_id: default_level_id,
@@ -1934,16 +1966,21 @@ mod allocation_count_safety_tests {
 mod tests {
     use super::*;
     use crate::savegames::{
-        validate_scop_header, ActorStatDetail, GameNewsEntry, RelationData, SavedMapLocation,
-        SavedTaskScriptHelper,
+        ActorStatDetail, GameNewsEntry, RelationData, SavedMapLocation, SavedTaskScriptHelper,
+        validate_scop_header,
     };
     use crate::spawns::{
-        ph_skeleton_flags, AlifeCreatureAbstractState, AlifeDynamicVisualState,
-        AlifeHumanAbstractState, AlifeMonsterAbstractState, AlifeTraderAbstractState,
-        ServerPhSkeletonState, ServerShapeDef,
+        AlifeCreatureAbstractState, AlifeDynamicVisualState, AlifeHumanAbstractState,
+        AlifeMonsterAbstractState, AlifeTraderAbstractState, ServerPhSkeletonState, ServerShapeDef,
+        ph_skeleton_flags,
     };
 
-    fn sample_base_alife(gvid: u16, lvid: u32, story_id: u32, custom_data: &str) -> AlifeObjectState {
+    fn sample_base_alife(
+        gvid: u16,
+        lvid: u32,
+        story_id: u32,
+        custom_data: &str,
+    ) -> AlifeObjectState {
         AlifeObjectState {
             game_vertex_id: gvid,
             distance: 2.5,
@@ -2267,8 +2304,17 @@ mod tests {
         };
 
         let registries = SaveRegistries {
-            info_portions: vec![(0, vec!["esc_trader_met".to_string(), "coop_host_ready".to_string()])],
-            character_relations: vec![(0, RelationData { personal: vec![(10, 650)], communities: vec![(1, 200)] })],
+            info_portions: vec![(
+                0,
+                vec!["esc_trader_met".to_string(), "coop_host_ready".to_string()],
+            )],
+            character_relations: vec![(
+                0,
+                RelationData {
+                    personal: vec![(10, 650)],
+                    communities: vec![(1, 200)],
+                },
+            )],
             game_news: vec![(
                 0,
                 vec![GameNewsEntry {
@@ -2349,7 +2395,10 @@ mod tests {
                     task: quest,
                 }],
                 active_quest_id: "esc_main_find_sidorovich".to_string(),
-                info_portions: vec![(0, vec!["esc_trader_met".to_string(), "coop_host_ready".to_string()])],
+                info_portions: vec![(
+                    0,
+                    vec!["esc_trader_met".to_string(), "coop_host_ready".to_string()],
+                )],
                 registries,
             },
             weather: ScopWeatherState {
@@ -2401,7 +2450,10 @@ mod tests {
         assert_eq!(parsed.space_restrictors().count(), 1);
         assert_eq!(parsed.physics_objects().count(), 1);
         assert_eq!(parsed.inventory_boxes().count(), 1);
-        assert_eq!(parsed.find_by_story_id(501).unwrap().name(), "esc_wolf_stash");
+        assert_eq!(
+            parsed.find_by_story_id(501).unwrap().name(),
+            "esc_wolf_stash"
+        );
 
         let smart = match &parsed.smart_terrains().next().unwrap().payload {
             ScopAlifePayload::SmartTerrain(st) => st,
@@ -2430,7 +2482,10 @@ mod tests {
         // Parse via legacy `SavegameFile` and also auto-detect via `ScopSaveFile::parse`
         let raw_save = SavegameFile::parse(&anomaly_bytes).unwrap();
         assert_eq!(raw_save.objects.len(), 8);
-        assert_eq!(raw_save.spawn_info.level_name.as_deref(), Some("l01_escape"));
+        assert_eq!(
+            raw_save.spawn_info.level_name.as_deref(),
+            Some("l01_escape")
+        );
 
         let converted = ScopSaveFile::parse(&anomaly_bytes).unwrap();
         assert_eq!(converted.header.level_name, original.header.level_name);
@@ -2443,8 +2498,14 @@ mod tests {
         assert_eq!(converted.physics_restrictors().count(), 2);
         assert_eq!(converted.inventory_boxes().count(), 1);
         assert_eq!(converted.weather, original.weather);
-        assert_eq!(converted.graph_and_quests.active_quest_id, "esc_main_find_sidorovich");
-        assert_eq!(converted.graph_and_quests.graph_mappings[0].spawn_vertex_id, Some(42));
+        assert_eq!(
+            converted.graph_and_quests.active_quest_id,
+            "esc_main_find_sidorovich"
+        );
+        assert_eq!(
+            converted.graph_and_quests.graph_mappings[0].spawn_vertex_id,
+            Some(42)
+        );
     }
 
     #[test]
@@ -2606,7 +2667,13 @@ mod tests {
             [0.0; 3],
             [0.0; 3],
             ScopAlifePayload::InventoryItem(AlifeInventoryItemState {
-                base: sample_dyn_vis(44, 14000, INVALID_STORY_ID, "dynamics\\devices\\dev_aptechka", ""),
+                base: sample_dyn_vis(
+                    44,
+                    14000,
+                    INVALID_STORY_ID,
+                    "dynamics\\devices\\dev_aptechka",
+                    "",
+                ),
                 condition: 1.0,
                 upgrades: Vec::new(),
                 trailing: Vec::new(),
@@ -2708,7 +2775,6 @@ mod tests {
         assert!(w.thunder_active);
     }
 }
-
 
 #[cfg(test)]
 mod actor_stats_validation_tests {

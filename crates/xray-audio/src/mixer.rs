@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use xray_formats::sound_env::{OggXRayParams, SoundOcclusionMesh};
 
-use crate::spatial::{compute_spatial_gains, AudioEmitter3D, AudioListener};
+use crate::spatial::{AudioEmitter3D, AudioListener, compute_spatial_gains};
 
 /// Default shared mixer output sample rate matching Windows WASAPI shared mode.
 pub const DEFAULT_MIXER_SAMPLE_RATE: u32 = 48_000;
@@ -121,8 +121,16 @@ impl SoundClip {
             8 => {
                 let center = sample(1) * SURROUND;
                 [
-                    sample(0) + center + sample(3) * SURROUND + sample(5) * SURROUND + sample(7) * LFE,
-                    sample(2) + center + sample(4) * SURROUND + sample(6) * SURROUND + sample(7) * LFE,
+                    sample(0)
+                        + center
+                        + sample(3) * SURROUND
+                        + sample(5) * SURROUND
+                        + sample(7) * LFE,
+                    sample(2)
+                        + center
+                        + sample(4) * SURROUND
+                        + sample(6) * SURROUND
+                        + sample(7) * LFE,
                 ]
             }
             // Unknown layouts are folded to mono rather than silently dropping channels.
@@ -153,7 +161,11 @@ pub struct ActiveVoice {
 
 #[inline]
 fn finite_volume(value: f32) -> f32 {
-    if value.is_finite() { value.clamp(0.0, 2.0) } else { 0.0 }
+    if value.is_finite() {
+        value.clamp(0.0, 2.0)
+    } else {
+        0.0
+    }
 }
 
 #[inline]
@@ -223,12 +235,16 @@ impl SpatialAudioMixer {
         emitter: AudioEmitter3D,
         looping: bool,
     ) -> VoiceId {
-        if self.next_voice_id == 0 { return VoiceId(0); }
+        if self.next_voice_id == 0 {
+            return VoiceId(0);
+        }
         let id = VoiceId(self.next_voice_id);
         self.next_voice_id = self.next_voice_id.checked_add(1).unwrap_or(0);
 
-        let spatial = compute_spatial_gains(&self.listener, &emitter, self.occlusion_mesh.as_deref());
-        let cat_vol = finite_volume(self.category_volume(category)) * finite_volume(self.master_volume);
+        let spatial =
+            compute_spatial_gains(&self.listener, &emitter, self.occlusion_mesh.as_deref());
+        let cat_vol =
+            finite_volume(self.category_volume(category)) * finite_volume(self.master_volume);
         let init_l = spatial.left_gain * cat_vol;
         let init_r = spatial.right_gain * cat_vol;
 
@@ -308,7 +324,8 @@ impl SpatialAudioMixer {
         let mut finished = Vec::new();
 
         for (&id, voice) in &mut self.voices {
-            if voice.paused || (self.gameplay_paused && voice.category != AudioCategory::Interface) {
+            if voice.paused || (self.gameplay_paused && voice.category != AudioCategory::Interface)
+            {
                 continue;
             }
             let src_frames = voice.clip.frame_count();
@@ -318,7 +335,11 @@ impl SpatialAudioMixer {
             }
 
             let source_rate = voice.clip.sample_rate.max(1) as f64;
-            let pitch = if voice.effective_pitch.is_finite() && voice.effective_pitch > 0.0 { voice.effective_pitch as f64 } else { 1.0 };
+            let pitch = if voice.effective_pitch.is_finite() && voice.effective_pitch > 0.0 {
+                voice.effective_pitch as f64
+            } else {
+                1.0
+            };
             let step = (source_rate / mix_sr) * pitch;
             let start_l = voice.current_left_gain;
             let start_r = voice.current_right_gain;
@@ -444,7 +465,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod robustness_tests {
     use super::*;
@@ -455,7 +475,9 @@ mod robustness_tests {
         mixer.set_category_volume(AudioCategory::Sfx, f32::NAN);
         mixer.master_volume = f32::INFINITY;
         let clip = Arc::new(SoundClip {
-            name: "invalid_samples".into(), sample_rate: 0, channels: 1,
+            name: "invalid_samples".into(),
+            sample_rate: 0,
+            channels: 1,
             samples: vec![f32::NAN, f32::INFINITY, 0.5],
             xray_params: OggXRayParams::default(),
         });
@@ -471,16 +493,26 @@ mod robustness_tests {
         let mut mixer = SpatialAudioMixer::new(48_000);
         mixer.next_voice_id = u64::MAX;
         let clip = Arc::new(SoundClip {
-            name: "id_test".into(), sample_rate: 48_000, channels: 1,
-            samples: vec![0.0], xray_params: OggXRayParams::default(),
+            name: "id_test".into(),
+            sample_rate: 48_000,
+            channels: 1,
+            samples: vec![0.0],
+            xray_params: OggXRayParams::default(),
         });
-        let last = mixer.play(clip.clone(), AudioCategory::Sfx, AudioEmitter3D::default(), false);
+        let last = mixer.play(
+            clip.clone(),
+            AudioCategory::Sfx,
+            AudioEmitter3D::default(),
+            false,
+        );
         assert_eq!(last, VoiceId(u64::MAX));
-        assert_eq!(mixer.play(clip, AudioCategory::Sfx, AudioEmitter3D::default(), false), VoiceId(0));
+        assert_eq!(
+            mixer.play(clip, AudioCategory::Sfx, AudioEmitter3D::default(), false),
+            VoiceId(0)
+        );
         assert_eq!(mixer.active_voice_count(), 1);
     }
 }
-
 
 #[cfg(test)]
 mod multichannel_downmix_tests {

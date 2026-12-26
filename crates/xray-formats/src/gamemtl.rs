@@ -456,7 +456,10 @@ impl GameMaterialLibrary {
                 ("flag_dynamic", gamemtl_flags::FL_DYNAMIC),
                 ("flag_liquid", gamemtl_flags::FL_LIQUID),
                 ("flag_suppress_shadows", gamemtl_flags::FL_SUPPRESS_SHADOWS),
-                ("flag_suppress_wallmarks", gamemtl_flags::FL_SUPPRESS_WALLMARKS),
+                (
+                    "flag_suppress_wallmarks",
+                    gamemtl_flags::FL_SUPPRESS_WALLMARKS,
+                ),
                 ("flag_actor_obstacle", gamemtl_flags::FL_ACTOR_OBSTACLE),
                 ("flag_bullet_no_ricochet", gamemtl_flags::FL_NO_RICOCHET),
                 ("flag_injurious", gamemtl_flags::FL_INJURIOUS),
@@ -514,7 +517,8 @@ impl GameMaterialLibrary {
                 m.density_factor = ltx.read_f32(s, "density_factor", m.density_factor);
             }
             if ltx.read_str(s, "collision_sound_vel").is_some() {
-                m.collision_sound_vel = ltx.read_f32(s, "collision_sound_vel", m.collision_sound_vel);
+                m.collision_sound_vel =
+                    ltx.read_f32(s, "collision_sound_vel", m.collision_sound_vel);
             }
         }
     }
@@ -635,7 +639,13 @@ mod tests {
         use gamemtl_pair_chunks::*;
         let mut pw = ChunkWriter::new();
         let mut pair = Vec::new();
-        for v in [mtl0, mtl1, id, GAMEMTL_NONE_ID, gamemtl_pair_flags::FL_STEP_SOUNDS] {
+        for v in [
+            mtl0,
+            mtl1,
+            id,
+            GAMEMTL_NONE_ID,
+            gamemtl_pair_flags::FL_STEP_SOUNDS,
+        ] {
             pair.extend_from_slice(&v.to_le_bytes());
         }
         pw.write_chunk(GAMEMTLPAIR_CHUNK_PAIR, &pair);
@@ -690,7 +700,10 @@ mod tests {
         pairs_w.write_chunk(0, &build_pair_chunk(0, 5, 10));
 
         let mut root = ChunkWriter::new();
-        root.write_chunk(GAMEMTLS_CHUNK_VERSION, &GAMEMTL_CURRENT_VERSION.to_le_bytes());
+        root.write_chunk(
+            GAMEMTLS_CHUNK_VERSION,
+            &GAMEMTL_CURRENT_VERSION.to_le_bytes(),
+        );
         let mut autoinc = Vec::new();
         autoinc.extend_from_slice(&6u32.to_le_bytes());
         autoinc.extend_from_slice(&11u32.to_le_bytes());
@@ -698,7 +711,8 @@ mod tests {
         root.write_chunk(GAMEMTLS_CHUNK_MTLS, &mtls_w.into_bytes());
         root.write_chunk(GAMEMTLS_CHUNK_MTLS_PAIR, &pairs_w.into_bytes());
 
-        let mut lib = GameMaterialLibrary::parse(&root.into_bytes()).expect("gamemtl.xr must parse");
+        let mut lib =
+            GameMaterialLibrary::parse(&root.into_bytes()).expect("gamemtl.xr must parse");
         assert_eq!(lib.materials.len(), 2);
         let metal = lib.material_by_name("OBJECTS\\METAL").unwrap();
         assert_eq!(metal.id, 5);
@@ -709,7 +723,10 @@ mod tests {
         let pair = lib.find_pair_by_names("objects\\metal", "default").unwrap();
         assert_eq!(
             pair.step_sounds(),
-            vec!["material\\human\\step\\metal_1", "material\\human\\step\\metal_2"]
+            vec![
+                "material\\human\\step\\metal_1",
+                "material\\human\\step\\metal_2"
+            ]
         );
         assert_eq!(
             pair.collide_particles(),
@@ -723,7 +740,10 @@ mod tests {
             text: "[objects\\metal]\nshoot_factor = 0.12\n\n[objects\\ceramic]\nflag_breakable = true\nfriction = 0.75\n".to_string(),
         }]);
         lib.apply_materials_ltx(&mtl_ltx);
-        assert_eq!(lib.material_by_name("objects\\metal").unwrap().shoot_factor, 0.12);
+        assert_eq!(
+            lib.material_by_name("objects\\metal").unwrap().shoot_factor,
+            0.12
+        );
         let ceramic = lib.material_by_name("objects\\ceramic").unwrap();
         assert_eq!(ceramic.id, 6);
         assert!(ceramic.has_flag(gamemtl_flags::FL_BREAKABLE));

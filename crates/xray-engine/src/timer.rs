@@ -6,6 +6,19 @@
 
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
+#[inline]
+fn elapsed_seconds(elapsed_ticks: i64, frequency: i64) -> f32 {
+    if elapsed_ticks <= 0 || frequency <= 0 {
+        return 0.0;
+    }
+    let seconds = elapsed_ticks as f64 / frequency as f64;
+    if seconds.is_finite() {
+        seconds.min(f64::from(f32::MAX)) as f32
+    } else {
+        0.0
+    }
+}
+
 pub struct EngineTimer {
     frequency: i64,
     start_time: i64,
@@ -62,11 +75,11 @@ impl EngineTimer {
             let _ = QueryPerformanceCounter(&mut now);
         }
         self.current_time = now;
-        let elapsed_ticks = now - self.prev_time;
+        let elapsed_ticks = now.saturating_sub(self.prev_time);
         self.prev_time = now;
 
-        let raw_dt = (elapsed_ticks as f64 / self.frequency as f64) as f32;
-        self.raw_delta_time = raw_dt.max(0.0);
+        let raw_dt = elapsed_seconds(elapsed_ticks, self.frequency);
+        self.raw_delta_time = raw_dt;
         // Clamp delta time to maximum of 100ms (prevents large spiral on debugger pause)
         let clamped_dt = raw_dt.clamp(0.0001, 0.1);
         self.delta_time = clamped_dt;
@@ -135,6 +148,26 @@ impl EngineTimer {
     #[inline]
     pub fn fps(&self) -> f32 {
         self.current_fps
+    }
+}
+
+#[cfg(test)]
+mod timing_validation_tests {
+    use super::elapsed_seconds;
+
+    #[test]
+    fn elapsed_seconds_rejects_invalid_clock_deltas_and_frequency() {
+        assert_eq!(elapsed_seconds(-1, 1_000), 0.0);
+        assert_eq!(elapsed_seconds(0, 1_000), 0.0);
+        assert_eq!(elapsed_seconds(1_000, 0), 0.0);
+        assert_eq!(elapsed_seconds(1_000, -1), 0.0);
+        assert_eq!(elapsed_seconds(1_000, 1_000), 1.0);
+    }
+
+    #[test]
+    fn elapsed_seconds_saturates_instead_of_producing_infinity() {
+        assert_eq!(elapsed_seconds(i64::MAX, 1), i64::MAX as f32);
+        assert!(elapsed_seconds(i64::MAX, 1).is_finite());
     }
 }
 

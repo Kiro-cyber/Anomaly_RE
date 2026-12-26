@@ -9,11 +9,11 @@
 //! - Zero-overdraw Early-Z occlusion: foreground level geometry occludes cloud dome fragments
 
 use std::mem::ManuallyDrop;
-use windows::core::{Error, HRESULT, Result as WinResult};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::shaders::{ShaderCompileRequest, ShaderCompiler, ShaderTarget};
 
@@ -77,10 +77,16 @@ impl Default for CloudSimulation {
 impl CloudSimulation {
     /// Advance cloud layer UV offsets given time delta `dt`, wind velocity, and wind direction (radians)
     pub fn step(&mut self, dt: f32, wind_velocity: f32, wind_direction: f32) {
-        if !dt.is_finite() || dt < 0.0 || !wind_velocity.is_finite() || !wind_direction.is_finite() {
+        if !dt.is_finite() || dt < 0.0 || !wind_velocity.is_finite() || !wind_direction.is_finite()
+        {
             return;
         }
-        if !self.uv_offset0.iter().chain(self.uv_offset1.iter()).all(|v| v.is_finite()) {
+        if !self
+            .uv_offset0
+            .iter()
+            .chain(self.uv_offset1.iter())
+            .all(|v| v.is_finite())
+        {
             self.uv_offset0 = [0.0; 2];
             self.uv_offset1 = [0.0; 2];
         }
@@ -182,7 +188,10 @@ impl CloudRenderer {
                         err_b.GetBufferPointer() as *const u8,
                         err_b.GetBufferSize(),
                     );
-                    eprintln!("[CloudRenderer] D3D12SerializeRootSignature error: {}", String::from_utf8_lossy(msg));
+                    eprintln!(
+                        "[CloudRenderer] D3D12SerializeRootSignature error: {}",
+                        String::from_utf8_lossy(msg)
+                    );
                 }
                 return Err(e);
             }
@@ -300,7 +309,10 @@ impl CloudRenderer {
             match device.CreateGraphicsPipelineState(&desc) {
                 Ok(p) => p,
                 Err(e) => {
-                    eprintln!("[CloudRenderer] CreateGraphicsPipelineState failed: {:?}", e);
+                    eprintln!(
+                        "[CloudRenderer] CreateGraphicsPipelineState failed: {:?}",
+                        e
+                    );
                     return Err(e);
                 }
             }
@@ -321,7 +333,14 @@ impl CloudRenderer {
         width: u32,
         height: u32,
     ) {
-        if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32 || camera_gpu_va == 0 { return; }
+        if width == 0
+            || height == 0
+            || width > i32::MAX as u32
+            || height > i32::MAX as u32
+            || camera_gpu_va == 0
+        {
+            return;
+        }
         unsafe {
             cmd.SetGraphicsRootSignature(&self.root);
             cmd.SetPipelineState(&self.pso);
@@ -338,7 +357,12 @@ impl CloudRenderer {
                 (push as *const CloudsPushConstants).cast::<u32>(),
                 std::mem::size_of::<CloudsPushConstants>() / 4,
             );
-            cmd.SetGraphicsRoot32BitConstants(2, push_slice.len() as u32, push_slice.as_ptr().cast(), 0);
+            cmd.SetGraphicsRoot32BitConstants(
+                2,
+                push_slice.len() as u32,
+                push_slice.as_ptr().cast(),
+                0,
+            );
 
             // Viewport & scissor
             let viewport = D3D12_VIEWPORT {
@@ -359,7 +383,9 @@ impl CloudRenderer {
             cmd.RSSetScissorRects(&[scissor]);
 
             // Set render target and optional depth stencil
-            let dsv_ptr = dsv.as_ref().map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
+            let dsv_ptr = dsv
+                .as_ref()
+                .map(|d| d as *const D3D12_CPU_DESCRIPTOR_HANDLE);
             cmd.OMSetRenderTargets(1, Some(&rtv), false, dsv_ptr);
 
             cmd.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -371,7 +397,7 @@ impl CloudRenderer {
 }
 
 #[cfg(test)]
-mod tests {
+mod wind_tests {
     use super::CloudSimulation;
 
     #[test]
@@ -379,7 +405,13 @@ mod tests {
         let mut clouds = CloudSimulation::default();
         clouds.step(f32::MAX, f32::MAX, f32::MAX);
 
-        assert!(clouds.uv_offset0.iter().chain(clouds.uv_offset1.iter()).all(|v| v.is_finite()));
+        assert!(
+            clouds
+                .uv_offset0
+                .iter()
+                .chain(clouds.uv_offset1.iter())
+                .all(|v| v.is_finite())
+        );
     }
 }
 
@@ -402,7 +434,12 @@ mod tests {
         assert_eq!(sim, CloudSimulation::default());
         sim.uv_offset0[0] = f32::NAN;
         sim.step(1.0, 100.0, 0.0);
-        assert!(sim.uv_offset0.iter().chain(sim.uv_offset1.iter()).all(|v| v.is_finite()));
+        assert!(
+            sim.uv_offset0
+                .iter()
+                .chain(sim.uv_offset1.iter())
+                .all(|v| v.is_finite())
+        );
     }
 
     #[test]

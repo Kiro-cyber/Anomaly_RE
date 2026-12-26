@@ -12,17 +12,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use xray_engine::SurfaceMaterialCategory;
 use xray_engine::alife_manager::{AlifeManager, EntityRole, LiveAlifeEntity};
 use xray_engine::game_loop::{EngineConfig, EngineRuntime};
 use xray_engine::input::{EngineInput, MouseButton};
 use xray_engine::window::{WindowConfig, WindowEvent};
 use xray_engine::world_loader::LevelLoadConfig;
-use xray_engine::SurfaceMaterialCategory;
 use xray_formats::cform::{CformModel, CformTriangle};
 use xray_formats::chunk::ChunkWriter;
 use xray_formats::gamemtl::{gamemtl_chunks, gamemtl_root_chunks};
-use xray_formats::level::{d3d_decl_type, d3d_decl_usage, level_chunks, VertexElement9};
-use xray_formats::ogf::{ogf_chunks, OgfVisualType};
+use xray_formats::level::{VertexElement9, d3d_decl_type, d3d_decl_usage, level_chunks};
+use xray_formats::ogf::{OgfVisualType, ogf_chunks};
 use xray_formats::scop::ScopAlifeKind;
 use xray_formats::sound_env::OggXRayParams;
 use xray_formats::spawns::{INVALID_OBJECT_ID, INVALID_STORY_ID};
@@ -70,7 +70,12 @@ fn build_minimal_level_with_split_materials() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         vb.push(e.usage_index);
     }
     vb.extend_from_slice(&4u32.to_le_bytes());
-    for p in [[-20.0f32, 0.0, -20.0], [20.0, 0.0, -20.0], [20.0, 0.0, 20.0], [-20.0, 0.0, 20.0]] {
+    for p in [
+        [-20.0f32, 0.0, -20.0],
+        [20.0, 0.0, -20.0],
+        [20.0, 0.0, 20.0],
+        [-20.0, 0.0, 20.0],
+    ] {
         for c in p {
             vb.extend_from_slice(&c.to_le_bytes());
         }
@@ -195,12 +200,18 @@ fn build_synthetic_gamemtl() -> Vec<u8> {
     mtls_w.write_chunk(1, &write_mtl_chunk(1, "materials\\metal_grate"));
 
     let mut root = ChunkWriter::new();
-    root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION, &1u16.to_le_bytes());
+    root.write_chunk(
+        gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION,
+        &1u16.to_le_bytes(),
+    );
     let mut autoinc = Vec::new();
     autoinc.extend_from_slice(&2u32.to_le_bytes());
     autoinc.extend_from_slice(&0u32.to_le_bytes());
     root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_AUTOINC, &autoinc);
-    root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_MTLS, &mtls_w.into_bytes());
+    root.write_chunk(
+        gamemtl_root_chunks::GAMEMTLS_CHUNK_MTLS,
+        &mtls_w.into_bytes(),
+    );
     root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_MTLS_PAIR, &[]);
     root.into_bytes()
 }
@@ -212,17 +223,33 @@ fn build_valid_vorbis_ogg_with_xray_meta(params: &OggXRayParams) -> Vec<u8> {
         bit: u8,
     }
     impl BitWriter {
-        fn new() -> Self { Self { bytes: Vec::new(), cur: 0, bit: 0 } }
+        fn new() -> Self {
+            Self {
+                bytes: Vec::new(),
+                cur: 0,
+                bit: 0,
+            }
+        }
         fn write_bit(&mut self, b: u32) {
-            if (b & 1) != 0 { self.cur |= 1 << self.bit; }
+            if (b & 1) != 0 {
+                self.cur |= 1 << self.bit;
+            }
             self.bit += 1;
-            if self.bit == 8 { self.bytes.push(self.cur); self.cur = 0; self.bit = 0; }
+            if self.bit == 8 {
+                self.bytes.push(self.cur);
+                self.cur = 0;
+                self.bit = 0;
+            }
         }
         fn write_bits(&mut self, v: u32, c: u32) {
-            for s in 0..c { self.write_bit((v >> s) & 1); }
+            for s in 0..c {
+                self.write_bit((v >> s) & 1);
+            }
         }
         fn finish(mut self) -> Vec<u8> {
-            if self.bit > 0 { self.bytes.push(self.cur); }
+            if self.bit > 0 {
+                self.bytes.push(self.cur);
+            }
             self.bytes
         }
     }
@@ -278,14 +305,18 @@ fn build_valid_vorbis_ogg_with_xray_meta(params: &OggXRayParams) -> Vec<u8> {
     sb.write_bits(4, 24);
     sb.write_bit(0);
     sb.write_bit(0);
-    for _ in 0..4 { sb.write_bits(1, 5); }
+    for _ in 0..4 {
+        sb.write_bits(1, 5);
+    }
     sb.write_bits(2, 4);
     let f32_pack = (788u32 << 21) | 4;
     sb.write_bits(788u32 << 21, 32);
     sb.write_bits(f32_pack, 32);
     sb.write_bits(0, 4);
     sb.write_bit(0);
-    for &m in &[0u32, 0, 1, 0, 0, 1, 1, 1] { sb.write_bits(m, 1); }
+    for &m in &[0u32, 0, 1, 0, 0, 1, 1, 1] {
+        sb.write_bits(m, 1);
+    }
     sb.write_bits(0, 6);
     sb.write_bits(0, 16);
     sb.write_bits(0, 6);
@@ -369,7 +400,12 @@ fn test_engine_spatial_audio_footsteps_weather_and_alife_integration() {
 
     // Stormy weather cycle
     fs::write(
-        env_dir.join("weathers").join("default.ltx").parent().unwrap_or(&env_dir).join("weather_default.ltx"),
+        env_dir
+            .join("weathers")
+            .join("default.ltx")
+            .parent()
+            .unwrap_or(&env_dir)
+            .join("weather_default.ltx"),
         "",
     )
     .ok();
@@ -412,7 +448,7 @@ fn test_engine_spatial_audio_footsteps_weather_and_alife_integration() {
         false,
     )
     .unwrap();
-    runtime.attach_vfs(Arc::clone(&vfs));
+    runtime.attach_vfs(Arc::clone(&vfs)).expect("attach vfs");
 
     runtime
         .load_world_and_save_from_vfs(
@@ -474,17 +510,17 @@ fn test_engine_spatial_audio_footsteps_weather_and_alife_integration() {
 
     // Walk right (+X via D key) across Wood (-4 -> 0) and then onto Metal (0 -> +3), firing weapon once
     runtime.input.on_key_down(EngineInput::VK_KEY_D);
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseDown { button: MouseButton::Left });
+    runtime.window.push_synthetic_event(WindowEvent::MouseDown {
+        button: MouseButton::Left,
+    });
 
     let mut saw_wood = false;
     let mut saw_metal = false;
     for frame_idx in 0..95 {
         if frame_idx == 1 {
-            runtime
-                .window
-                .push_synthetic_event(WindowEvent::MouseUp { button: MouseButton::Left });
+            runtime.window.push_synthetic_event(WindowEvent::MouseUp {
+                button: MouseButton::Left,
+            });
         }
         runtime.timer.simulate_elapsed(1.0 / 60.0);
         runtime.step_frame().unwrap();
@@ -499,18 +535,30 @@ fn test_engine_spatial_audio_footsteps_weather_and_alife_integration() {
 
     let stats = runtime.audio.stats();
     assert!(saw_wood, "expected footsteps on wood material");
-    assert!(saw_metal, "expected footsteps transitioning onto metal material");
+    assert!(
+        saw_metal,
+        "expected footsteps transitioning onto metal material"
+    );
     assert!(stats.footsteps_triggered >= 3);
     assert_eq!(stats.weapon_sounds_triggered, 1);
-    assert!(stats.rain_gain > 0.4, "expected WeatherLibrary storm rain gain");
+    assert!(
+        stats.rain_gain > 0.4,
+        "expected WeatherLibrary storm rain gain"
+    );
     assert!(stats.wind_gain > 0.3, "expected WeatherLibrary wind gain");
     assert_eq!(stats.tracked_alife_emitters, 1);
 
     // Verify decoded VFS .ogg clip retained X-Ray parameters & produced stereo PCM energy
-    let decoded_clip = runtime.audio.load_clip_from_vfs("weapons\\ak74_shoot").unwrap();
+    let decoded_clip = runtime
+        .audio
+        .load_clip_from_vfs("weapons\\ak74_shoot")
+        .unwrap();
     assert_eq!(decoded_clip.xray_params, gun_params);
 
     let mixed = runtime.audio.mix_headless_frames(1024);
     let mix_energy: f32 = mixed.iter().map(|s| s * s).sum();
-    assert!(mix_energy > 0.05, "expected audible mixed stereo audio output");
+    assert!(
+        mix_energy > 0.05,
+        "expected audible mixed stereo audio output"
+    );
 }

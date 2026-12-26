@@ -7,12 +7,12 @@
 //! Works identically for standalone `.omf` files referenced by `OGF_S_MOTION_REFS`
 //! and embedded `OGF_S_SMPARAMS` / `OGF_S_MOTIONS` chunks inside `.ogf` v4 models.
 
-use xray_core::ltx_loader::OwnedLtxDocument;
 use xray_core::LtxDocument;
+use xray_core::ltx_loader::OwnedLtxDocument;
 
 use crate::chunk::{ByteCursor, ChunkReader, FormatError};
 use crate::ogf::ogf_chunks::{OGF_S_MOTIONS, OGF_S_SMPARAMS};
-use crate::ogf::{matrix_mul_43, OgfSkeleton, XRayMatrix};
+use crate::ogf::{OgfSkeleton, XRayMatrix, matrix_mul_43};
 
 /// Maximum `OGF_S_SMPARAMS` format version supported by X-Ray Anomaly (`Fmesh.h:86`).
 pub const XR_OGF_SM_PARAMS_VERSION: u16 = 4;
@@ -665,7 +665,12 @@ impl BoneKeyframe {
             let inv_s = 1.0 / s;
             let half_angle = s.atan2(w) * v;
             let (sin_t, cos_t) = half_angle.sin_cos();
-            [x * inv_s * sin_t, y * inv_s * sin_t, z * inv_s * sin_t, cos_t]
+            [
+                x * inv_s * sin_t,
+                y * inv_s * sin_t,
+                z * inv_s * sin_t,
+                cos_t,
+            ]
         } else {
             [0.0, 0.0, 0.0, 1.0]
         };
@@ -702,8 +707,11 @@ impl BoneKeyframe {
                 Self::blend(keys[0], keys[1], w)
             }
             _ => {
-                let mut pairs: Vec<(Self, f32)> =
-                    keys[..count].iter().copied().zip(weights[..count].iter().copied()).collect();
+                let mut pairs: Vec<(Self, f32)> = keys[..count]
+                    .iter()
+                    .copied()
+                    .zip(weights[..count].iter().copied())
+                    .collect();
                 pairs.sort_by(|a, b| b.1.total_cmp(&a.1));
                 let mut total = pairs[0].1;
                 let mut tmp = pairs[0].0;
@@ -785,7 +793,12 @@ impl BoneKeyframe {
             [1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy), 0.0],
             [2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx), 0.0],
             [2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy), 0.0],
-            [self.translation[0], self.translation[1], self.translation[2], 1.0],
+            [
+                self.translation[0],
+                self.translation[1],
+                self.translation[2],
+                1.0,
+            ],
         ]
     }
 }
@@ -943,8 +956,11 @@ impl OmfMotions {
     fn parse_chunks(mp_bytes: &[u8], ms_bytes: &[u8]) -> Result<Self, FormatError> {
         let (sm_params_version, partitions, defs) = parse_sm_params(mp_bytes)?;
         let expected_bones = partitions.iter().try_fold(0usize, |total, partition| {
-            total.checked_add(partition.bones.len())
-                .ok_or(FormatError::InvalidValue("OMF partition bone count overflows"))
+            total
+                .checked_add(partition.bones.len())
+                .ok_or(FormatError::InvalidValue(
+                    "OMF partition bone count overflows",
+                ))
         })?;
         let clips = parse_motions_chunk(ms_bytes, expected_bones)?;
 
@@ -971,7 +987,9 @@ impl OmfMotions {
 
     /// Look up motion clip by name (ASCII case-insensitive).
     pub fn find_clip(&self, name: &str) -> Option<&MotionClip> {
-        self.clips.iter().find(|c| c.name.eq_ignore_ascii_case(name))
+        self.clips
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
     /// Build `rm_bones` remap table (`motion_bone_index -> OgfBone::id`) matching
@@ -984,11 +1002,13 @@ impl OmfMotions {
             for pbone in &part.bones {
                 let skel_id = skeleton
                     .bone_id(&pbone.name)
-                    .ok_or(FormatError::InvalidValue("OMF bone missing from OGF skeleton"))?;
+                    .ok_or(FormatError::InvalidValue(
+                        "OMF bone missing from OGF skeleton",
+                    ))?;
                 let m_idx = pbone.motion_bone_index as usize;
-                let slot = rm_bones
-                    .get_mut(m_idx)
-                    .ok_or(FormatError::InvalidValue("OMF bone remap index out of range"))?;
+                let slot = rm_bones.get_mut(m_idx).ok_or(FormatError::InvalidValue(
+                    "OMF bone remap index out of range",
+                ))?;
                 *slot = skel_id;
             }
         }
@@ -1090,11 +1110,15 @@ impl OmfMotions {
     ) -> Result<Vec<XRayMatrix>, FormatError> {
         let mut layers = Vec::with_capacity(samples.len());
         for &(library, index, time, weight) in samples {
-            let clip = library.clips.get(index)
+            let clip = library
+                .clips
+                .get(index)
                 .ok_or(FormatError::InvalidValue("OMF clip index out of range"))?;
             let remap = library.map_bones_to_skeleton(skeleton)?;
             if clip.tracks.len() != remap.len() {
-                return Err(FormatError::InvalidValue("OMF clip track count does not match skeleton bone count"));
+                return Err(FormatError::InvalidValue(
+                    "OMF clip track count does not match skeleton bone count",
+                ));
             }
             layers.push((clip, remap, time, weight));
         }
@@ -1113,7 +1137,11 @@ impl OmfMotions {
             for (track, bone) in clip.tracks.iter().zip(remap) {
                 let key = &mut keys[usize::from(bone)];
                 let sample = track.sample_at_time(time);
-                *key = if first { sample } else { BoneKeyframe::blend(*key, sample, weight / total) };
+                *key = if first {
+                    sample
+                } else {
+                    BoneKeyframe::blend(*key, sample, weight / total)
+                };
             }
         }
         let local: Vec<_> = keys.into_iter().map(BoneKeyframe::to_matrix).collect();
@@ -1149,7 +1177,14 @@ fn accumulate_world_pose(
         let cur_world = matrix_mul_43(parent_world, local);
         world_out[bone_id as usize] = cur_world;
         for &child in &bone.children {
-            recurse(skeleton, child, &cur_world, local_mats, world_out, depth + 1)?;
+            recurse(
+                skeleton,
+                child,
+                &cur_world,
+                local_mats,
+                world_out,
+                depth + 1,
+            )?;
         }
         Ok(())
     }
@@ -1165,7 +1200,9 @@ fn accumulate_world_pose(
     Ok(world)
 }
 
-fn parse_sm_params(data: &[u8]) -> Result<(u16, Vec<MotionPartition>, Vec<MotionDef>), FormatError> {
+fn parse_sm_params(
+    data: &[u8],
+) -> Result<(u16, Vec<MotionPartition>, Vec<MotionDef>), FormatError> {
     let mut cur = ByteCursor::new(data);
     let version = cur.read_u16()?;
     if version > XR_OGF_SM_PARAMS_VERSION {
@@ -1204,7 +1241,10 @@ fn parse_sm_params(data: &[u8]) -> Result<(u16, Vec<MotionPartition>, Vec<Motion
         let power = cur.read_f32()?;
         let accrue = cur.read_f32()?;
         let falloff = cur.read_f32()?;
-        if [speed, power, accrue, falloff].iter().any(|value| !value.is_finite()) {
+        if [speed, power, accrue, falloff]
+            .iter()
+            .any(|value| !value.is_finite())
+        {
             return Err(FormatError::InvalidValue(
                 "OMF motion definition contains non-finite parameters",
             ));
@@ -1230,7 +1270,9 @@ fn parse_sm_params(data: &[u8]) -> Result<(u16, Vec<MotionPartition>, Vec<Motion
                     if !start.is_finite()
                         || !end.is_finite()
                         || start > end
-                        || intervals.last().is_some_and(|(previous, _)| *previous > start)
+                        || intervals
+                            .last()
+                            .is_some_and(|(previous, _)| *previous > start)
                     {
                         return Err(FormatError::InvalidValue(
                             "OMF motion mark intervals must be finite, ordered, and non-inverted",
@@ -1279,7 +1321,9 @@ fn parse_motions_chunk(ms_bytes: &[u8], bone_count: usize) -> Result<Vec<MotionC
         let name = cur.read_zstring()?.to_ascii_lowercase();
         let frame_count = cur.read_u32()?;
         if frame_count == 0 {
-            return Err(FormatError::InvalidValue("OMF motion frame count must be > 0"));
+            return Err(FormatError::InvalidValue(
+                "OMF motion frame count must be > 0",
+            ));
         }
 
         if bone_count > cur.remaining() / 21 {
@@ -1443,7 +1487,9 @@ mod tests {
         }
         assert!(matches!(
             parse_sm_params(&bytes),
-            Err(FormatError::InvalidValue("OMF motion definition contains non-finite parameters"))
+            Err(FormatError::InvalidValue(
+                "OMF motion definition contains non-finite parameters"
+            ))
         ));
     }
 
@@ -1461,13 +1507,15 @@ mod tests {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&1u32.to_le_bytes()); // one mark
-        bytes.extend_from_slice(b"foot\0");
+        bytes.extend_from_slice(b"foot\r\n");
         bytes.extend_from_slice(&1u32.to_le_bytes()); // one interval
         bytes.extend_from_slice(&2.0f32.to_le_bytes());
         bytes.extend_from_slice(&1.0f32.to_le_bytes());
         assert!(matches!(
             parse_sm_params(&bytes),
-            Err(FormatError::InvalidValue("OMF motion mark intervals must be finite, ordered, and non-inverted"))
+            Err(FormatError::InvalidValue(
+                "OMF motion mark intervals must be finite, ordered, and non-inverted"
+            ))
         ));
     }
 
@@ -1671,7 +1719,12 @@ mod tests {
         // Verify BoneKeyframe::to_matrix matches X-Ray `vector.h::mk_xform` & `matrix_set_hpb`:
         // +90deg bank (roll around +Z axis): q = [0, 0, sin(pi/4), cos(pi/4)]
         let qz90 = BoneKeyframe {
-            rotation_xyzw: [0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2],
+            rotation_xyzw: [
+                0.0,
+                0.0,
+                std::f32::consts::FRAC_1_SQRT_2,
+                std::f32::consts::FRAC_1_SQRT_2,
+            ],
             translation: [3.0, 4.0, 5.0],
         };
         let mut expected = crate::ogf::matrix_set_hpb(0.0, 0.0, std::f32::consts::FRAC_PI_2);
@@ -1807,9 +1860,18 @@ mod tests {
 
         // Unsorted weights (0.1, 0.7, 0.2) must still agree with (0.7, 0.2, 0.1) after sort
         let keys3 = [
-            BoneKeyframe { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], translation: [10.0, 0.0, 0.0] },
-            BoneKeyframe { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], translation: [0.0, 10.0, 0.0] },
-            BoneKeyframe { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], translation: [0.0, 0.0, 10.0] },
+            BoneKeyframe {
+                rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                translation: [10.0, 0.0, 0.0],
+            },
+            BoneKeyframe {
+                rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                translation: [0.0, 10.0, 0.0],
+            },
+            BoneKeyframe {
+                rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                translation: [0.0, 0.0, 10.0],
+            },
         ];
         let mixed = BoneKeyframe::mix_interlerp(&keys3, &[0.1, 0.7, 0.2]);
         assert!((mixed.translation[0] - 1.0).abs() < 1e-5);
@@ -1818,9 +1880,18 @@ mod tests {
 
         let mixed_ch = BoneKeyframe::mix_channels(
             &[
-                BoneKeyframe { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], translation: [1.0, 0.0, 0.0] },
-                BoneKeyframe { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], translation: [3.0, 0.0, 0.0] },
-                BoneKeyframe { rotation_xyzw: [0.0, 0.0, 0.0, 1.0], translation: [0.0, 4.0, 0.0] },
+                BoneKeyframe {
+                    rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                    translation: [1.0, 0.0, 0.0],
+                },
+                BoneKeyframe {
+                    rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                    translation: [3.0, 0.0, 0.0],
+                },
+                BoneKeyframe {
+                    rotation_xyzw: [0.0, 0.0, 0.0, 1.0],
+                    translation: [0.0, 4.0, 0.0],
+                },
             ],
             &[channels.def(0), channels.def(1), channels.def(2)],
         );
@@ -1852,7 +1923,10 @@ mod tests {
         hdr.extend_from_slice(&[0u8; 40]);
         ogf_w.write_chunk(OGF_HEADER, &hdr);
         ogf_w.write_chunk(OGF_S_BONE_NAMES, &bn);
-        let skel = OgfModel::parse(&ogf_w.into_bytes()).unwrap().skeleton.unwrap();
+        let skel = OgfModel::parse(&ogf_w.into_bytes())
+            .unwrap()
+            .skeleton
+            .unwrap();
 
         let partial_omf = OmfMotions {
             sm_params_version: 4,
@@ -1866,10 +1940,12 @@ mod tests {
             defs: Vec::new(),
             clips: Vec::new(),
         };
-        assert_eq!(partial_omf.skeleton_to_track_map(&skel), vec![Some(5), None]);
+        assert_eq!(
+            partial_omf.skeleton_to_track_map(&skel),
+            vec![Some(5), None]
+        );
     }
 }
-
 
 #[cfg(test)]
 mod parser_allocation_safety_tests {

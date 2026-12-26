@@ -5,7 +5,9 @@
 
 use std::f32::consts::FRAC_PI_2;
 use xray_formats::camera::{matrix_build_camera_dir, matrix_build_projection};
-use xray_formats::ogf::{matrix_invert_43, matrix_mul_43, matrix_mul_44, matrix_set_hpb, XRayMatrix};
+use xray_formats::ogf::{
+    XRayMatrix, matrix_invert_43, matrix_mul_43, matrix_mul_44, matrix_set_hpb,
+};
 use xray_render_api::CameraFrame;
 
 pub const PITCH_LIMIT: f32 = FRAC_PI_2 - 0.01; // ~89.4 degrees
@@ -67,12 +69,21 @@ impl HeadBobbing {
             ("bobbing_effector", "run_speed", run_speed),
             ("bobbing_effector", "limp_amplitude", limp_amplitude),
             ("bobbing_effector", "limp_speed", limp_speed),
-            ("actor_condition", "limping_health_begin", limping_health_begin),
+            (
+                "actor_condition",
+                "limping_health_begin",
+                limping_health_begin,
+            ),
             ("actor_condition", "limping_health_end", limping_health_end),
-            ("actor_condition", "limping_power_begin", limping_power_begin),
+            (
+                "actor_condition",
+                "limping_power_begin",
+                limping_power_begin,
+            ),
             ("actor_condition", "limping_power_end", limping_power_end),
         ] {
-            if let Some(setting) = settings.read_str(section, key)
+            if let Some(setting) = settings
+                .read_str(section, key)
                 .and_then(|text| text.parse::<f32>().ok())
                 .filter(|setting| setting.is_finite() && *setting >= 0.0)
             {
@@ -90,13 +101,26 @@ impl HeadBobbing {
         self.limping
     }
 
-    pub(crate) fn step(&mut self, dt: f32, moving: bool, accelerated: bool, limping: bool, crouching: bool) {
+    pub(crate) fn step(
+        &mut self,
+        dt: f32,
+        moving: bool,
+        accelerated: bool,
+        limping: bool,
+        crouching: bool,
+    ) {
         if !dt.is_finite() || dt <= 0.0 || !self.factor.is_finite() {
             return;
         }
         self.time += dt;
         self.weight = (self.weight + if moving { 5.0 * dt } else { -5.0 * dt }).clamp(0.0, 1.0);
-        let [amplitude, speed] = if accelerated { self.run } else if limping { self.limp } else { self.walk };
+        let [amplitude, speed] = if accelerated {
+            self.run
+        } else if limping {
+            self.limp
+        } else {
+            self.walk
+        };
         let crouch = if crouching { 0.75 } else { 1.0 };
         let amplitude = amplitude * crouch * self.weight * self.factor;
         let (sin, cos) = (self.time * speed * crouch).sin_cos();
@@ -284,7 +308,6 @@ impl FirstPersonCamera {
     }
 }
 
-
 #[cfg(test)]
 mod finite_input_tests {
     use super::*;
@@ -317,7 +340,13 @@ mod finite_input_tests {
         assert!(animated.forward().into_iter().all(f32::is_finite));
         assert!(animated.right().into_iter().all(f32::is_finite));
         assert!(animated.up().into_iter().all(f32::is_finite));
-        assert!(animated.view_matrix().iter().flatten().all(|value| value.is_finite()));
+        assert!(
+            animated
+                .view_matrix()
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+        );
     }
 
     #[test]
@@ -334,7 +363,6 @@ mod finite_input_tests {
     }
 }
 
-
 #[cfg(test)]
 mod renderer_neutral_tests {
     use super::*;
@@ -345,7 +373,10 @@ mod renderer_neutral_tests {
         let frame = camera.to_frame();
         assert_eq!(frame.view, camera.view_matrix());
         assert_eq!(frame.projection, camera.projection_matrix());
-        assert_eq!(frame.view_projection, matrix_mul_44(&frame.projection, &frame.view));
+        assert_eq!(
+            frame.view_projection,
+            matrix_mul_44(&frame.projection, &frame.view)
+        );
         assert_eq!(frame.position, camera.position);
         assert_eq!(frame.near_z, camera.near_z);
         assert_eq!(frame.far_z, camera.far_z);

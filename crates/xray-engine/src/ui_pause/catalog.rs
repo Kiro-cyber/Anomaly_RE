@@ -516,9 +516,10 @@ mod tests {
         menu.sync_layouts(Some(&vfs), [1024, 576], true, "eng");
 
         let advanced = catalog.find("video/advanced").unwrap();
-        let tab = menu.settings_controls().position(|control| {
-            matches!(control, Control::Group { id, .. } if id == advanced)
-        }).unwrap();
+        let tab = menu
+            .settings_controls()
+            .position(|control| matches!(control, Control::Group { id, .. } if id == advanced))
+            .unwrap();
         menu.activate(tab);
         assert_eq!(menu.active_group().unwrap().id, "advanced");
         let (first, total) = menu.settings_lists();

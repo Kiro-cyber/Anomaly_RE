@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::lzhuf::{decompress_lzhuf, LzhufError};
-use crate::lzo::{decompress_lzo1x, LzoError};
+use crate::lzhuf::{LzhufError, decompress_lzhuf};
+use crate::lzo::{LzoError, decompress_lzo1x};
 use crate::mmap::MappedFile;
 use crate::pack::PackIndex;
 
@@ -79,11 +79,7 @@ impl ArchiveHeader {
         let mut in_header_section = false;
 
         for raw_line in raw_text.lines() {
-            let line = raw_line
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim();
+            let line = raw_line.split(';').next().unwrap_or("").trim();
             if line.is_empty() {
                 continue;
             }
@@ -198,8 +194,7 @@ pub struct XRayArchive {
 /// Canonicalize archive table paths with the same traversal and alias rules as
 /// normal VFS lookups. Archive metadata is untrusted input just like a request path.
 fn normalize_archive_entry_path(path: &str) -> Result<String, VfsError> {
-    crate::vfs::normalize_virtual_path(path)
-        .map_err(|_| VfsError::InvalidPath(path.to_string()))
+    crate::vfs::normalize_virtual_path(path).map_err(|_| VfsError::InvalidPath(path.to_string()))
 }
 
 impl XRayArchive {
@@ -213,7 +208,8 @@ impl XRayArchive {
 
         while pos + 8 <= data_len {
             let raw_id = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
-            let chunk_size = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            let chunk_size =
+                u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
             pos += 8;
 
             if pos.checked_add(chunk_size).is_none_or(|end| end > data_len) {
@@ -252,7 +248,8 @@ impl XRayArchive {
 
         let table_bytes = file_table_chunk.ok_or(VfsError::MissingFileTable)?;
         let table_data: &[u8] = &table_bytes;
-        let mut entries = HashMap::new();
+        let mut entries: HashMap<String, ArchiveEntry> = HashMap::new();
+        let mut raw_names: HashMap<String, String> = HashMap::new();
         let mut table_pos = 0usize;
         let table_len = table_data.len();
 
@@ -261,11 +258,14 @@ impl XRayArchive {
                 return Err(VfsError::InvalidChunkHeader);
             }
             let record_size =
-                u16::from_le_bytes(table_data[table_pos..table_pos + 2].try_into().unwrap()) as usize;
+                u16::from_le_bytes(table_data[table_pos..table_pos + 2].try_into().unwrap())
+                    as usize;
             table_pos += 2;
 
             if record_size < 16
-                || table_pos.checked_add(record_size).is_none_or(|end| end > table_len)
+                || table_pos
+                    .checked_add(record_size)
+                    .is_none_or(|end| end > table_len)
             {
                 return Err(VfsError::InvalidChunkHeader);
             }
@@ -291,19 +291,37 @@ impl XRayArchive {
             let full_name = normalize_archive_entry_path(&full_name)?;
 
             let offset =
-                u32::from_le_bytes(record[12 + name_len..16 + name_len].try_into().unwrap()) as usize;
+                u32::from_le_bytes(record[12 + name_len..16 + name_len].try_into().unwrap())
+                    as usize;
 
             // Entries with offset == 0 and uncompressed_size == 0 are directory entries in X-Ray tables
-            if uncompressed_size == 0 && compressed_size == 0 && offset == 0 && raw_name.ends_with('\\') {
+            if uncompressed_size == 0
+                && compressed_size == 0
+                && offset == 0
+                && raw_name.ends_with('\\')
+            {
                 continue;
             }
 
             let key = full_name.to_ascii_lowercase();
-            if entries.contains_key(&key) {
+            if let Some(existing) = entries.get(&key) {
+                // Retail Anomaly archives (e.g. `files.db0`) may repeat an identical
+                // record for the same file name. Accept exact idempotent duplicates
+                // while still rejecting distinct spellings/metadata that collide
+                // after normalization.
+                let identical_duplicate = existing.name == full_name
+                    && raw_names.get(&key).is_some_and(|raw| raw == &raw_name)
+                    && existing.uncompressed_size == uncompressed_size
+                    && existing.compressed_size == compressed_size
+                    && existing.crc == crc
+                    && existing.offset == offset;
+                if identical_duplicate {
+                    continue;
+                }
                 return Err(VfsError::InvalidPath(full_name));
             }
             entries.insert(
-                key,
+                key.clone(),
                 ArchiveEntry {
                     name: full_name,
                     uncompressed_size,
@@ -312,6 +330,7 @@ impl XRayArchive {
                     offset,
                 },
             );
+            raw_names.insert(key, raw_name);
         }
 
         Ok(Self { header, entries })
@@ -319,10 +338,10 @@ impl XRayArchive {
 
     /// Look up metadata for a normalized or relative virtual path.
     pub fn get_entry(&self, file_path: &str) -> Option<&ArchiveEntry> {
-        let normalized = file_path
-            .trim_start_matches(['/', '\\'])
-            .replace('/', "\\")
-            .to_ascii_lowercase();
+        // Keep direct archive lookups identical to VFS lookups: aliases, optional
+        // gamedata prefixes, separators, and traversal rejection must share one
+        // canonicalization path or callers observe different archive contents.
+        let normalized = crate::vfs::normalize_virtual_path(file_path).ok()?;
         self.entries.get(&normalized)
     }
 
@@ -333,7 +352,11 @@ impl XRayArchive {
     }
 
     /// Read, decompress (LZO1X if compressed), and CRC32-verify a resolved `ArchiveEntry`.
-    pub fn read_entry(&self, entry: &ArchiveEntry, archive_data: &[u8]) -> Result<Vec<u8>, VfsError> {
+    pub fn read_entry(
+        &self,
+        entry: &ArchiveEntry,
+        archive_data: &[u8],
+    ) -> Result<Vec<u8>, VfsError> {
         let comp_len = entry.compressed_size as usize;
         let end = entry
             .offset
@@ -364,8 +387,8 @@ impl XRayArchive {
         if entry.compressed_size == entry.uncompressed_size {
             output.copy_from_slice(stored);
         } else {
-            let decompressed = decompress_lzo1x(stored, &mut output)
-                .map_err(VfsError::DecompressionFailed)?;
+            let decompressed =
+                decompress_lzo1x(stored, &mut output).map_err(VfsError::DecompressionFailed)?;
 
             if decompressed != entry.uncompressed_size as usize {
                 return Err(VfsError::CorruptedData);
@@ -426,7 +449,10 @@ impl MountedArchive {
     pub fn open_mmap(path: impl AsRef<Path>) -> Result<Self, VfsError> {
         let path_ref = path.as_ref();
         let mapped = Arc::new(MappedFile::open(path_ref)?);
-        Self::new(path_ref.to_string_lossy().into_owned(), ArchiveBacking::Mapped(mapped))
+        Self::new(
+            path_ref.to_string_lossy().into_owned(),
+            ArchiveBacking::Mapped(mapped),
+        )
     }
 
     /// Wrap an in-memory archive byte buffer.
@@ -443,7 +469,12 @@ impl MountedArchive {
             (None, data)
         };
         let archive = XRayArchive::parse(metadata)?;
-        Ok(Self { name, backing, archive, pack })
+        Ok(Self {
+            name,
+            backing,
+            archive,
+            pack,
+        })
     }
 
     #[inline]
@@ -463,7 +494,10 @@ impl MountedArchive {
 
     #[inline]
     pub fn read_file(&self, file_path: &str) -> Result<Vec<u8>, VfsError> {
-        let entry = self.archive.get_entry(file_path).ok_or(VfsError::FileNotFound)?;
+        let entry = self
+            .archive
+            .get_entry(file_path)
+            .ok_or(VfsError::FileNotFound)?;
         self.read_entry(entry)
     }
 }
@@ -505,6 +539,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn archive_lookup_uses_canonical_vfs_paths_and_rejects_traversal() {
+        let entry = ArchiveEntry {
+            name: "textures\\ui\\cursor.dds".to_string(),
+            uncompressed_size: 1,
+            compressed_size: 1,
+            crc: 0,
+            offset: 0,
+        };
+        let mut entries = HashMap::new();
+        entries.insert(entry.name.to_ascii_lowercase(), entry);
+        let archive = XRayArchive {
+            header: ArchiveHeader::default(),
+            entries,
+        };
+
+        assert!(archive.get_entry("textures/ui/cursor.dds").is_some());
+        assert!(
+            archive
+                .get_entry("gamedata\\textures\\ui\\cursor.dds")
+                .is_some()
+        );
+        assert!(
+            archive
+                .get_entry("$game_textures$\\ui\\cursor.dds")
+                .is_some()
+        );
+        assert!(archive.get_entry("textures\\ui\\.\\cursor.dds").is_some());
+        assert!(archive.get_entry("textures\\..\\outside.dds").is_none());
+        assert!(archive.get_entry("$unknown$\\cursor.dds").is_none());
+    }
+
+    #[test]
     fn archive_entry_paths_use_vfs_traversal_validation() {
         assert_eq!(
             normalize_archive_entry_path("textures\\ui\\cursor.dds").unwrap(),
@@ -516,7 +582,10 @@ mod tests {
             "C:\\outside.ltx",
             "configs\\bad:name.ltx",
         ] {
-            assert!(normalize_archive_entry_path(path).is_err(), "accepted {path}");
+            assert!(
+                normalize_archive_entry_path(path).is_err(),
+                "accepted {path}"
+            );
         }
     }
 
@@ -525,7 +594,10 @@ mod tests {
     #[test]
     fn rejects_duplicate_archive_paths_after_normalization() {
         let mut table = Vec::new();
-        for name in [b"Textures\\UI\\Cursor.dds".as_slice(), b"textures/ui/cursor.dds".as_slice()] {
+        for name in [
+            b"Textures\\UI\\Cursor.dds".as_slice(),
+            b"textures/ui/cursor.dds".as_slice(),
+        ] {
             let mut record = Vec::new();
             record.extend_from_slice(&0u32.to_le_bytes()); // uncompressed size
             record.extend_from_slice(&0u32.to_le_bytes()); // compressed size
@@ -539,7 +611,10 @@ mod tests {
         archive.extend_from_slice(&XRAY_ARCHIVE_FILE_TABLE_CHUNK_ID.to_le_bytes());
         archive.extend_from_slice(&(table.len() as u32).to_le_bytes());
         archive.extend_from_slice(&table);
-        assert!(matches!(XRayArchive::parse(&archive), Err(VfsError::InvalidPath(_))));
+        assert!(matches!(
+            XRayArchive::parse(&archive),
+            Err(VfsError::InvalidPath(_))
+        ));
     }
 
     #[test]
@@ -605,7 +680,8 @@ mod tests {
         archive_bytes.extend_from_slice(&chunk1);
         archive_bytes.extend_from_slice(payload);
 
-        let archive = XRayArchive::parse(&archive_bytes).expect("Failed to parse synthetic archive");
+        let archive =
+            XRayArchive::parse(&archive_bytes).expect("Failed to parse synthetic archive");
         assert_eq!(archive.entries.len(), 1);
 
         let data = archive
@@ -654,7 +730,8 @@ mod tests {
         archive_bytes.extend_from_slice(&chunk1);
         archive_bytes.extend_from_slice(&compressed_payload);
 
-        let archive = XRayArchive::parse(&archive_bytes).expect("Failed to parse compressed archive");
+        let archive =
+            XRayArchive::parse(&archive_bytes).expect("Failed to parse compressed archive");
         assert_eq!(archive.entries.len(), 1);
 
         let data = archive
@@ -695,7 +772,8 @@ mod tests {
             let new_offset = (chunk_header_len + 8 + table_comp.len()) as u32;
             if new_offset == final_offset {
                 let mut archive_bytes = Vec::new();
-                archive_bytes.extend_from_slice(&(CFS_HEADER_CHUNK_ID | CFS_COMPRESS_MARK).to_le_bytes());
+                archive_bytes
+                    .extend_from_slice(&(CFS_HEADER_CHUNK_ID | CFS_COMPRESS_MARK).to_le_bytes());
                 archive_bytes.extend_from_slice(&(header_comp.len() as u32).to_le_bytes());
                 archive_bytes.extend_from_slice(&header_comp);
 
@@ -704,8 +782,8 @@ mod tests {
                 archive_bytes.extend_from_slice(&table_comp);
                 archive_bytes.extend_from_slice(payload);
 
-                let archive =
-                    XRayArchive::parse(&archive_bytes).expect("compressed Chunk 666 + Chunk 1 must parse");
+                let archive = XRayArchive::parse(&archive_bytes)
+                    .expect("compressed Chunk 666 + Chunk 1 must parse");
                 assert_eq!(archive.header.entry_point, "$game_meshes$\\weapons");
                 assert!(archive.header.auto_load);
 

@@ -15,14 +15,14 @@
 
 use crate::envelopes::{PostprocessGpuParams, PostprocessState};
 use crate::lighting::{
-    compute_u_diffuse2s, r2_low_discrepancy_offset, volumetric_raymarch_16_step_offsets,
-    GlossConfig, VolumetricRaymarchConfig, GOLDEN_RATIO_CONJUGATE, HENYEY_GREENSTEIN_MAX_G,
-    SSFX_VOLUMETRIC_DEFAULT_G, SSFX_VOLUMETRIC_JITTER_FRAMES, SSFX_VOLUMETRIC_RAYMARCH_SAMPLES,
-    TEX_JITTER_SIZE,
+    GOLDEN_RATIO_CONJUGATE, GlossConfig, HENYEY_GREENSTEIN_MAX_G, SSFX_VOLUMETRIC_DEFAULT_G,
+    SSFX_VOLUMETRIC_JITTER_FRAMES, SSFX_VOLUMETRIC_RAYMARCH_SAMPLES, TEX_JITTER_SIZE,
+    VolumetricRaymarchConfig, compute_u_diffuse2s, r2_low_discrepancy_offset,
+    volumetric_raymarch_16_step_offsets,
 };
 use crate::ogf::{
-    matrix_mul_44, matrix_transform_point, matrix_transform_projected, XRayMatrix,
-    XRAY_IDENTITY_MATRIX,
+    XRAY_IDENTITY_MATRIX, XRayMatrix, matrix_mul_44, matrix_transform_point,
+    matrix_transform_projected,
 };
 use crate::particle_sim::ParticleRng;
 use crate::shaders_xr::{CmpFunc, CullMode, StencilOp, StencilState};
@@ -392,7 +392,12 @@ impl Default for SsfxBloomGpuParams {
 
 impl SsfxBloomGpuParams {
     /// Derive SSFX bloom parameters from an interpolated `MixedEnvironment` frame (`bloom_*` & `hemi_vibrance`).
-    pub fn from_mixed_environment(env: &MixedEnvironment, blur_radius: f32, lens: f32, dirt: f32) -> Self {
+    pub fn from_mixed_environment(
+        env: &MixedEnvironment,
+        blur_radius: f32,
+        lens: f32,
+        dirt: f32,
+    ) -> Self {
         Self {
             bloom_1: [
                 env.bloom_threshold,
@@ -554,11 +559,7 @@ impl ImageCorrectionConfig {
 /// - `vignette_control[0]`: corner darkening `[0..1]`
 /// - `vignette_control[1]`: center darkening `[0..1]`
 /// - `vignette_control[2]`: inner radius contraction `[0..1]`
-pub fn apply_vignette_rgb(
-    color: [f32; 3],
-    uv: [f32; 2],
-    vignette_control: [f32; 4],
-) -> [f32; 3] {
+pub fn apply_vignette_rgb(color: [f32; 3], uv: [f32; 2], vignette_control: [f32; 4]) -> [f32; 3] {
     let mid = [uv[0] - 0.5, uv[1] - 0.5];
     let dist_norm = (mid[0] * mid[0] + mid[1] * mid[1]).sqrt() * 2.0;
     let edge_radius = std::f32::consts::SQRT_2 * (1.0 - vignette_control[2].clamp(0.0, 1.0));
@@ -616,8 +617,7 @@ impl GammaControlConfig {
         let mut out = Vec::with_capacity(control_point_positions.len());
         for &pos in control_point_positions {
             let p = pos.clamp(0.0, 1.0);
-            let curved =
-                (c + 0.5) * p.powf(og) + (b - 0.5) * 0.5 - c * 0.5 + 0.25;
+            let curved = (c + 0.5) * p.powf(og) + (b - 0.5) * 0.5 - c * 0.5 + 0.25;
             let cv = min_cv + curved * delta_cv;
             out.push([
                 (cv * self.balance[0]).clamp(min_cv, max_cv),
@@ -636,8 +636,7 @@ impl GammaControlConfig {
         let c = self.contrast * 0.5;
         let mut ramp = [[0u16; 3]; 256];
         for (idx, entry) in ramp.iter_mut().enumerate() {
-            let val = (c + 0.5) * (idx as f32 / 255.0).powf(og) * 65535.0
-                + (b - 0.5) * 32768.0
+            let val = (c + 0.5) * (idx as f32 / 255.0).powf(og) * 65535.0 + (b - 0.5) * 32768.0
                 - c * 32768.0
                 + 16384.0;
             for (slot, &bal) in entry.iter_mut().zip(self.balance.iter()) {
@@ -828,9 +827,17 @@ pub fn effects_sun_hdr_blend_factor(
     if dawn_end <= hour_of_day && hour_of_day <= dusk_begin {
         1.0
     } else if dawn_begin < hour_of_day && hour_of_day < dawn_end {
-        smoothstep(0.0, 1.0, (hour_of_day - dawn_begin) / (dawn_end - dawn_begin))
+        smoothstep(
+            0.0,
+            1.0,
+            (hour_of_day - dawn_begin) / (dawn_end - dawn_begin),
+        )
     } else if dusk_begin < hour_of_day && hour_of_day < dusk_end {
-        1.0 - smoothstep(0.0, 1.0, (hour_of_day - dusk_begin) / (dusk_end - dusk_begin))
+        1.0 - smoothstep(
+            0.0,
+            1.0,
+            (hour_of_day - dusk_begin) / (dusk_end - dusk_begin),
+        )
     } else {
         0.0
     }
@@ -1079,9 +1086,8 @@ fn build_hdr10_kawase_schedule(
     let half_wf = half_w as f32;
     let half_hf = half_h as f32;
 
-    let mut passes = Vec::with_capacity(
-        1 + usize::from(with_feature_gen) + (blur_passes as usize) * 2,
-    );
+    let mut passes =
+        Vec::with_capacity(1 + usize::from(with_feature_gen) + (blur_passes as usize) * 2);
     let mut src: u8 = 0;
     let mut dst: u8 = 1;
 
@@ -1334,11 +1340,7 @@ impl NightVisionGen {
                     || in_circle([0.95, 0.5])
             }
         };
-        if inside {
-            1.0
-        } else {
-            0.0
-        }
+        if inside { 1.0 } else { 0.0 }
     }
 }
 
@@ -1644,7 +1646,10 @@ impl SsfxSssExtSlots {
             }
 
             // Total ordering consistent with `SortLights`: inside-range lights first, then nearest `distance`.
-            sorted.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.distance.total_cmp(&b.2.distance)));
+            sorted.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.2.distance.total_cmp(&b.2.distance))
+            });
 
             for &(_, _, cand) in &sorted {
                 let mut add = true;
@@ -1714,8 +1719,8 @@ impl SsfxSssExtSlots {
 
             let vpos = matrix_transform_point(view_matrix, tracked.position);
             let max_atte = 1.0 - ((tracked.distance - 780.0) / -100.0).clamp(0.0, 1.0);
-            let atte = 1.0
-                - ((dist_lpos - tracked.range * 1.9) / -(tracked.range * 0.5)).clamp(0.0, 1.0);
+            let atte =
+                1.0 - ((dist_lpos - tracked.range * 1.9) / -(tracked.range * 0.5)).clamp(0.0, 1.0);
             out[slot_idx] = [vpos[0], vpos[1], vpos[2], max_atte.max(atte)];
         }
 
@@ -2202,7 +2207,10 @@ pub fn compute_combine1_params(
     let fog_color = [env.fog_color[0], env.fog_color[1], env.fog_color[2], 0.0];
 
     let base_tan = (67.5_f32 * 0.5).to_radians().tan();
-    let cur_tan = (cfg.fov_deg.clamp(5.0, 175.0) * 0.5).to_radians().tan().max(1e-4);
+    let cur_tan = (cfg.fov_deg.clamp(5.0, 175.0) * 0.5)
+        .to_radians()
+        .tan()
+        .max(1e-4);
     let ssao_scale = base_tan / cur_tan;
 
     let jitter_sz = cfg.tex_jitter_size.max(1) as f32;
@@ -2417,12 +2425,7 @@ pub fn compute_ssao_params(
         kernel_size: 150.0 * scale,
         half_width,
         half_height,
-        resolution: [
-            half_width,
-            half_height,
-            1.0 / half_width,
-            1.0 / half_height,
-        ],
+        resolution: [half_width, half_height, 1.0 / half_width, 1.0 / half_height],
         jitter_scale: [half_width / jitter_sz, half_height / jitter_sz],
         downsamp_size,
         downsamp_jitter_scale: [
@@ -2434,8 +2437,7 @@ pub fn compute_ssao_params(
 
 pub const HDAO_GROUP_TEXEL_DIMENSION: u32 = 56;
 pub const HDAO_GROUP_TEXEL_OVERLAP: u32 = 12;
-pub const HDAO_GROUP_TEXEL_STEP: u32 =
-    HDAO_GROUP_TEXEL_DIMENSION - 2 * HDAO_GROUP_TEXEL_OVERLAP;
+pub const HDAO_GROUP_TEXEL_STEP: u32 = HDAO_GROUP_TEXEL_DIMENSION - 2 * HDAO_GROUP_TEXEL_OVERLAP;
 
 /// Compute shader threadgroup dispatch dimensions for `CRenderTarget::phase_hdao`
 /// (`r4_rendertarget_phase_hdao.cpp:3-39`).
@@ -2693,7 +2695,10 @@ impl OcclusionQueryPool {
         let limit = limit.min(OCCQ_MAX_LIMIT);
         let mut pool = Vec::with_capacity(limit as usize);
         for it in 0..limit {
-            pool.push(OcclusionQueryEntry { order: it, slot: it });
+            pool.push(OcclusionQueryEntry {
+                order: it,
+                slot: it,
+            });
         }
         // Keep highest `order` at index 0 and lowest `order` at `.last()` for O(1) pop().
         pool.reverse();
@@ -2737,7 +2742,9 @@ impl OcclusionQueryPool {
         if handle == OCCQ_INVALID_HANDLE {
             return None;
         }
-        self.used.get(handle as usize).and_then(|e| e.map(|q| q.slot))
+        self.used
+            .get(handle as usize)
+            .and_then(|e| e.map(|q| q.slot))
     }
 
     /// Acquire the lowest-order free query slot matching `R_occlusion::occq_begin`.
@@ -2782,7 +2789,10 @@ impl OcclusionQueryPool {
     pub fn reset(&mut self) {
         self.pool.clear();
         for it in 0..self.capacity {
-            self.pool.push(OcclusionQueryEntry { order: it, slot: it });
+            self.pool.push(OcclusionQueryEntry {
+                order: it,
+                slot: it,
+            });
         }
         self.pool.reverse();
         self.used.clear();
@@ -2873,10 +2883,26 @@ pub fn build_stencil_optimize_quad(width: u32, height: u32) -> [ScreenTlVertex; 
     let h = height as f32;
     let c = quad_rgba(255, 255, 255, 255);
     [
-        ScreenTlVertex { p: [-0.5, h - 0.5, 0.0, 1.0], color: c, uv: [0.0, 0.0] },
-        ScreenTlVertex { p: [-0.5, -0.5, 0.0, 1.0], color: c, uv: [0.0, 0.0] },
-        ScreenTlVertex { p: [w - 0.5, h - 0.5, 0.0, 1.0], color: c, uv: [0.0, 0.0] },
-        ScreenTlVertex { p: [w - 0.5, -0.5, 0.0, 1.0], color: c, uv: [0.0, 0.0] },
+        ScreenTlVertex {
+            p: [-0.5, h - 0.5, 0.0, 1.0],
+            color: c,
+            uv: [0.0, 0.0],
+        },
+        ScreenTlVertex {
+            p: [-0.5, -0.5, 0.0, 1.0],
+            color: c,
+            uv: [0.0, 0.0],
+        },
+        ScreenTlVertex {
+            p: [w - 0.5, h - 0.5, 0.0, 1.0],
+            color: c,
+            uv: [0.0, 0.0],
+        },
+        ScreenTlVertex {
+            p: [w - 0.5, -0.5, 0.0, 1.0],
+            color: c,
+            uv: [0.0, 0.0],
+        },
     ]
 }
 
@@ -2887,10 +2913,26 @@ pub fn build_ui_3d_icons_postprocess_quad(width: u32, height: u32) -> [ScreenTlV
     let h = height as f32;
     let c = quad_rgba(255, 255, 255, 255);
     [
-        ScreenTlVertex { p: [0.0, h, EPS_S, 1.0], color: c, uv: [0.0, 1.0] },
-        ScreenTlVertex { p: [0.0, 0.0, EPS_S, 1.0], color: c, uv: [0.0, 0.0] },
-        ScreenTlVertex { p: [w, h, EPS_S, 1.0], color: c, uv: [1.0, 1.0] },
-        ScreenTlVertex { p: [w, 0.0, EPS_S, 1.0], color: c, uv: [1.0, 0.0] },
+        ScreenTlVertex {
+            p: [0.0, h, EPS_S, 1.0],
+            color: c,
+            uv: [0.0, 1.0],
+        },
+        ScreenTlVertex {
+            p: [0.0, 0.0, EPS_S, 1.0],
+            color: c,
+            uv: [0.0, 0.0],
+        },
+        ScreenTlVertex {
+            p: [w, h, EPS_S, 1.0],
+            color: c,
+            uv: [1.0, 1.0],
+        },
+        ScreenTlVertex {
+            p: [w, 0.0, EPS_S, 1.0],
+            color: c,
+            uv: [1.0, 0.0],
+        },
     ]
 }
 
@@ -2901,10 +2943,26 @@ pub fn build_phase_ssfx_rain_quad(width: u32, height: u32) -> [ScreenTlVertex; 4
     let h = height as f32;
     let c = quad_rgba(0, 0, 0, 255);
     [
-        ScreenTlVertex { p: [0.0, h, EPS_S, 1.0], color: c, uv: [0.0, 1.0] },
-        ScreenTlVertex { p: [0.0, 0.0, EPS_S, 1.0], color: c, uv: [0.0, 0.0] },
-        ScreenTlVertex { p: [w, h, EPS_S, 1.0], color: c, uv: [1.0, 1.0] },
-        ScreenTlVertex { p: [w, 0.0, EPS_S, 1.0], color: c, uv: [1.0, 0.0] },
+        ScreenTlVertex {
+            p: [0.0, h, EPS_S, 1.0],
+            color: c,
+            uv: [0.0, 1.0],
+        },
+        ScreenTlVertex {
+            p: [0.0, 0.0, EPS_S, 1.0],
+            color: c,
+            uv: [0.0, 0.0],
+        },
+        ScreenTlVertex {
+            p: [w, h, EPS_S, 1.0],
+            color: c,
+            uv: [1.0, 1.0],
+        },
+        ScreenTlVertex {
+            p: [w, 0.0, EPS_S, 1.0],
+            color: c,
+            uv: [1.0, 0.0],
+        },
     ]
 }
 
@@ -2917,10 +2975,26 @@ pub fn build_draw_rain_mask_quad(width: u32, height: u32) -> [ScreenTlVertex; 4]
     let p0 = [0.5 / w, 0.5 / h];
     let p1 = [(w + 0.5) / w, (h + 0.5) / h];
     [
-        ScreenTlVertex { p: [EPS_QUAD, h + EPS_QUAD, EPS_S, 1.0], color: c, uv: [p0[0], p1[1]] },
-        ScreenTlVertex { p: [EPS_QUAD, EPS_QUAD, EPS_S, 1.0], color: c, uv: [p0[0], p0[1]] },
-        ScreenTlVertex { p: [w + EPS_QUAD, h + EPS_QUAD, EPS_S, 1.0], color: c, uv: [p1[0], p1[1]] },
-        ScreenTlVertex { p: [w + EPS_QUAD, EPS_QUAD, EPS_S, 1.0], color: c, uv: [p1[0], p0[1]] },
+        ScreenTlVertex {
+            p: [EPS_QUAD, h + EPS_QUAD, EPS_S, 1.0],
+            color: c,
+            uv: [p0[0], p1[1]],
+        },
+        ScreenTlVertex {
+            p: [EPS_QUAD, EPS_QUAD, EPS_S, 1.0],
+            color: c,
+            uv: [p0[0], p0[1]],
+        },
+        ScreenTlVertex {
+            p: [w + EPS_QUAD, h + EPS_QUAD, EPS_S, 1.0],
+            color: c,
+            uv: [p1[0], p1[1]],
+        },
+        ScreenTlVertex {
+            p: [w + EPS_QUAD, EPS_QUAD, EPS_S, 1.0],
+            color: c,
+            uv: [p1[0], p0[1]],
+        },
     ]
 }
 
@@ -2943,10 +3017,30 @@ pub fn build_draw_rain_light_quad(
     let scale_x = width as f32 / TEX_JITTER_SIZE as f32;
     let c = quad_rgba(255, 255, 255, 255);
     [
-        ScreenTl2uvVertex { p: [-1.0, -1.0, d_z, 1.0], color: c, uv0: [0.0, 1.0], uv1: [0.0, scale_x] },
-        ScreenTl2uvVertex { p: [-1.0, 1.0, d_z, 1.0], color: c, uv0: [0.0, 0.0], uv1: [0.0, 0.0] },
-        ScreenTl2uvVertex { p: [1.0, -1.0, d_z, 1.0], color: c, uv0: [1.0, 1.0], uv1: [scale_x, scale_x] },
-        ScreenTl2uvVertex { p: [1.0, 1.0, d_z, 1.0], color: c, uv0: [1.0, 0.0], uv1: [scale_x, 0.0] },
+        ScreenTl2uvVertex {
+            p: [-1.0, -1.0, d_z, 1.0],
+            color: c,
+            uv0: [0.0, 1.0],
+            uv1: [0.0, scale_x],
+        },
+        ScreenTl2uvVertex {
+            p: [-1.0, 1.0, d_z, 1.0],
+            color: c,
+            uv0: [0.0, 0.0],
+            uv1: [0.0, 0.0],
+        },
+        ScreenTl2uvVertex {
+            p: [1.0, -1.0, d_z, 1.0],
+            color: c,
+            uv0: [1.0, 1.0],
+            uv1: [scale_x, scale_x],
+        },
+        ScreenTl2uvVertex {
+            p: [1.0, 1.0, d_z, 1.0],
+            color: c,
+            uv0: [1.0, 0.0],
+            uv1: [scale_x, 0.0],
+        },
     ]
 }
 
@@ -3216,10 +3310,26 @@ pub fn build_ssfx_bloom_quad(width: u32, height: u32) -> [ScreenTlVertex; 4] {
     let w = width as f32;
     let h = height as f32;
     [
-        ScreenTlVertex { p: [0.0, h, EPS_S, 1.0], color: 0, uv: [0.0, 1.0] },
-        ScreenTlVertex { p: [0.0, 0.0, EPS_S, 1.0], color: 0, uv: [0.0, 0.0] },
-        ScreenTlVertex { p: [w, h, EPS_S, 1.0], color: 0, uv: [1.0, 1.0] },
-        ScreenTlVertex { p: [w, 0.0, EPS_S, 1.0], color: 0, uv: [1.0, 0.0] },
+        ScreenTlVertex {
+            p: [0.0, h, EPS_S, 1.0],
+            color: 0,
+            uv: [0.0, 1.0],
+        },
+        ScreenTlVertex {
+            p: [0.0, 0.0, EPS_S, 1.0],
+            color: 0,
+            uv: [0.0, 0.0],
+        },
+        ScreenTlVertex {
+            p: [w, h, EPS_S, 1.0],
+            color: 0,
+            uv: [1.0, 1.0],
+        },
+        ScreenTlVertex {
+            p: [w, 0.0, EPS_S, 1.0],
+            color: 0,
+            uv: [1.0, 0.0],
+        },
     ]
 }
 
@@ -3388,10 +3498,26 @@ pub fn build_combine2_aa_quad(width: u32, height: u32) -> [Combine2AaVertex; 4] 
 #[inline]
 pub fn build_combine_volumetric_quad() -> [ScreenTlVertex; 4] {
     [
-        ScreenTlVertex { p: [-1.0, 1.0, 0.0, 1.0], color: 0, uv: [0.0, 1.0] },
-        ScreenTlVertex { p: [-1.0, -1.0, 0.0, 0.0], color: 0, uv: [0.0, 0.0] },
-        ScreenTlVertex { p: [1.0, 1.0, 1.0, 1.0], color: 0, uv: [1.0, 1.0] },
-        ScreenTlVertex { p: [1.0, -1.0, 1.0, 0.0], color: 0, uv: [1.0, 0.0] },
+        ScreenTlVertex {
+            p: [-1.0, 1.0, 0.0, 1.0],
+            color: 0,
+            uv: [0.0, 1.0],
+        },
+        ScreenTlVertex {
+            p: [-1.0, -1.0, 0.0, 0.0],
+            color: 0,
+            uv: [0.0, 0.0],
+        },
+        ScreenTlVertex {
+            p: [1.0, 1.0, 1.0, 1.0],
+            color: 0,
+            uv: [1.0, 1.0],
+        },
+        ScreenTlVertex {
+            p: [1.0, -1.0, 1.0, 0.0],
+            color: 0,
+            uv: [1.0, 0.0],
+        },
     ]
 }
 
@@ -3647,11 +3773,32 @@ pub fn build_r4_render_target_catalog(cfg: &R4RenderTargetConfig) -> Vec<R4Rende
         });
     };
 
-    push("$user$position", w, h, R4TargetFormat::Rgba16F, samples, false);
+    push(
+        "$user$position",
+        w,
+        h,
+        R4TargetFormat::Rgba16F,
+        samples,
+        false,
+    );
     if cfg.dx10_msaa {
-        push("$user$msaadepth", w, h, R4TargetFormat::D24UnormS8Uint, samples, false);
+        push(
+            "$user$msaadepth",
+            w,
+            h,
+            R4TargetFormat::D24UnormS8Uint,
+            samples,
+            false,
+        );
     }
-    push("$user$temp_zb", w, h, R4TargetFormat::D24UnormS8Uint, 1, false);
+    push(
+        "$user$temp_zb",
+        w,
+        h,
+        R4TargetFormat::D24UnormS8Uint,
+        1,
+        false,
+    );
 
     if cfg.mrtmixdepth {
         let albedo_fmt = if cfg.dx11_hdr10 {
@@ -3662,19 +3809,47 @@ pub fn build_r4_render_target_catalog(cfg: &R4RenderTargetConfig) -> Vec<R4Rende
         push("$user$albedo", w, h, albedo_fmt, samples, false);
         push("$user$accum", w, h, R4TargetFormat::Rgba16F, samples, false);
     } else if cfg.fp16_blend {
-        push("$user$albedo", w, h, R4TargetFormat::Rgba16F, samples, false);
+        push(
+            "$user$albedo",
+            w,
+            h,
+            R4TargetFormat::Rgba16F,
+            samples,
+            false,
+        );
         push("$user$accum", w, h, R4TargetFormat::Rgba16F, samples, false);
     } else {
-        push("$user$albedo", w, h, R4TargetFormat::Rgba8Unorm, samples, false);
+        push(
+            "$user$albedo",
+            w,
+            h,
+            R4TargetFormat::Rgba8Unorm,
+            samples,
+            false,
+        );
         push("$user$accum", w, h, R4TargetFormat::Rgba16F, samples, false);
-        push("$user$accum_temp", w, h, R4TargetFormat::Rgba16F, samples, false);
+        push(
+            "$user$accum_temp",
+            w,
+            h,
+            R4TargetFormat::Rgba16F,
+            samples,
+            false,
+        );
     }
 
     push("$user$generic0", w, h, generic_fmt, 1, false);
     push("$user$generic1", w, h, generic_fmt, 1, false);
     push("$user$generic", w, h, generic_fmt, 1, false);
     push("$user$scopeRT", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$heat", w, h, R4TargetFormat::Rgba8Unorm, samples, false);
+    push(
+        "$user$heat",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        samples,
+        false,
+    );
     push("$user$generic_temp", w, h, generic_fmt, samples, false);
     push("$user$dof", w, h, generic_fmt, 1, false);
 
@@ -3690,54 +3865,243 @@ pub fn build_r4_render_target_catalog(cfg: &R4RenderTargetConfig) -> Vec<R4Rende
         let aw = cfg.atlas_width.max(1);
         let ah = cfg.atlas_height.max(1);
         let asc = cfg.atlas_samples.max(1);
-        push("$user$ui_3d_icons", aw, ah, R4TargetFormat::Rgba8Unorm, 1, false);
-        push("$user$ui_3d_icons_raw", aw, ah, R4TargetFormat::Rgba8Unorm, 1, false);
+        push(
+            "$user$ui_3d_icons",
+            aw,
+            ah,
+            R4TargetFormat::Rgba8Unorm,
+            1,
+            false,
+        );
+        push(
+            "$user$ui_3d_icons_raw",
+            aw,
+            ah,
+            R4TargetFormat::Rgba8Unorm,
+            1,
+            false,
+        );
         if asc > 1 {
-            push("$user$ui_3d_icons_raw_msaa", aw, ah, R4TargetFormat::Rgba8Unorm, asc, false);
+            push(
+                "$user$ui_3d_icons_raw_msaa",
+                aw,
+                ah,
+                R4TargetFormat::Rgba8Unorm,
+                asc,
+                false,
+            );
         }
-        push("$user$ui_3d_icons_depth", aw, ah, R4TargetFormat::D24UnormS8Uint, asc, false);
+        push(
+            "$user$ui_3d_icons_depth",
+            aw,
+            ah,
+            R4TargetFormat::D24UnormS8Uint,
+            asc,
+            false,
+        );
     }
 
     if cfg.dx11_hdr10 {
-        push("$user$hdr10_halfres0", w / 2, h / 2, R4TargetFormat::Rgba16F, 1, false);
-        push("$user$hdr10_halfres1", w / 2, h / 2, R4TargetFormat::Rgba16F, 1, false);
+        push(
+            "$user$hdr10_halfres0",
+            w / 2,
+            h / 2,
+            R4TargetFormat::Rgba16F,
+            1,
+            false,
+        );
+        push(
+            "$user$hdr10_halfres1",
+            w / 2,
+            h / 2,
+            R4TargetFormat::Rgba16F,
+            1,
+            false,
+        );
     }
 
-    push("$user$sun_shafts0", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$sun_shafts1", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
+    push(
+        "$user$sun_shafts0",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$sun_shafts1",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
 
-    push("$user$blur_h_2", w / 2, h / 2, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$blur_2", w / 2, h / 2, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$blur_h_4", w / 4, h / 4, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$blur_4", w / 4, h / 4, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$blur_h_8", w / 8, h / 8, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$blur_8", w / 8, h / 8, R4TargetFormat::Rgba8Unorm, 1, false);
+    push(
+        "$user$blur_h_2",
+        w / 2,
+        h / 2,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$blur_2",
+        w / 2,
+        h / 2,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$blur_h_4",
+        w / 4,
+        h / 4,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$blur_4",
+        w / 4,
+        h / 4,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$blur_h_8",
+        w / 8,
+        h / 8,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$blur_8",
+        w / 8,
+        h / 8,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
     push("$user$pp_bloom", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
 
-    push("$user$ssfx_taa", w, h, R4TargetFormat::Rgba16F, samples, false);
+    push(
+        "$user$ssfx_taa",
+        w,
+        h,
+        R4TargetFormat::Rgba16F,
+        samples,
+        false,
+    );
     push("$user$ssfx_prev_frame", w, h, generic_fmt, 1, false);
-    push("$user$ssfx_motion_vectors", w, h, R4TargetFormat::Rgba16F, samples, false);
+    push(
+        "$user$ssfx_motion_vectors",
+        w,
+        h,
+        R4TargetFormat::Rgba16F,
+        samples,
+        false,
+    );
     push("$user$ssfx", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$ssfx_temp", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$ssfx_temp2", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$ssfx_temp3", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$ssfx_accum", w, h, R4TargetFormat::Rgba16F, samples, false);
+    push(
+        "$user$ssfx_temp",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$ssfx_temp2",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$ssfx_temp3",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$ssfx_accum",
+        w,
+        h,
+        R4TargetFormat::Rgba16F,
+        samples,
+        false,
+    );
     push("$user$ssfx_ssr", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$ssfx_water", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
+    push(
+        "$user$ssfx_water",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
     push("$user$ssfx_ao", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
     push("$user$ssfx_il", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
 
     if cfg.ssfx_sss {
         push("$user$ssfx_sss", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-        push("$user$ssfx_sss_ext", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-        push("$user$ssfx_sss_ext2", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-        push("$user$ssfx_sss_tmp", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
+        push(
+            "$user$ssfx_sss_ext",
+            w,
+            h,
+            R4TargetFormat::Rgba8Unorm,
+            1,
+            false,
+        );
+        push(
+            "$user$ssfx_sss_ext2",
+            w,
+            h,
+            R4TargetFormat::Rgba8Unorm,
+            1,
+            false,
+        );
+        push(
+            "$user$ssfx_sss_tmp",
+            w,
+            h,
+            R4TargetFormat::Rgba8Unorm,
+            1,
+            false,
+        );
     }
 
     if cfg.ssfx_bloom {
-        push("$user$ssfx_bloom1", w / 2, h / 2, R4TargetFormat::Rgba16F, 1, false);
-        push("$user$ssfx_bloom_emissive", w, h, R4TargetFormat::Rgba8Unorm, samples, false);
-        push("$user$ssfx_bloom_lens", w / 4, h / 4, R4TargetFormat::Rgba8Unorm, 1, false);
+        push(
+            "$user$ssfx_bloom1",
+            w / 2,
+            h / 2,
+            R4TargetFormat::Rgba16F,
+            1,
+            false,
+        );
+        push(
+            "$user$ssfx_bloom_emissive",
+            w,
+            h,
+            R4TargetFormat::Rgba8Unorm,
+            samples,
+            false,
+        );
+        push(
+            "$user$ssfx_bloom_lens",
+            w / 4,
+            h / 4,
+            R4TargetFormat::Rgba8Unorm,
+            1,
+            false,
+        );
         for (name, div) in [
             ("$user$ssfx_bloom_tmp2", 2u32),
             ("$user$ssfx_bloom_tmp4", 4),
@@ -3754,11 +4118,46 @@ pub fn build_r4_render_target_catalog(cfg: &R4RenderTargetConfig) -> Vec<R4Rende
         }
     }
 
-    push("$user$ssfx_volumetric", w / 8, h / 8, R4TargetFormat::Rgba16F, 1, false);
-    push("$user$ssfx_volumetric_tmp", w / 8, h / 8, R4TargetFormat::Rgba16F, 1, false);
-    push("$user$ssfx_rain", w / 8, h / 8, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$ssfx_water_waves", 512, 512, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$ssfx_prev_p", w, h, R4TargetFormat::Rgba16F, samples, false);
+    push(
+        "$user$ssfx_volumetric",
+        w / 8,
+        h / 8,
+        R4TargetFormat::Rgba16F,
+        1,
+        false,
+    );
+    push(
+        "$user$ssfx_volumetric_tmp",
+        w / 8,
+        h / 8,
+        R4TargetFormat::Rgba16F,
+        1,
+        false,
+    );
+    push(
+        "$user$ssfx_rain",
+        w / 8,
+        h / 8,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$ssfx_water_waves",
+        512,
+        512,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$ssfx_prev_p",
+        w,
+        h,
+        R4TargetFormat::Rgba16F,
+        samples,
+        false,
+    );
 
     if cfg.dx10_msaa {
         let gr_fmt = if cfg.hdr10_generic_r_on {
@@ -3770,23 +4169,79 @@ pub fn build_r4_render_target_catalog(cfg: &R4RenderTargetConfig) -> Vec<R4Rende
         push("$user$generic1_r", w, h, gr_fmt, samples, false);
     }
     if cfg.advancedpp {
-        push("$user$generic2", w, h, R4TargetFormat::Rgba16F, samples, false);
+        push(
+            "$user$generic2",
+            w,
+            h,
+            R4TargetFormat::Rgba16F,
+            samples,
+            false,
+        );
     }
 
     let smap_sz = cfg.smap_size.max(64);
-    push("$user$smap_depth", smap_sz, smap_sz, R4TargetFormat::D24UnormS8Uint, 1, false);
+    push(
+        "$user$smap_depth",
+        smap_sz,
+        smap_sz,
+        R4TargetFormat::D24UnormS8Uint,
+        1,
+        false,
+    );
     if cfg.dx10_minmax_sm {
-        push("$user$smap_depth_minmax", smap_sz / 4, smap_sz / 4, R4TargetFormat::R32F, 1, false);
+        push(
+            "$user$smap_depth_minmax",
+            smap_sz / 4,
+            smap_sz / 4,
+            R4TargetFormat::R32F,
+            1,
+            false,
+        );
     }
 
-    push("$user$bloom1", BLOOM_SIZE_X, BLOOM_SIZE_Y, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$bloom2", BLOOM_SIZE_X, BLOOM_SIZE_Y, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$smaa_edgetex", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
-    push("$user$smaa_blendtex", w, h, R4TargetFormat::Rgba8Unorm, 1, false);
+    push(
+        "$user$bloom1",
+        BLOOM_SIZE_X,
+        BLOOM_SIZE_Y,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$bloom2",
+        BLOOM_SIZE_X,
+        BLOOM_SIZE_Y,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$smaa_edgetex",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
+    push(
+        "$user$smaa_blendtex",
+        w,
+        h,
+        R4TargetFormat::Rgba8Unorm,
+        1,
+        false,
+    );
     push("$user$lum_t64", 64, 64, R4TargetFormat::Rgba16F, 1, false);
     push("$user$lum_t8", 8, 8, R4TargetFormat::Rgba16F, 1, false);
     for it in 0..(cfg.gpu_num.max(1) * 2) {
-        push(&format!("$user$luminance_{it}"), 1, 1, R4TargetFormat::R32F, 1, false);
+        push(
+            &format!("$user$luminance_{it}"),
+            1,
+            1,
+            R4TargetFormat::R32F,
+            1,
+            false,
+        );
     }
 
     if cfg.ssao_opt_data {
@@ -3914,7 +4369,12 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
     };
     match kind {
         R4RenderPhaseKind::ScenePrepare => R4RenderPhaseSpec {
-            rts: [R4RtSlot::Position, R4RtSlot::Null, R4RtSlot::Null, R4RtSlot::Null],
+            rts: [
+                R4RtSlot::Position,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+            ],
             depth: scene_zb,
             clears: R4PhaseClearSpec {
                 rt0_rgba: Some([0.0; 4]),
@@ -3929,7 +4389,11 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
         R4RenderPhaseKind::SceneBegin => R4RenderPhaseSpec {
             rts: [
                 R4RtSlot::Position,
-                if opts.albedo_wo { R4RtSlot::Accumulator } else { R4RtSlot::Albedo },
+                if opts.albedo_wo {
+                    R4RtSlot::Accumulator
+                } else {
+                    R4RtSlot::Albedo
+                },
                 R4RtSlot::Heat,
                 R4RtSlot::SsfxMotionVectors,
             ],
@@ -3950,19 +4414,40 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
         },
         R4RenderPhaseKind::SceneEndAlbedoResolve => R4RenderPhaseSpec {
             rts: [
-                if opts.albedo_wo { R4RtSlot::Albedo } else { R4RtSlot::Null },
+                if opts.albedo_wo {
+                    R4RtSlot::Albedo
+                } else {
+                    R4RtSlot::Null
+                },
                 R4RtSlot::Null,
                 R4RtSlot::Null,
                 R4RtSlot::Null,
             ],
             depth: scene_zb,
             clears: R4PhaseClearSpec::NONE,
-            cull_mode: if opts.albedo_wo { Some(CullMode::None) } else { None },
-            stencil: if opts.albedo_wo { Some(stencil_lessequal_01) } else { None },
-            color_write_enable: if opts.albedo_wo { Some([true; 4]) } else { None },
+            cull_mode: if opts.albedo_wo {
+                Some(CullMode::None)
+            } else {
+                None
+            },
+            stencil: if opts.albedo_wo {
+                Some(stencil_lessequal_01)
+            } else {
+                None
+            },
+            color_write_enable: if opts.albedo_wo {
+                Some([true; 4])
+            } else {
+                None
+            },
         },
         R4RenderPhaseKind::AccumulatorFirstClear => R4RenderPhaseSpec {
-            rts: [R4RtSlot::Accumulator, R4RtSlot::Null, R4RtSlot::Null, R4RtSlot::Null],
+            rts: [
+                R4RtSlot::Accumulator,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+            ],
             depth: scene_zb,
             clears: R4PhaseClearSpec {
                 rt0_rgba: Some([0.0; 4]),
@@ -3976,7 +4461,11 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
         },
         R4RenderPhaseKind::AccumulatorAppend => R4RenderPhaseSpec {
             rts: [
-                if opts.fp16_blend { R4RtSlot::Accumulator } else { R4RtSlot::AccumulatorTemp },
+                if opts.fp16_blend {
+                    R4RtSlot::Accumulator
+                } else {
+                    R4RtSlot::AccumulatorTemp
+                },
                 R4RtSlot::Null,
                 R4RtSlot::Null,
                 R4RtSlot::Null,
@@ -3988,15 +4477,29 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
             color_write_enable: None,
         },
         R4RenderPhaseKind::VolumetricAccumulator => R4RenderPhaseSpec {
-            rts: [R4RtSlot::Generic2, R4RtSlot::Null, R4RtSlot::Null, R4RtSlot::Null],
-            depth: if opts.ssfx_volumetric { R4DepthSlot::Null } else { scene_zb },
+            rts: [
+                R4RtSlot::Generic2,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+            ],
+            depth: if opts.ssfx_volumetric {
+                R4DepthSlot::Null
+            } else {
+                scene_zb
+            },
             clears: R4PhaseClearSpec::NONE,
             cull_mode: Some(CullMode::None),
             stencil: Some(StencilState::default()),
             color_write_enable: Some([true; 4]),
         },
         R4RenderPhaseKind::ShadowDirect => R4RenderPhaseSpec {
-            rts: [R4RtSlot::SmapSurf, R4RtSlot::Null, R4RtSlot::Null, R4RtSlot::Null],
+            rts: [
+                R4RtSlot::SmapSurf,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+            ],
             depth: R4DepthSlot::SmapDepth,
             clears: R4PhaseClearSpec {
                 rt0_rgba: None,
@@ -4025,7 +4528,12 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
                 }
             } else {
                 R4RenderPhaseSpec {
-                    rts: [R4RtSlot::CurrentRt0, R4RtSlot::Null, R4RtSlot::Null, R4RtSlot::Null],
+                    rts: [
+                        R4RtSlot::CurrentRt0,
+                        R4RtSlot::Null,
+                        R4RtSlot::Null,
+                        R4RtSlot::Null,
+                    ],
                     depth: R4DepthSlot::Null,
                     clears: R4PhaseClearSpec {
                         rt0_rgba: Some([1.0; 4]),
@@ -4040,7 +4548,12 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
             }
         }
         R4RenderPhaseKind::ShadowSpot => R4RenderPhaseSpec {
-            rts: [R4RtSlot::SmapSurf, R4RtSlot::Null, R4RtSlot::Null, R4RtSlot::Null],
+            rts: [
+                R4RtSlot::SmapSurf,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+            ],
             depth: R4DepthSlot::SmapDepth,
             clears: R4PhaseClearSpec::NONE,
             cull_mode: Some(CullMode::Ccw),
@@ -4049,7 +4562,11 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
         },
         R4RenderPhaseKind::OcclusionQuery => R4RenderPhaseSpec {
             rts: [
-                if opts.dx10_msaa { R4RtSlot::Null } else { R4RtSlot::BaseRt },
+                if opts.dx10_msaa {
+                    R4RtSlot::Null
+                } else {
+                    R4RtSlot::BaseRt
+                },
                 R4RtSlot::Null,
                 R4RtSlot::Null,
                 R4RtSlot::Null,
@@ -4061,7 +4578,12 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
             color_write_enable: Some([false; 4]),
         },
         R4RenderPhaseKind::Wallmarks => R4RenderPhaseSpec {
-            rts: [R4RtSlot::Albedo, R4RtSlot::Null, R4RtSlot::Null, R4RtSlot::Null],
+            rts: [
+                R4RtSlot::Albedo,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+                R4RtSlot::Null,
+            ],
             depth: scene_zb,
             clears: R4PhaseClearSpec::NONE,
             cull_mode: Some(CullMode::Ccw),
@@ -4070,8 +4592,16 @@ pub fn r4_phase_spec(kind: R4RenderPhaseKind, opts: R4PhaseStateOptions) -> R4Re
         },
         R4RenderPhaseKind::CombineVolumetric => R4RenderPhaseSpec {
             rts: [
-                if opts.dx10_msaa { R4RtSlot::Generic0Msaa } else { R4RtSlot::Generic0 },
-                if opts.dx10_msaa { R4RtSlot::Generic1Msaa } else { R4RtSlot::Generic1 },
+                if opts.dx10_msaa {
+                    R4RtSlot::Generic0Msaa
+                } else {
+                    R4RtSlot::Generic0
+                },
+                if opts.dx10_msaa {
+                    R4RtSlot::Generic1Msaa
+                } else {
+                    R4RtSlot::Generic1
+                },
                 R4RtSlot::Null,
                 R4RtSlot::Null,
             ],
@@ -4117,14 +4647,7 @@ mod tests {
 
         let (wave0, wave1) = calc_gauss_wave(3.3, 1.0, 1.0);
         let wave_sum = wave1[3]
-            + 2.0
-                * (wave0[0]
-                    + wave0[1]
-                    + wave0[2]
-                    + wave0[3]
-                    + wave1[0]
-                    + wave1[1]
-                    + wave1[2]);
+            + 2.0 * (wave0[0] + wave0[1] + wave0[2] + wave0[3] + wave1[0] + wave1[1] + wave1[2]);
         assert!((wave_sum - 2.0).abs() < 1e-5, "wave sum={wave_sum}");
 
         let cfg = BloomConfig::default();
@@ -4220,7 +4743,10 @@ mod tests {
         assert_eq!(effects_sun_hdr_blend_factor(2.0, 4.5, 6.0, 18.5, 21.0), 0.0);
         let dawn = effects_sun_hdr_blend_factor(5.25, 4.5, 6.0, 18.5, 21.0);
         assert!((dawn - 0.5).abs() < 1e-5);
-        assert_eq!(effects_sun_hdr_blend_factor(12.0, 4.5, 6.0, 18.5, 21.0), 1.0);
+        assert_eq!(
+            effects_sun_hdr_blend_factor(12.0, 4.5, 6.0, 18.5, 21.0),
+            1.0
+        );
         let dusk = effects_sun_hdr_blend_factor(19.75, 4.5, 6.0, 18.5, 21.0);
         assert!((dusk - 0.5).abs() < 1e-5);
     }
@@ -4273,8 +4799,14 @@ mod tests {
         assert!(NightVisionGen::Off.profile().is_none());
         let gen3 = NightVisionGen::Gen3.profile().unwrap();
         assert_eq!(gen3.max_vision_distance, 600.0);
-        assert_eq!(NightVisionGen::Gen1Centered.lens_mask([0.5, 0.5], 1920, 1080), 1.0);
-        assert_eq!(NightVisionGen::Gen1Centered.lens_mask([0.0, 0.0], 1920, 1080), 0.0);
+        assert_eq!(
+            NightVisionGen::Gen1Centered.lens_mask([0.5, 0.5], 1920, 1080),
+            1.0
+        );
+        assert_eq!(
+            NightVisionGen::Gen1Centered.lens_mask([0.0, 0.0], 1920, 1080),
+            0.0
+        );
         assert_eq!(NightVisionGen::Gen2.lens_mask([0.25, 0.5], 1000, 1000), 1.0);
 
         let hv = HeatVisionConfig {
@@ -4466,13 +4998,10 @@ mod tests {
         assert!((aa_uvs[1].uv1[0] - (0.5 / 1000.0 - 1.0 / 1000.0)).abs() < 1e-7);
 
         let mut mstate = Combine2MotionState::new();
-        let proj = crate::camera::matrix_build_projection(
-            std::f32::consts::FRAC_PI_2,
-            1.0,
-            0.2,
-            100.0,
-        );
-        let view = crate::camera::matrix_build_camera([1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [0.0, 1.0, 0.0]);
+        let proj =
+            crate::camera::matrix_build_projection(std::f32::consts::FRAC_PI_2, 1.0, 0.2, 100.0);
+        let view =
+            crate::camera::matrix_build_camera([1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [0.0, 1.0, 0.0]);
         let full = matrix_mul_44(&proj, &view);
         let inv_view = crate::ogf::matrix_invert_43(&view).unwrap();
         let c2 = mstate.step_and_gpu_params(
@@ -4556,16 +5085,7 @@ mod tests {
         let mut noise = PostprocessNoiseState::new(7);
         let idle = PostprocessState::identity();
         let idle_plan = build_postprocess_pass_plan(
-            &idle,
-            &mut noise,
-            0.05,
-            64,
-            64,
-            1920,
-            1080,
-            1920,
-            1080,
-            1.0,
+            &idle, &mut noise, 0.05, 64, 64, 1920, 1080, 1920, 1080, 1.0,
         );
         assert!(!idle_plan.active);
         assert!(!idle_plan.uses_color_map);
@@ -4581,16 +5101,7 @@ mod tests {
             ..PostprocessState::identity()
         };
         let cm_plan = build_postprocess_pass_plan(
-            &active_cm,
-            &mut noise,
-            0.05,
-            64,
-            64,
-            1920,
-            1080,
-            1920,
-            1080,
-            1.0,
+            &active_cm, &mut noise, 0.05, 64, 64, 1920, 1080, 1920, 1080, 1.0,
         );
         assert!(cm_plan.active && cm_plan.uses_color_map);
         assert_eq!(cm_plan.shader_element, 4);
@@ -4674,7 +5185,9 @@ mod tests {
             cm_influence: 0.4,
             ..PostprocessState::identity()
         };
-        let plan = build_postprocess_pass_plan(&state, &mut noise, 0.01, 64, 64, 1920, 1080, 1920, 1080, 1.0);
+        let plan = build_postprocess_pass_plan(
+            &state, &mut noise, 0.01, 64, 64, 1920, 1080, 1920, 1080, 1.0,
+        );
         let pp_quad = plan.build_quad(1920, 1080, 0.25, -0.5);
         assert_eq!(pp_quad[0].p, [0.25, 1079.5, EPS_S, 1.0]);
         assert_eq!(pp_quad[3].p, [1920.25, -0.5, EPS_S, 1.0]);
@@ -4682,7 +5195,10 @@ mod tests {
         assert_eq!(pp_quad[0].uv0, [plan.right_uv[0], plan.right_uv[3]]);
 
         let bloom_q = build_bloom_build_quad(1920, 1080, BLOOM_SIZE_X, BLOOM_SIZE_Y);
-        assert_eq!(bloom_q[2].p, [256.0 + EPS_QUAD, 256.0 + EPS_QUAD, EPS_QUAD, 1.0]);
+        assert_eq!(
+            bloom_q[2].p,
+            [256.0 + EPS_QUAD, 256.0 + EPS_QUAD, EPS_QUAD, 1.0]
+        );
         assert!((bloom_q[0].uv0[1] - (1.0 + 0.5 / 1080.0)).abs() < 1e-6);
 
         let fast_q = build_bloom_fast_filter_quad(256, 256, 2.0);
@@ -4700,7 +5216,10 @@ mod tests {
         let ssfx_no_lens = ssfx_bloom_schedule(1920, 1080, 0.0, 2.0);
         assert_eq!(ssfx_no_lens.len(), 13);
         assert_eq!(ssfx_no_lens[0].kind, SsfxBloomPassKind::Build);
-        assert_eq!(ssfx_no_lens.last().unwrap().kind, SsfxBloomPassKind::Combine);
+        assert_eq!(
+            ssfx_no_lens.last().unwrap().kind,
+            SsfxBloomPassKind::Combine
+        );
         assert_eq!(ssfx_no_lens.last().unwrap().viewport_w, 960.0);
 
         let ssfx_with_lens = ssfx_bloom_schedule(1920, 1080, 1.0, 2.0);
@@ -4727,14 +5246,30 @@ mod tests {
             dx10_minmax_sm: true,
             ..R4RenderTargetConfig::default()
         });
-        assert!(rt_cat.iter().any(|r| r.name == "$user$msaadepth" && r.sample_count == 4));
-        assert!(rt_cat.iter().any(|r| r.name == "$user$hdr10_halfres0" && r.width == 960));
+        assert!(
+            rt_cat
+                .iter()
+                .any(|r| r.name == "$user$msaadepth" && r.sample_count == 4)
+        );
+        assert!(
+            rt_cat
+                .iter()
+                .any(|r| r.name == "$user$hdr10_halfres0" && r.width == 960)
+        );
         assert!(rt_cat.iter().any(|r| r.name == "$user$ssao_temp" && r.uav));
-        assert!(rt_cat.iter().any(|r| r.name == "$user$smap_depth_minmax" && r.format == R4TargetFormat::R32F));
+        assert!(
+            rt_cat
+                .iter()
+                .any(|r| r.name == "$user$smap_depth_minmax" && r.format == R4TargetFormat::R32F)
+        );
 
         let sb = r4_phase_spec(
             R4RenderPhaseKind::SceneBegin,
-            R4PhaseStateOptions { dx10_msaa: true, albedo_wo: true, ..R4PhaseStateOptions::default() },
+            R4PhaseStateOptions {
+                dx10_msaa: true,
+                albedo_wo: true,
+                ..R4PhaseStateOptions::default()
+            },
         );
         assert_eq!(sb.rts[1], R4RtSlot::Accumulator);
         assert_eq!(sb.depth, R4DepthSlot::MsaaDepth);
@@ -4787,9 +5322,18 @@ mod tests {
             &march_cfg,
         );
         assert_eq!(plan1.gpu_params.frame_jitter_and_res[3], 1.0);
-        assert_ne!(plan1.gpu_params.frame_jitter_and_res[0], plan0.gpu_params.frame_jitter_and_res[0]);
-        assert_ne!(plan1.gpu_params.frame_jitter_and_res[1], plan0.gpu_params.frame_jitter_and_res[1]);
-        assert_eq!(plan1.gpu_params.sun_dir_and_intensity, [0.0, -1.0, 0.0, 0.85]);
+        assert_ne!(
+            plan1.gpu_params.frame_jitter_and_res[0],
+            plan0.gpu_params.frame_jitter_and_res[0]
+        );
+        assert_ne!(
+            plan1.gpu_params.frame_jitter_and_res[1],
+            plan0.gpu_params.frame_jitter_and_res[1]
+        );
+        assert_eq!(
+            plan1.gpu_params.sun_dir_and_intensity,
+            [0.0, -1.0, 0.0, 0.85]
+        );
 
         let inactive = build_ssfx_volumetric_shafts_plan(
             1920,

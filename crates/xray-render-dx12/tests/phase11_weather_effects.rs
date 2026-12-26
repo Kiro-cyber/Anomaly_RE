@@ -7,16 +7,14 @@
 //! 4. Early-Z depth occlusion: foreground level geometry ($Z = 0.5$) completely occludes rain and clouds
 
 use std::mem::ManuallyDrop;
-use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
 
 use xray_render_dx12::renderer::Dx12Renderer;
-use xray_render_dx12::{
-    CameraConstants, CloudsPushConstants, RainPushConstants, XRayVertex,
-};
+use xray_render_dx12::{CameraConstants, CloudsPushConstants, RainPushConstants, XRayVertex};
 
 struct Window(HWND);
 impl Drop for Window {
@@ -127,14 +125,7 @@ fn readback_rgba8(buffer: &ID3D12Resource, width: u32, height: u32, x: u32, y: u
     }
 }
 
-fn create_solid_color_rgba8_dds(
-    width: u32,
-    height: u32,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-) -> Vec<u8> {
+fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     let pixel_count = (width * height) as usize;
     let mut dds = vec![0u8; 128 + pixel_count * 4];
     dds[0..4].copy_from_slice(b"DDS ");
@@ -187,8 +178,12 @@ fn test_clouds_dome_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: clouds test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -211,13 +206,24 @@ fn test_clouds_dome_hardware_readback() {
     renderer.draw_clouds(&push).expect("draw_clouds failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -237,7 +243,12 @@ fn test_clouds_dome_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -247,8 +258,14 @@ fn test_clouds_dome_hardware_readback() {
     let pixel = readback_rgba8(&readback, 64, 64, 32, 32);
     println!("Cloud dome center readback pixel: {:?}", pixel);
 
-    assert!(pixel[0] > 0, "Cloud dome should render non-zero red channel");
-    assert!(pixel[1] > 0, "Cloud dome should render non-zero green channel");
+    assert!(
+        pixel[0] > 0,
+        "Cloud dome should render non-zero red channel"
+    );
+    assert!(
+        pixel[1] > 0,
+        "Cloud dome should render non-zero green channel"
+    );
     assert_eq!(pixel[3], 255);
 }
 
@@ -279,8 +296,12 @@ fn test_clouds_dual_texture_blending_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: clouds blend test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Pure red and pure blue DDS textures
     let red_dds = create_solid_color_rgba8_dds(4, 4, 255, 0, 0, 255);
@@ -315,13 +336,24 @@ fn test_clouds_dual_texture_blending_readback() {
     renderer.draw_clouds(&push).expect("draw_clouds failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -341,7 +373,12 @@ fn test_clouds_dual_texture_blending_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -392,8 +429,12 @@ fn test_instanced_rain_streaks_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: rain streaks test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Place a single rain streak in front of the camera:
     // Centered at (0, 0, 0.5), head at (0, 0.4, 0.5), trail at (0, -0.4, 0.5)
@@ -422,13 +463,24 @@ fn test_instanced_rain_streaks_hardware_readback() {
     renderer.draw_rain(&push).expect("draw_rain failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -448,7 +500,12 @@ fn test_instanced_rain_streaks_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -462,8 +519,16 @@ fn test_instanced_rain_streaks_hardware_readback() {
     println!("Rain streak center pixel: {:?}", center);
     println!("Rain background corner pixel: {:?}", corner);
 
-    assert!(center[0] > 50, "Rain streak center should have yellow red channel: {}", center[0]);
-    assert!(center[1] > 50, "Rain streak center should have yellow green channel: {}", center[1]);
+    assert!(
+        center[0] > 50,
+        "Rain streak center should have yellow red channel: {}",
+        center[0]
+    );
+    assert!(
+        center[1] > 50,
+        "Rain streak center should have yellow green channel: {}",
+        center[1]
+    );
     assert_eq!(center[2], 0, "Rain streak should have zero blue channel");
 
     assert_eq!(corner[0], 0, "Corner background should be black");
@@ -498,12 +563,18 @@ fn test_weather_early_z_occlusion() {
             panic!("Hardware test requires a usable DirectX 12 device: weather occlusion test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Pure Green texture for foreground quad
     let green_dds = create_solid_color_rgba8_dds(4, 4, 0, 255, 0, 255);
-    let green_tex = renderer.load_texture_from_dds("weather_green_fore.dds", &green_dds).expect("load green failed");
+    let green_tex = renderer
+        .load_texture_from_dds("weather_green_fore.dds", &green_dds)
+        .expect("load green failed");
 
     // Foreground quad covering center (-0.5 to 0.5) at Z=0.5
     let vertices = [
@@ -533,7 +604,9 @@ fn test_weather_early_z_occlusion() {
         },
     ];
     let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
-    let quad = renderer.create_mesh(&vertices, &indices).expect("create_mesh failed");
+    let quad = renderer
+        .create_mesh(&vertices, &indices)
+        .expect("create_mesh failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -562,13 +635,24 @@ fn test_weather_early_z_occlusion() {
     renderer.draw_clouds(&push).expect("draw_clouds failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -588,7 +672,12 @@ fn test_weather_early_z_occlusion() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -602,11 +691,20 @@ fn test_weather_early_z_occlusion() {
     println!("Occluded center pixel: {:?}", center);
     println!("Unoccluded corner pixel: {:?}", corner);
 
-    assert_eq!(center[0], 0, "Foreground quad must completely occlude red clouds");
-    assert_eq!(center[1], 255, "Foreground quad green color must be preserved");
+    assert_eq!(
+        center[0], 0,
+        "Foreground quad must completely occlude red clouds"
+    );
+    assert_eq!(
+        center[1], 255,
+        "Foreground quad green color must be preserved"
+    );
     assert_eq!(center[2], 0, "Blue channel should be zero");
     assert_eq!(center[3], 255);
 
-    assert!(corner[0] > 0, "Corner unoccluded pixel should show red clouds");
+    assert!(
+        corner[0] > 0,
+        "Corner unoccluded pixel should show red clouds"
+    );
     assert_eq!(corner[1], 0, "Corner unoccluded pixel should have 0 green");
 }

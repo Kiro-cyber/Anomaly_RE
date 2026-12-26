@@ -126,14 +126,7 @@ fn readback_rgba8(buffer: &ID3D12Resource, width: u32, height: u32, x: u32, y: u
 }
 
 /// Helper to generate a solid RGBA8 uncompressed DDS file in memory
-fn create_solid_color_rgba8_dds(
-    width: u32,
-    height: u32,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-) -> Vec<u8> {
+fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     let pixel_count = (width * height) as usize;
     let mut dds = vec![0u8; 128 + pixel_count * 4];
     dds[0..4].copy_from_slice(b"DDS ");
@@ -220,15 +213,21 @@ fn test_point_light_attenuation_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: point light test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let mesh = create_test_quad(&mut renderer);
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Point light positioned right in front of the quad at [0.0, 0.0, 0.1]
     let light = DynamicLight::new_point([0.0, 0.0, 0.1], 1.5, [1.0, 1.0, 1.0, 2.0]);
     let gpu_lights = [light.evaluate_at(0.0)];
-    renderer.update_lights(&gpu_lights).expect("update_lights failed");
+    renderer
+        .update_lights(&gpu_lights)
+        .expect("update_lights failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -240,13 +239,24 @@ fn test_point_light_attenuation_hardware_readback() {
         .expect("draw_mesh_with_lights failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -266,7 +276,12 @@ fn test_point_light_attenuation_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -320,10 +335,14 @@ fn test_spot_light_cone_falloff_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: spot light test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let mesh = create_test_quad(&mut renderer);
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Spot light pointing along +Z directly at center [0, 0, 0.5] with narrow cone
     let spot = DynamicLight::new_spot(
@@ -335,7 +354,9 @@ fn test_spot_light_cone_falloff_hardware_readback() {
         [1.0, 1.0, 1.0, 3.0],
     );
     let gpu_lights = [spot.evaluate_at(0.0)];
-    renderer.update_lights(&gpu_lights).expect("update_lights failed");
+    renderer
+        .update_lights(&gpu_lights)
+        .expect("update_lights failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -347,13 +368,24 @@ fn test_spot_light_cone_falloff_hardware_readback() {
         .expect("draw_mesh_with_lights failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -373,7 +405,12 @@ fn test_spot_light_cone_falloff_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -424,7 +461,9 @@ fn test_animated_light_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: anim light test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     // Upload white albedo texture so lit color directly shows light color
     let white_dds = create_solid_color_rgba8_dds(4, 4, 255, 255, 255, 255);
@@ -433,7 +472,9 @@ fn test_animated_light_hardware_readback() {
         .expect("load white texture failed");
 
     let mesh = create_test_quad(&mut renderer);
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Keyframe 0: Green (0xFF00_FF00)
     // Keyframe 1: Blue  (0xFF00_00FF)
@@ -453,7 +494,9 @@ fn test_animated_light_hardware_readback() {
 
     // Frame 1: at t = 0.0, should be Green
     let gpu_lights_t0 = [light.evaluate_at(0.0)];
-    renderer.update_lights(&gpu_lights_t0).expect("update_lights t0 failed");
+    renderer
+        .update_lights(&gpu_lights_t0)
+        .expect("update_lights t0 failed");
 
     let readback_t0 = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -464,13 +507,24 @@ fn test_animated_light_hardware_readback() {
         .expect("draw t0 failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -490,18 +544,30 @@ fn test_animated_light_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
     renderer.end_frame(false).expect("end_frame t0 failed");
     renderer.wait_for_gpu().expect("wait_for_gpu t0 failed");
 
     let px_t0 = readback_rgba8(&readback_t0, 64, 64, 32, 32);
     println!("Animated Light t=0.0 Readback: {:?}", px_t0);
-    assert!(px_t0[1] > px_t0[2], "Green channel ({}) must exceed blue ({}) at t=0", px_t0[1], px_t0[2]);
+    assert!(
+        px_t0[1] > px_t0[2],
+        "Green channel ({}) must exceed blue ({}) at t=0",
+        px_t0[1],
+        px_t0[2]
+    );
 
     // Frame 2: at t = 1.0, should be Blue
     let gpu_lights_t1 = [light.evaluate_at(1.0)];
-    renderer.update_lights(&gpu_lights_t1).expect("update_lights t1 failed");
+    renderer
+        .update_lights(&gpu_lights_t1)
+        .expect("update_lights t1 failed");
 
     let readback_t1 = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -512,13 +578,24 @@ fn test_animated_light_hardware_readback() {
         .expect("draw t1 failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -538,12 +615,22 @@ fn test_animated_light_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
     renderer.end_frame(false).expect("end_frame t1 failed");
     renderer.wait_for_gpu().expect("wait_for_gpu t1 failed");
 
     let px_t1 = readback_rgba8(&readback_t1, 64, 64, 32, 32);
     println!("Animated Light t=1.0 Readback: {:?}", px_t1);
-    assert!(px_t1[2] > px_t1[1], "Blue channel ({}) must exceed green ({}) at t=1", px_t1[2], px_t1[1]);
+    assert!(
+        px_t1[2] > px_t1[1],
+        "Blue channel ({}) must exceed green ({}) at t=1",
+        px_t1[2],
+        px_t1[1]
+    );
 }

@@ -14,13 +14,15 @@
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
-use crate::camera::{matrix_build_camera_dir, matrix_build_projection, matrix_build_projection_ortho};
+use crate::camera::{
+    matrix_build_camera_dir, matrix_build_projection, matrix_build_projection_ortho,
+};
 use crate::cform::{CformBvh, RaycastOptions};
-use crate::hom::{frustum_planes, ClipFrustum, FrustumVisibility};
-use crate::level::{d3d_light_type, LevelLight};
+use crate::hom::{ClipFrustum, FrustumVisibility, frustum_planes};
+use crate::level::{LevelLight, d3d_light_type};
 use crate::ogf::{
-    matrix_mul_43, matrix_mul_44, matrix_scale, matrix_transform_point,
-    matrix_transform_projected, XRayMatrix, XRAY_IDENTITY_MATRIX,
+    XRAY_IDENTITY_MATRIX, XRayMatrix, matrix_mul_43, matrix_mul_44, matrix_scale,
+    matrix_transform_point, matrix_transform_projected,
 };
 use crate::skinning::matrix_transform_dir;
 
@@ -1340,8 +1342,7 @@ impl ObjectLightTracker {
             entry.test = (entry.test + amount * dt.max(0.0)).clamp(-0.5, 1.0);
             entry.energy = 0.9 * entry.energy + 0.1 * entry.test;
 
-            let intensity =
-                (entry.color_rgb[0] + entry.color_rgb[1] + entry.color_rgb[2]) / 3.0;
+            let intensity = (entry.color_rgb[0] + entry.color_rgb[1] + entry.color_rgb[2]) / 3.0;
             if entry.energy * intensity <= 1e-5 {
                 continue;
             }
@@ -1380,8 +1381,8 @@ impl ObjectLightTracker {
 
         for i in 0..hemi_cube_faces::NUM_FACES {
             let opp = (i + hemi_cube_faces::NUM_FACES / 2) % hemi_cube_faces::NUM_FACES;
-            self.hemi_cube[i] +=
-                hemi_cube_light[i] * (1.0 - cfg.dhemi_light_flow) + cfg.dhemi_light_flow * hemi_cube_light[opp];
+            self.hemi_cube[i] += hemi_cube_light[i] * (1.0 - cfg.dhemi_light_flow)
+                + cfg.dhemi_light_flow * hemi_cube_light[opp];
             self.hemi_cube[i] = self.hemi_cube[i].max(MIN_HEMI);
         }
 
@@ -1404,8 +1405,7 @@ impl ObjectLightTracker {
         self.hemi_smooth = self.hemi_value * l_f + self.hemi_smooth * l_i;
         self.sun_smooth = self.sun_value * l_f + self.sun_smooth * l_i;
         for i in 0..hemi_cube_faces::NUM_FACES {
-            self.hemi_cube_smooth[i] =
-                self.hemi_cube[i] * l_f + self.hemi_cube_smooth[i] * l_i;
+            self.hemi_cube_smooth[i] = self.hemi_cube[i] * l_f + self.hemi_cube_smooth[i] * l_i;
         }
     }
 
@@ -1600,10 +1600,10 @@ pub const DU_CONE_VERTICES: [[f32; 3]; DU_CONE_NUMVERTEX] = [
 
 /// Unit spotlight cone triangle index list (`du_cone_faces`, 32 triangles / 96 indices).
 pub const DU_CONE_INDICES: [u16; DU_CONE_NUMFACES * 3] = [
-    0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 5, 4, 0, 6, 5, 0, 7, 6, 0, 8, 7, 0, 9, 8, 0, 10, 9, 0, 11, 10,
-    0, 12, 11, 0, 13, 12, 0, 14, 13, 0, 15, 14, 0, 16, 15, 0, 1, 16, 17, 1, 2, 17, 2, 3, 17, 3, 4,
-    17, 4, 5, 17, 5, 6, 17, 6, 7, 17, 7, 8, 17, 8, 9, 17, 9, 10, 17, 10, 11, 17, 11, 12, 17, 12,
-    13, 17, 13, 14, 17, 14, 15, 17, 15, 16, 17, 16, 1,
+    0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 5, 4, 0, 6, 5, 0, 7, 6, 0, 8, 7, 0, 9, 8, 0, 10, 9, 0, 11, 10, 0,
+    12, 11, 0, 13, 12, 0, 14, 13, 0, 15, 14, 0, 16, 15, 0, 1, 16, 17, 1, 2, 17, 2, 3, 17, 3, 4, 17,
+    4, 5, 17, 5, 6, 17, 6, 7, 17, 7, 8, 17, 8, 9, 17, 9, 10, 17, 10, 11, 17, 11, 12, 17, 12, 13,
+    17, 13, 14, 17, 14, 15, 17, 15, 16, 17, 16, 1,
 ];
 
 pub const DU_SPHERE_PART_NUMVERTEX: usize = 82;
@@ -1697,26 +1697,26 @@ pub const DU_SPHERE_PART_VERTICES: [[f32; 3]; DU_SPHERE_PART_NUMVERTEX] = [
 
 /// Omnipart frustum-cap triangle indices (`du_sphere_part_faces`, 160 triangles / 480 indices).
 pub const DU_SPHERE_PART_INDICES: [u16; DU_SPHERE_PART_NUMFACES * 3] = [
-    0, 41, 25, 25, 44, 0, 13, 42, 25, 25, 41, 13, 9, 43, 25, 25, 42, 9, 16, 44, 25, 25, 43, 16,
-    5, 45, 26, 26, 47, 5, 14, 46, 26, 26, 45, 14, 9, 42, 26, 26, 46, 9, 13, 47, 26, 26, 42, 13,
-    4, 48, 27, 27, 50, 4, 15, 49, 27, 27, 48, 15, 9, 46, 27, 27, 49, 9, 14, 50, 27, 27, 46, 14,
-    8, 51, 28, 28, 52, 8, 16, 43, 28, 28, 51, 16, 9, 49, 28, 28, 43, 9, 15, 52, 28, 28, 49, 15,
-    1, 53, 29, 29, 56, 1, 17, 54, 29, 29, 53, 17, 10, 55, 29, 29, 54, 10, 19, 56, 29, 29, 55, 19,
-    6, 57, 30, 30, 59, 6, 18, 58, 30, 30, 57, 18, 10, 54, 30, 30, 58, 10, 17, 59, 30, 30, 54, 17,
-    4, 50, 31, 31, 61, 4, 14, 60, 31, 31, 50, 14, 10, 58, 31, 31, 60, 10, 18, 61, 31, 31, 58, 18,
-    5, 62, 32, 32, 45, 5, 19, 55, 32, 32, 62, 19, 10, 60, 32, 32, 55, 10, 14, 45, 32, 32, 60, 14,
-    3, 63, 33, 33, 66, 3, 20, 64, 33, 33, 63, 20, 11, 65, 33, 33, 64, 11, 22, 66, 33, 33, 65, 22,
-    7, 67, 34, 34, 69, 7, 21, 68, 34, 34, 67, 21, 11, 64, 34, 34, 68, 11, 20, 69, 34, 34, 64, 20,
-    4, 61, 35, 35, 71, 4, 18, 70, 35, 35, 61, 18, 11, 68, 35, 35, 70, 11, 21, 71, 35, 35, 68, 21,
-    6, 72, 36, 36, 57, 6, 22, 65, 36, 36, 72, 22, 11, 70, 36, 36, 65, 11, 18, 57, 36, 36, 70, 18,
-    2, 73, 37, 37, 76, 2, 23, 74, 37, 37, 73, 23, 12, 75, 37, 37, 74, 12, 24, 76, 37, 37, 75, 24,
-    8, 52, 38, 38, 78, 8, 15, 77, 38, 38, 52, 15, 12, 74, 38, 38, 77, 12, 23, 78, 38, 38, 74, 23,
-    4, 71, 39, 39, 48, 4, 21, 79, 39, 39, 71, 21, 12, 77, 39, 39, 79, 12, 15, 48, 39, 39, 77, 15,
-    7, 80, 40, 40, 67, 7, 24, 75, 40, 40, 80, 24, 12, 79, 40, 40, 75, 12, 21, 67, 40, 40, 79, 21,
-    41, 0, 81, 0, 44, 81, 13, 41, 81, 44, 16, 81, 5, 47, 81, 47, 13, 81, 51, 8, 81, 16, 51, 81,
-    53, 1, 81, 1, 56, 81, 17, 53, 81, 56, 19, 81, 6, 59, 81, 59, 17, 81, 62, 5, 81, 19, 62, 81,
-    63, 3, 81, 3, 66, 81, 20, 63, 81, 66, 22, 81, 7, 69, 81, 69, 20, 81, 72, 6, 81, 22, 72, 81,
-    73, 2, 81, 2, 76, 81, 23, 73, 81, 76, 24, 81, 8, 78, 81, 78, 23, 81, 80, 7, 81, 24, 80, 81,
+    0, 41, 25, 25, 44, 0, 13, 42, 25, 25, 41, 13, 9, 43, 25, 25, 42, 9, 16, 44, 25, 25, 43, 16, 5,
+    45, 26, 26, 47, 5, 14, 46, 26, 26, 45, 14, 9, 42, 26, 26, 46, 9, 13, 47, 26, 26, 42, 13, 4, 48,
+    27, 27, 50, 4, 15, 49, 27, 27, 48, 15, 9, 46, 27, 27, 49, 9, 14, 50, 27, 27, 46, 14, 8, 51, 28,
+    28, 52, 8, 16, 43, 28, 28, 51, 16, 9, 49, 28, 28, 43, 9, 15, 52, 28, 28, 49, 15, 1, 53, 29, 29,
+    56, 1, 17, 54, 29, 29, 53, 17, 10, 55, 29, 29, 54, 10, 19, 56, 29, 29, 55, 19, 6, 57, 30, 30,
+    59, 6, 18, 58, 30, 30, 57, 18, 10, 54, 30, 30, 58, 10, 17, 59, 30, 30, 54, 17, 4, 50, 31, 31,
+    61, 4, 14, 60, 31, 31, 50, 14, 10, 58, 31, 31, 60, 10, 18, 61, 31, 31, 58, 18, 5, 62, 32, 32,
+    45, 5, 19, 55, 32, 32, 62, 19, 10, 60, 32, 32, 55, 10, 14, 45, 32, 32, 60, 14, 3, 63, 33, 33,
+    66, 3, 20, 64, 33, 33, 63, 20, 11, 65, 33, 33, 64, 11, 22, 66, 33, 33, 65, 22, 7, 67, 34, 34,
+    69, 7, 21, 68, 34, 34, 67, 21, 11, 64, 34, 34, 68, 11, 20, 69, 34, 34, 64, 20, 4, 61, 35, 35,
+    71, 4, 18, 70, 35, 35, 61, 18, 11, 68, 35, 35, 70, 11, 21, 71, 35, 35, 68, 21, 6, 72, 36, 36,
+    57, 6, 22, 65, 36, 36, 72, 22, 11, 70, 36, 36, 65, 11, 18, 57, 36, 36, 70, 18, 2, 73, 37, 37,
+    76, 2, 23, 74, 37, 37, 73, 23, 12, 75, 37, 37, 74, 12, 24, 76, 37, 37, 75, 24, 8, 52, 38, 38,
+    78, 8, 15, 77, 38, 38, 52, 15, 12, 74, 38, 38, 77, 12, 23, 78, 38, 38, 74, 23, 4, 71, 39, 39,
+    48, 4, 21, 79, 39, 39, 71, 21, 12, 77, 39, 39, 79, 12, 15, 48, 39, 39, 77, 15, 7, 80, 40, 40,
+    67, 7, 24, 75, 40, 40, 80, 24, 12, 79, 40, 40, 75, 12, 21, 67, 40, 40, 79, 21, 41, 0, 81, 0,
+    44, 81, 13, 41, 81, 44, 16, 81, 5, 47, 81, 47, 13, 81, 51, 8, 81, 16, 51, 81, 53, 1, 81, 1, 56,
+    81, 17, 53, 81, 56, 19, 81, 6, 59, 81, 59, 17, 81, 62, 5, 81, 19, 62, 81, 63, 3, 81, 3, 66, 81,
+    20, 63, 81, 66, 22, 81, 7, 69, 81, 69, 20, 81, 72, 6, 81, 22, 72, 81, 73, 2, 81, 2, 76, 81, 23,
+    73, 81, 76, 24, 81, 8, 78, 81, 78, 23, 81, 80, 7, 81, 24, 80, 81,
 ];
 
 pub const DU_BOX_NUMVERTEX: usize = 8;
@@ -1820,9 +1820,9 @@ pub const DU_CYLINDER_INDICES: [u16; DU_CYLINDER_NUMFACES * 3] = [
     0, 2, 1, 3, 2, 0, 3, 4, 2, 5, 4, 3, 5, 6, 4, 7, 6, 5, 8, 6, 9, 9, 6, 7, 10, 8, 11, 11, 8, 9,
     12, 10, 13, 13, 10, 11, 14, 12, 15, 12, 13, 15, 16, 14, 17, 17, 14, 15, 18, 16, 19, 19, 16, 17,
     19, 20, 18, 21, 20, 19, 21, 22, 20, 23, 22, 21, 23, 1, 22, 23, 0, 1, 23, 24, 0, 21, 24, 23, 19,
-    24, 21, 17, 24, 19, 15, 24, 17, 13, 24, 15, 11, 24, 13, 9, 24, 11, 7, 24, 9, 5, 24, 7, 3, 24, 5,
-    0, 24, 3, 8, 25, 6, 10, 25, 8, 12, 25, 10, 14, 25, 12, 16, 25, 14, 18, 25, 16, 20, 25, 18, 22,
-    25, 20, 1, 25, 22, 2, 25, 1, 4, 25, 2, 6, 25, 4,
+    24, 21, 17, 24, 19, 15, 24, 17, 13, 24, 15, 11, 24, 13, 9, 24, 11, 7, 24, 9, 5, 24, 7, 3, 24,
+    5, 0, 24, 3, 8, 25, 6, 10, 25, 8, 12, 25, 10, 14, 25, 12, 16, 25, 14, 18, 25, 16, 20, 25, 18,
+    22, 25, 20, 1, 25, 22, 2, 25, 1, 4, 25, 2, 6, 25, 4,
 ];
 
 /// Unit cylinder wireframe line index list (`du_cylinder_lines`, 30 lines / 60 indices).
@@ -1865,11 +1865,7 @@ pub fn build_volumetric_slices_mesh() -> VolumetricSlicesMesh {
 /// Encode scalar material ID for `L_material.w` matching `CRender::apply_lmaterial` (`r4.h:295`).
 #[inline]
 pub fn encode_hemi_material_id(mtl: f32) -> f32 {
-    if mtl < 5.0 {
-        (mtl + 0.5) / 4.0
-    } else {
-        mtl
-    }
+    if mtl < 5.0 { (mtl + 0.5) / 4.0 } else { mtl }
 }
 
 /// GPU constant payload matching `R_hemi` (`R_Backend_hemi.cpp`, `r4.h:291-301`).
@@ -2083,7 +2079,8 @@ pub fn compute_volumetric_spot_params(
     ];
 
     let (num_slices, quality_normalized) = if vol_cfg.ssfx_volumetric[0] <= 0.0 {
-        let slices = ((VOLUMETRIC_SLICES as f32 * vol_cfg.volumetric_quality) as i32).max(10) as u32;
+        let slices =
+            ((VOLUMETRIC_SLICES as f32 * vol_cfg.volumetric_quality) as i32).max(10) as u32;
         let q = (slices as f32 / VOLUMETRIC_SLICES as f32).max(1e-4);
         let scale = (vol_cfg.volumetric_intensity / q) * lod;
         clr[0] *= scale;
@@ -2170,21 +2167,14 @@ impl CrngLcg {
     /// Generate pseudo-random integer in `[0, 32767]` (`CRandom::randI`).
     #[inline]
     pub fn rand_i(&mut self) -> i32 {
-        self.holdrand = self
-            .holdrand
-            .wrapping_mul(214_013)
-            .wrapping_add(2_531_011);
+        self.holdrand = self.holdrand.wrapping_mul(214_013).wrapping_add(2_531_011);
         (self.holdrand >> 16) & 0x7fff
     }
 
     /// Generate pseudo-random integer in `[0, max)` (`CRandom::randI(max)`).
     #[inline]
     pub fn rand_i_max(&mut self, max: i32) -> i32 {
-        if max <= 0 {
-            0
-        } else {
-            self.rand_i() % max
-        }
+        if max <= 0 { 0 } else { self.rand_i() % max }
     }
 
     /// Generate pseudo-random integer in `[min, max)` (`CRandom::randI(min, max)`).
@@ -2455,8 +2445,14 @@ pub const LIGHT_SLEEP_FRAMES_DEFAULT: u32 = 10;
 #[inline]
 pub fn compute_light_vis_safe_area(viewport_near: f32, fov_deg: f32, aspect: f32) -> f32 {
     let vp = viewport_near.max(0.0);
-    let a0 = (fov_deg * aspect * 0.5).to_radians().abs().min(std::f32::consts::FRAC_PI_2 - 1e-4);
-    let a1 = (fov_deg * 0.5).to_radians().abs().min(std::f32::consts::FRAC_PI_2 - 1e-4);
+    let a0 = (fov_deg * aspect * 0.5)
+        .to_radians()
+        .abs()
+        .min(std::f32::consts::FRAC_PI_2 - 1e-4);
+    let a1 = (fov_deg * 0.5)
+        .to_radians()
+        .abs()
+        .min(std::f32::consts::FRAC_PI_2 - 1e-4);
     let x0 = vp / a0.cos().max(1e-4);
     let x1 = vp / a1.cos().max(1e-4);
     let c = (x0 * x0 + x1 * x1).sqrt();
@@ -2572,7 +2568,13 @@ impl LightVisState {
     }
 
     /// Consume GPU occlusion query fragment count matching `light::vis_update` (`light_vis.cpp:67-90`).
-    pub fn finish_pending(&mut self, frame: u32, fragments: u64, rng: &mut CrngLcg, cfg: &LightVisConfig) -> bool {
+    pub fn finish_pending(
+        &mut self,
+        frame: u32,
+        fragments: u64,
+        rng: &mut CrngLcg,
+        cfg: &LightVisConfig,
+    ) -> bool {
         if !self.pending {
             return self.visible;
         }
@@ -2825,11 +2827,7 @@ pub fn compute_sun_light_rig(
         camera_pos[2] - orig_dir[2] * cfg.distance,
     ];
 
-    let mut adapt_raw = [
-        sun_dir[0],
-        sun_dir[1] + SUN_ADAPTED_DOWN_Y,
-        sun_dir[2],
-    ];
+    let mut adapt_raw = [sun_dir[0], sun_dir[1] + SUN_ADAPTED_DOWN_Y, sun_dir[2]];
     let mut counter = 0usize;
     while dot3(adapt_raw, adapt_raw).sqrt() < 0.001 && counter < 10 {
         adapt_raw[0] += sun_dir[0];
@@ -2934,9 +2932,9 @@ pub fn generate_jitter_cell(elem_count: usize, rng: &mut CrngLcg) -> Vec<u32> {
     while samples.len() < needed {
         attempts += 1;
         let candidate = [rng.rand_i_max(256), rng.rand_i_max(256)];
-        let valid = samples.iter().all(|s| {
-            (candidate[0] - s[0]).abs() + (candidate[1] - s[1]).abs() >= 32
-        });
+        let valid = samples
+            .iter()
+            .all(|s| (candidate[0] - s[0]).abs() + (candidate[1] - s[1]).abs() >= 32);
         if valid || attempts >= max_attempts {
             samples.push(candidate);
         }
@@ -2997,9 +2995,7 @@ pub fn generate_hdao_jitter_texture(ps_r_ssao: u32, rng: &mut CrngLcg) -> Vec<[f
 /// Quantize an X/Y normal component in `[-1, 1]` to `0..=255` (`fpack` in `r4_rendertarget.cpp:263-268`).
 #[inline]
 pub fn fpack_normal_coord(v: f32) -> u8 {
-    (((v + 1.0) * 0.5) * 255.0 + 0.5)
-        .floor()
-        .clamp(0.0, 255.0) as u8
+    (((v + 1.0) * 0.5) * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8
 }
 
 /// Quantize a Z normal component (`|z|`) in `[0, 1]` to `0..=255` (`fpackZ` in `r4_rendertarget.cpp:270-275`).
@@ -3547,28 +3543,31 @@ fn generate_void_and_cluster_ranks<const N: usize>(seed: u32, sigma: f32) -> Vec
     let mut row_min_zero = vec![(i64::MAX, u16::MAX); N];
     let mut row_max_one = vec![(i64::MIN, u16::MAX); N];
 
-    let recompute_row =
-        |r: usize, pat: &[bool], energy: &[i64], min_z: &mut [(i64, u16)], max_o: &mut [(i64, u16)]| {
-            let base = r * N;
-            let mut best_z_e = i64::MAX;
-            let mut best_z_c = u16::MAX;
-            let mut best_o_e = i64::MIN;
-            let mut best_o_c = u16::MAX;
-            for c in 0..N {
-                let e = energy[base + c];
-                if pat[base + c] {
-                    if e > best_o_e {
-                        best_o_e = e;
-                        best_o_c = c as u16;
-                    }
-                } else if e < best_z_e {
-                    best_z_e = e;
-                    best_z_c = c as u16;
+    let recompute_row = |r: usize,
+                         pat: &[bool],
+                         energy: &[i64],
+                         min_z: &mut [(i64, u16)],
+                         max_o: &mut [(i64, u16)]| {
+        let base = r * N;
+        let mut best_z_e = i64::MAX;
+        let mut best_z_c = u16::MAX;
+        let mut best_o_e = i64::MIN;
+        let mut best_o_c = u16::MAX;
+        for c in 0..N {
+            let e = energy[base + c];
+            if pat[base + c] {
+                if e > best_o_e {
+                    best_o_e = e;
+                    best_o_c = c as u16;
                 }
+            } else if e < best_z_e {
+                best_z_e = e;
+                best_z_c = c as u16;
             }
-            min_z[r] = (best_z_e, best_z_c);
-            max_o[r] = (best_o_e, best_o_c);
-        };
+        }
+        min_z[r] = (best_z_e, best_z_c);
+        max_o[r] = (best_o_e, best_o_c);
+    };
 
     let add_kernel_at = |idx: usize, sign: i64, energy: &mut [i64]| {
         let cx = (idx % N) as isize;
@@ -3742,8 +3741,7 @@ pub fn generate_ssfx_blue_noise_rgba8(seed: u32) -> Vec<[u8; 4]> {
 
 /// Generate a tileable `16x16` (`256` entries) 2D blue noise jitter offset LUT in `[0.0, 1.0)^2`.
 pub fn generate_blue_noise_offset_table_16x16(seed: u32) -> Vec<[f32; 2]> {
-    let x_ranks =
-        generate_void_and_cluster_ranks::<SSFX_BLUE_NOISE_OFFSET_TABLE_SIZE>(seed, 1.5);
+    let x_ranks = generate_void_and_cluster_ranks::<SSFX_BLUE_NOISE_OFFSET_TABLE_SIZE>(seed, 1.5);
     let y_ranks = generate_void_and_cluster_ranks::<SSFX_BLUE_NOISE_OFFSET_TABLE_SIZE>(
         seed.wrapping_add(101),
         1.5,
@@ -3885,7 +3883,11 @@ mod tests {
         };
         let faces = point.expand_omnipart_faces();
         assert_eq!(faces.len(), 6);
-        assert!(faces.iter().all(|f| f.light.light_type == RenderLightType::Omnipart));
+        assert!(
+            faces
+                .iter()
+                .all(|f| f.light.light_type == RenderLightType::Omnipart)
+        );
 
         let (g_start, g_end) = compute_r_ssa_glod_bounds(1920, 1080, 67.5, 0.75, 256.0, 64.0);
         assert!(g_start > g_end);
@@ -3966,7 +3968,9 @@ mod tests {
         );
 
         assert!((tracker.hemi_value - cfg.dhemi_sky_scale).abs() > 1e-4);
-        assert!(tracker.hemi_cube[hemi_cube_faces::POS_X] > tracker.hemi_cube[hemi_cube_faces::NEG_X]);
+        assert!(
+            tracker.hemi_cube[hemi_cube_faces::POS_X] > tracker.hemi_cube[hemi_cube_faces::NEG_X]
+        );
         assert!(tracker.luminosity() > 0.1);
         assert!(tracker.tracked_lights[0].energy > 0.5);
     }
@@ -3975,7 +3979,11 @@ mod tests {
     fn canonical_volume_meshes_hemi_gpu_params_and_volumetric_spot() {
         assert_eq!(DU_SPHERE_VERTICES.len(), DU_SPHERE_NUMVERTEX);
         assert_eq!(DU_SPHERE_INDICES.len(), DU_SPHERE_NUMFACES * 3);
-        assert!(DU_SPHERE_INDICES.iter().all(|&i| (i as usize) < DU_SPHERE_NUMVERTEX));
+        assert!(
+            DU_SPHERE_INDICES
+                .iter()
+                .all(|&i| (i as usize) < DU_SPHERE_NUMVERTEX)
+        );
         for &v in &DU_SPHERE_VERTICES {
             let norm = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             assert!((norm - 1.0).abs() < 1e-3);
@@ -3983,21 +3991,38 @@ mod tests {
 
         assert_eq!(DU_CONE_VERTICES.len(), DU_CONE_NUMVERTEX);
         assert_eq!(DU_CONE_INDICES.len(), DU_CONE_NUMFACES * 3);
-        assert!(DU_CONE_INDICES.iter().all(|&i| (i as usize) < DU_CONE_NUMVERTEX));
+        assert!(
+            DU_CONE_INDICES
+                .iter()
+                .all(|&i| (i as usize) < DU_CONE_NUMVERTEX)
+        );
 
         assert_eq!(DU_SPHERE_PART_VERTICES.len(), DU_SPHERE_PART_NUMVERTEX);
         assert_eq!(DU_SPHERE_PART_INDICES.len(), DU_SPHERE_PART_NUMFACES * 3);
-        assert!(DU_SPHERE_PART_INDICES.iter().all(|&i| (i as usize) < DU_SPHERE_PART_NUMVERTEX));
+        assert!(
+            DU_SPHERE_PART_INDICES
+                .iter()
+                .all(|&i| (i as usize) < DU_SPHERE_PART_NUMVERTEX)
+        );
 
         assert_eq!(DU_BOX_VERTICES.len(), DU_BOX_NUMVERTEX);
         assert_eq!(DU_BOX_INDICES.len(), DU_BOX_NUMFACES * 3);
-        assert!(DU_BOX_INDICES.iter().all(|&i| (i as usize) < DU_BOX_NUMVERTEX));
+        assert!(
+            DU_BOX_INDICES
+                .iter()
+                .all(|&i| (i as usize) < DU_BOX_NUMVERTEX)
+        );
         assert_eq!(DU_BOX_VERTICES2.len(), DU_BOX_NUMVERTEX2);
 
         let slices = build_volumetric_slices_mesh();
         assert_eq!(slices.vertices.len(), VOLUMETRIC_SLICES * 4);
         assert_eq!(slices.indices.len(), VOLUMETRIC_SLICES * 6);
-        assert!(slices.indices.iter().all(|&i| (i as usize) < slices.vertices.len()));
+        assert!(
+            slices
+                .indices
+                .iter()
+                .all(|&i| (i as usize) < slices.vertices.len())
+        );
         assert_eq!(slices.vertices[0], [0.0, 0.0, 0.0]);
         assert!((slices.vertices[slices.vertices.len() - 1][2] - 1.0).abs() < 1e-4);
 
@@ -4054,24 +4079,42 @@ mod tests {
         assert_eq!(v_params.vertex_count, 400);
         assert_eq!(v_params.primitive_count, 200);
         assert_eq!(v_params.quality_normalized, 1.0);
-        assert!(v_params
-            .frustum_clip_planes
-            .iter()
-            .flatten()
-            .all(|x| x.is_finite()));
+        assert!(
+            v_params
+                .frustum_clip_planes
+                .iter()
+                .flatten()
+                .all(|x| x.is_finite())
+        );
 
         // A world point inside the spotlight cone maps to clip coordinates where every
         // transformed clip plane evaluates non-negative.
         let pt_world = [0.0f32, 2.0, 3.0];
         let pt_clip = [
-            pt_world[0] * full[0][0] + pt_world[1] * full[1][0] + pt_world[2] * full[2][0] + full[3][0],
-            pt_world[0] * full[0][1] + pt_world[1] * full[1][1] + pt_world[2] * full[2][1] + full[3][1],
-            pt_world[0] * full[0][2] + pt_world[1] * full[1][2] + pt_world[2] * full[2][2] + full[3][2],
-            pt_world[0] * full[0][3] + pt_world[1] * full[1][3] + pt_world[2] * full[2][3] + full[3][3],
+            pt_world[0] * full[0][0]
+                + pt_world[1] * full[1][0]
+                + pt_world[2] * full[2][0]
+                + full[3][0],
+            pt_world[0] * full[0][1]
+                + pt_world[1] * full[1][1]
+                + pt_world[2] * full[2][1]
+                + full[3][1],
+            pt_world[0] * full[0][2]
+                + pt_world[1] * full[1][2]
+                + pt_world[2] * full[2][2]
+                + full[3][2],
+            pt_world[0] * full[0][3]
+                + pt_world[1] * full[1][3]
+                + pt_world[2] * full[2][3]
+                + full[3][3],
         ];
         for cp in &v_params.frustum_clip_planes {
-            let signed = pt_clip[0] * cp[0] + pt_clip[1] * cp[1] + pt_clip[2] * cp[2] + pt_clip[3] * cp[3];
-            assert!(signed >= -1e-4, "expected interior clip point >= 0, got {signed}");
+            let signed =
+                pt_clip[0] * cp[0] + pt_clip[1] * cp[1] + pt_clip[2] * cp[2] + pt_clip[3] * cp[3];
+            assert!(
+                signed >= -1e-4,
+                "expected interior clip point >= 0, got {signed}"
+            );
         }
 
         let ssfx_cfg = VolumetricLightConfig::default();
@@ -4187,10 +4230,38 @@ mod tests {
         assert_eq!(pt_svp.sss_id, -1);
 
         let mut pkg = vec![
-            (1u32, LightPackageOrderKey { pending: true, query_order: 2, range: 50.0 }),
-            (2u32, LightPackageOrderKey { pending: false, query_order: 0, range: 5.0 }),
-            (3u32, LightPackageOrderKey { pending: false, query_order: 0, range: 20.0 }),
-            (4u32, LightPackageOrderKey { pending: true, query_order: 10, range: 1.0 }),
+            (
+                1u32,
+                LightPackageOrderKey {
+                    pending: true,
+                    query_order: 2,
+                    range: 50.0,
+                },
+            ),
+            (
+                2u32,
+                LightPackageOrderKey {
+                    pending: false,
+                    query_order: 0,
+                    range: 5.0,
+                },
+            ),
+            (
+                3u32,
+                LightPackageOrderKey {
+                    pending: false,
+                    query_order: 0,
+                    range: 20.0,
+                },
+            ),
+            (
+                4u32,
+                LightPackageOrderKey {
+                    pending: true,
+                    query_order: 10,
+                    range: 1.0,
+                },
+            ),
         ];
         sort_light_package_by_key(&mut pkg, |entry| entry.1);
         let ordered_ids: Vec<u32> = pkg.into_iter().map(|e| e.0).collect();
@@ -4244,7 +4315,11 @@ mod tests {
         assert!(!photons.is_empty() && photons.len() <= 8);
         let sum_e: f32 = photons.iter().map(|p| p.energy).sum();
         assert!((sum_e - gi_cfg.refl).abs() < 1e-4);
-        assert!(photons.iter().all(|p| (p.position[2] - 5.0).abs() < 1e-3 && p.direction[2] < 0.0));
+        assert!(
+            photons
+                .iter()
+                .all(|p| (p.position[2] - 5.0).abs() < 1e-3 && p.direction[2] < 0.0)
+        );
 
         let reflected = build_reflected_lights(&gi_spot, &photons, &gi_cfg);
         assert!(!reflected.is_empty());
@@ -4259,7 +4334,9 @@ mod tests {
             &GlossConfig::default(),
         );
         assert_eq!(ref_consts.direction_view[3], 0.0);
-        assert!((ref_consts.dynamic_pos[3] - 1.0 / (reflected[0].light.range.powi(2))).abs() < 1e-6);
+        assert!(
+            (ref_consts.dynamic_pos[3] - 1.0 / (reflected[0].light.range.powi(2))).abs() < 1e-6
+        );
 
         // LightVisState + compute_light_vis_safe_area + SmapVisSolver + GrassShadowConfig
         let safe_area = compute_light_vis_safe_area(0.2, 67.5, 9.0 / 16.0);
@@ -4272,17 +4349,38 @@ mod tests {
         let mut vis_rng = CrngLcg::new(77);
         let mut vis = LightVisState::default();
         assert_eq!(
-            vis.prepare(1, &gi_spot, [0.0, 0.0, 0.0], safe_area, &vis_cfg, &mut vis_rng),
+            vis.prepare(
+                1,
+                &gi_spot,
+                [0.0, 0.0, 0.0],
+                safe_area,
+                &vis_cfg,
+                &mut vis_rng
+            ),
             Some(LightVisDecision::SkipOcclusionTest)
         );
         // Far frame while sleeping returns None
         assert_eq!(
-            vis.prepare(1, &gi_spot, [0.0, 0.0, 50.0], safe_area, &vis_cfg, &mut vis_rng),
+            vis.prepare(
+                1,
+                &gi_spot,
+                [0.0, 0.0, 50.0],
+                safe_area,
+                &vis_cfg,
+                &mut vis_rng
+            ),
             None
         );
         let next_f = vis.frame2test;
         assert_eq!(
-            vis.prepare(next_f, &gi_spot, [0.0, 0.0, 50.0], safe_area, &vis_cfg, &mut vis_rng),
+            vis.prepare(
+                next_f,
+                &gi_spot,
+                [0.0, 0.0, 50.0],
+                safe_area,
+                &vis_cfg,
+                &mut vis_rng
+            ),
             Some(LightVisDecision::IssueOcclusionQuery {
                 stencil_test: true,
                 volumetric_spot: false,
@@ -4291,7 +4389,14 @@ mod tests {
         assert!(!vis.finish_pending(next_f + 1, 2, &mut vis_rng, &vis_cfg));
         assert_eq!(vis.frame2test, next_f + 2);
         assert_eq!(
-            vis.prepare(next_f + 2, &gi_spot, [0.0, 0.0, 50.0], safe_area, &vis_cfg, &mut vis_rng),
+            vis.prepare(
+                next_f + 2,
+                &gi_spot,
+                [0.0, 0.0, 50.0],
+                safe_area,
+                &vis_cfg,
+                &mut vis_rng
+            ),
             Some(LightVisDecision::IssueOcclusionQuery {
                 stencil_test: true,
                 volumetric_spot: false,
@@ -4324,21 +4429,29 @@ mod tests {
             ..DynamicLight::default()
         };
         let mut gs_cfg = GrassShadowConfig::default();
-        assert!(!check_grass_shadow_light(&gs_light, 10.0, &frustum, &gs_cfg));
+        assert!(!check_grass_shadow_light(
+            &gs_light, 10.0, &frustum, &gs_cfg
+        ));
         gs_cfg.quality_level = 3.0;
         gs_cfg.rs_grass_shadow = true;
         assert!(check_grass_shadow_light(&gs_light, 10.0, &frustum, &gs_cfg));
-        assert!(!check_grass_shadow_light(&gs_light, 35.0, &frustum, &gs_cfg));
+        assert!(!check_grass_shadow_light(
+            &gs_light, 35.0, &frustum, &gs_cfg
+        ));
 
         assert_eq!(DU_CYLINDER_VERTICES.len(), DU_CYLINDER_NUMVERTEX);
         assert_eq!(DU_CYLINDER_INDICES.len(), DU_CYLINDER_NUMFACES * 3);
         assert_eq!(DU_CYLINDER_LINES.len(), DU_CYLINDER_NUMLINES * 2);
-        assert!(DU_CYLINDER_INDICES
-            .iter()
-            .all(|&i| (i as usize) < DU_CYLINDER_NUMVERTEX));
-        assert!(DU_CYLINDER_LINES
-            .iter()
-            .all(|&i| (i as usize) < DU_CYLINDER_NUMVERTEX));
+        assert!(
+            DU_CYLINDER_INDICES
+                .iter()
+                .all(|&i| (i as usize) < DU_CYLINDER_NUMVERTEX)
+        );
+        assert!(
+            DU_CYLINDER_LINES
+                .iter()
+                .all(|&i| (i as usize) < DU_CYLINDER_NUMVERTEX)
+        );
 
         let rig_cfg = SunLightRigConfig {
             lumscale: 1.5,
@@ -4364,8 +4477,14 @@ mod tests {
             false,
             &rig_cfg,
         );
-        assert_eq!(rig_dynamic.sun_adapted.direction, rig_dynamic.sun_original.direction);
-        assert_eq!(rig_dynamic.sun_adapted.position, rig_dynamic.sun_original.position);
+        assert_eq!(
+            rig_dynamic.sun_adapted.direction,
+            rig_dynamic.sun_original.direction
+        );
+        assert_eq!(
+            rig_dynamic.sun_adapted.position,
+            rig_dynamic.sun_original.position
+        );
 
         let f_near = ssfx_volumetric_distance_fade(15.0, [1.0, 0.8, 3.0, 1.0]);
         assert!(f_near.active && (f_near.intensity - 0.8).abs() < 1e-6);
@@ -4382,18 +4501,20 @@ mod tests {
         let rect = SmapRect::setup([0, 0], xf.size);
         let inv_cam = matrix_invert_44(&cam_view).unwrap();
         let inv_full = matrix_invert_44(&full).unwrap();
-        assert!(compute_volumetric_spot_params_with_fade(
-            &vol_spot,
-            &xf,
-            rect,
-            [0.0, 0.0, -5.0],
-            125.0,
-            &cam_view,
-            &inv_cam,
-            &inv_full,
-            &VolumetricLightConfig::default(),
-        )
-        .is_none());
+        assert!(
+            compute_volumetric_spot_params_with_fade(
+                &vol_spot,
+                &xf,
+                rect,
+                [0.0, 0.0, -5.0],
+                125.0,
+                &cam_view,
+                &inv_cam,
+                &inv_full,
+                &VolumetricLightConfig::default(),
+            )
+            .is_none()
+        );
         let active_vol = compute_volumetric_spot_params_with_fade(
             &vol_spot,
             &xf,
@@ -4425,7 +4546,10 @@ mod tests {
 
         // BRDF LUT dimensions and corner pin
         let lut = build_brdf_material_lut();
-        assert_eq!(lut.len(), TEX_MATERIAL_LDOTN * TEX_MATERIAL_LDOTH * TEX_MATERIAL_COUNT);
+        assert_eq!(
+            lut.len(),
+            TEX_MATERIAL_LDOTN * TEX_MATERIAL_LDOTH * TEX_MATERIAL_COUNT
+        );
         let corner = lut[(TEX_MATERIAL_LDOTH - 1) * TEX_MATERIAL_LDOTN + (TEX_MATERIAL_LDOTN - 1)];
         assert_eq!(corner, 0xFFFF);
 
@@ -4435,10 +4559,17 @@ mod tests {
         assert_eq!(cell.len(), 4);
         let jitter = generate_jitter_textures(&mut rng);
         assert_eq!(jitter.len(), 4);
-        assert!(jitter.iter().all(|t| t.len() == (TEX_JITTER_SIZE * TEX_JITTER_SIZE) as usize));
+        assert!(
+            jitter
+                .iter()
+                .all(|t| t.len() == (TEX_JITTER_SIZE * TEX_JITTER_SIZE) as usize)
+        );
         let hdao = generate_hdao_jitter_texture(3, &mut rng);
         assert_eq!(hdao.len(), (TEX_JITTER_SIZE * TEX_JITTER_SIZE) as usize);
-        assert!(hdao.iter().all(|p| ((p[0] * p[0] + p[1] * p[1]) - 1.0).abs() < 1e-4));
+        assert!(
+            hdao.iter()
+                .all(|p| ((p[0] * p[0] + p[1] * p[1]) - 1.0).abs() < 1e-4)
+        );
 
         // Normal pack/unpack accuracy
         let packed = vpack_normal([0.0, 1.0, 0.0]);
@@ -4457,8 +4588,20 @@ mod tests {
 
         assert!(need_to_render_sunshafts(true, 1, 0.25));
         assert!(!need_to_render_sunshafts(true, 0, 0.25));
-        assert!(use_minmax_sm_this_frame(MinMaxSmMode::AutoDetect, 1920, 1080, 1_000_000, true));
-        assert!(!use_minmax_sm_this_frame(MinMaxSmMode::AutoDetect, 800, 600, 1_000_000, true));
+        assert!(use_minmax_sm_this_frame(
+            MinMaxSmMode::AutoDetect,
+            1920,
+            1080,
+            1_000_000,
+            true
+        ));
+        assert!(!use_minmax_sm_this_frame(
+            MinMaxSmMode::AutoDetect,
+            800,
+            600,
+            1_000_000,
+            true
+        ));
     }
 
     #[test]
@@ -4500,8 +4643,7 @@ mod tests {
                 < 1e-6
         );
         assert!(
-            (henyey_greenstein_phase_to_light([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], 0.72) - fwd)
-                .abs()
+            (henyey_greenstein_phase_to_light([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], 0.72) - fwd).abs()
                 < 1e-6
         );
 
@@ -4657,9 +4799,11 @@ mod tests {
         // 16x16 2D blue noise offset table
         let offsets = generate_blue_noise_offset_table_16x16(13);
         assert_eq!(offsets.len(), 256);
-        assert!(offsets
-            .iter()
-            .all(|o| (0.0..1.0).contains(&o[0]) && (0.0..1.0).contains(&o[1])));
+        assert!(
+            offsets
+                .iter()
+                .all(|o| (0.0..1.0).contains(&o[0]) && (0.0..1.0).contains(&o[1]))
+        );
 
         // Spatial/temporal helpers & 16-frame table
         let j0 = blue_noise_jitter_at_pixel(&bn, 129, 65, 0);

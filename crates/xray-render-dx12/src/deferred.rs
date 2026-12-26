@@ -6,11 +6,11 @@
 
 use std::mem::ManuallyDrop;
 use std::path::Path;
-use windows::core::{Error, Result as WinResult, HRESULT};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::bindless::{BindlessIndexAllocator, DescriptorIndex};
 use crate::graph::{CompiledSchedule, RenderGraph, ResourceHandle, ResourceState};
@@ -64,11 +64,16 @@ impl DeferredPipeline {
 
     /// Build the complete Render Graph for a frame containing GBuffer, Lighting, and Presentation passes.
     pub fn build_graph(&self, graph: &mut RenderGraph) -> (GBufferResources, CompiledSchedule) {
-        let albedo = graph.create_resource("GBuffer_Albedo", ResourceState::Common, true);
-        let normal = graph.create_resource("GBuffer_Normal", ResourceState::Common, true);
-        let material = graph.create_resource("GBuffer_Material", ResourceState::Common, true);
-        let depth = graph.create_resource("GBuffer_Depth", ResourceState::Common, true);
-        let hdr_output = graph.create_resource("HDR_Accumulation", ResourceState::Common, true);
+        let albedo =
+            graph.create_resource("GBuffer_Albedo", ResourceState::PixelShaderResource, true);
+        let normal =
+            graph.create_resource("GBuffer_Normal", ResourceState::PixelShaderResource, true);
+        let material =
+            graph.create_resource("GBuffer_Material", ResourceState::PixelShaderResource, true);
+        let depth =
+            graph.create_resource("GBuffer_Depth", ResourceState::PixelShaderResource, true);
+        let hdr_output =
+            graph.create_resource("HDR_Accumulation", ResourceState::PixelShaderResource, true);
         let backbuffer = graph.create_resource("BackBuffer", ResourceState::Present, false);
 
         let resources = GBufferResources {
@@ -88,14 +93,14 @@ impl DeferredPipeline {
             .write(material, ResourceState::RenderTarget)
             .write(depth, ResourceState::DepthWrite);
 
-        // Pass 2: Deferred Lighting Compute Pass (Reads GBuffer textures & Depth via SM 6.6 bindless, writes HDR UAV)
+        // Pass 2: Deferred pixel combine pass reads the GBuffer SRVs and writes the HDR render target.
         graph
-            .add_pass("Deferred_Lighting_Compute")
-            .read(albedo, ResourceState::NonPixelShaderResource)
-            .read(normal, ResourceState::NonPixelShaderResource)
-            .read(material, ResourceState::NonPixelShaderResource)
-            .read(depth, ResourceState::NonPixelShaderResource)
-            .write(hdr_output, ResourceState::UnorderedAccess);
+            .add_pass("Deferred_Combine_Pixel")
+            .read(albedo, ResourceState::PixelShaderResource)
+            .read(normal, ResourceState::PixelShaderResource)
+            .read(material, ResourceState::PixelShaderResource)
+            .read(depth, ResourceState::PixelShaderResource)
+            .write(hdr_output, ResourceState::RenderTarget);
 
         // Pass 3: Tonemapping and Post-Processing (Reads HDR UAV, writes to BackBuffer)
         graph
@@ -133,8 +138,7 @@ impl DeferredPipeline {
             .compile(&req_ps)
             .map_err(|e| format!("GBuffer PS error: {:?}", e))?;
 
-        let req_cs =
-            ShaderCompileRequest::new(&lighting_hlsl, "cs_main", ShaderTarget::Compute6_6);
+        let req_cs = ShaderCompileRequest::new(&lighting_hlsl, "cs_main", ShaderTarget::Compute6_6);
         let cs_bc = compiler
             .compile(&req_cs)
             .map_err(|e| format!("Deferred Lighting CS error: {:?}", e))?;
@@ -258,21 +262,22 @@ impl GBufferTargets {
             ..Default::default()
         };
 
-        let make_tex_desc = |format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS| D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: width as u64,
-            Height: height,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-            Flags: flags,
-            Alignment: 0,
-        };
+        let make_tex_desc =
+            |format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS| D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: width as u64,
+                Height: height,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+                Flags: flags,
+                Alignment: 0,
+            };
 
         let clear_val_rtv = D3D12_CLEAR_VALUE {
             Format: DXGI_FORMAT_R8G8B8A8_UNORM,
@@ -372,10 +377,10 @@ impl GBufferTargets {
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
             NodeMask: 0,
         };
-        let rtv_heap: ID3D12DescriptorHeap = unsafe { device.CreateDescriptorHeap(&rtv_heap_desc)? };
-        let rtv_descriptor_size = unsafe {
-            device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV)
-        };
+        let rtv_heap: ID3D12DescriptorHeap =
+            unsafe { device.CreateDescriptorHeap(&rtv_heap_desc)? };
+        let rtv_descriptor_size =
+            unsafe { device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV) };
 
         let rtv_start = unsafe { rtv_heap.GetCPUDescriptorHandleForHeapStart() };
         for (i, res) in [&albedo, &normal, &material, &hdr_accumulation]
@@ -397,7 +402,8 @@ impl GBufferTargets {
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
             NodeMask: 0,
         };
-        let dsv_heap: ID3D12DescriptorHeap = unsafe { device.CreateDescriptorHeap(&dsv_heap_desc)? };
+        let dsv_heap: ID3D12DescriptorHeap =
+            unsafe { device.CreateDescriptorHeap(&dsv_heap_desc)? };
         let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
             Format: DXGI_FORMAT_D32_FLOAT,
             ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2D,
@@ -559,14 +565,34 @@ impl GBufferTargets {
         }
     }
 
-    pub(crate) fn copy_scene_depth(&self, cmd: &ID3D12GraphicsCommandList, destination: &ID3D12Resource) {
+    pub(crate) fn copy_scene_depth(
+        &self,
+        cmd: &ID3D12GraphicsCommandList,
+        destination: &ID3D12Resource,
+    ) {
         let to_copy = [
-            transition_barrier(&self.depth, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE),
-            transition_barrier(destination, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_DEST),
+            transition_barrier(
+                &self.depth,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+            ),
+            transition_barrier(
+                destination,
+                D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+            ),
         ];
         let from_copy = [
-            transition_barrier(&self.depth, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-            transition_barrier(destination, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+            transition_barrier(
+                &self.depth,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            ),
+            transition_barrier(
+                destination,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            ),
         ];
         unsafe {
             cmd.ResourceBarrier(&to_copy);
@@ -635,14 +661,23 @@ impl GBufferSurface {
     pub(crate) fn root_constants(self) -> [u32; 8] {
         let mut constants = [u32::MAX; 8];
         match self {
-            Self::Opaque => {},
+            Self::Opaque => {}
             Self::AlphaTest(reference) => constants[6] = u32::from(reference),
-            Self::Terrain { mask, layers, detail_scale } => {
+            Self::Terrain {
+                mask,
+                layers,
+                detail_scale,
+            } => {
                 constants[0] = mask.0;
-                constants[1..5].copy_from_slice(&layers.map(|layer| layer.map_or(u32::MAX, |index| index.0)));
+                constants[1..5]
+                    .copy_from_slice(&layers.map(|layer| layer.map_or(u32::MAX, |index| index.0)));
                 constants[5] = detail_scale.to_bits();
             }
-            Self::Hud { alpha_ref, packed_bump, material_id } => {
+            Self::Hud {
+                alpha_ref,
+                packed_bump,
+                material_id,
+            } => {
                 constants[5] = material_id.to_bits();
                 constants[6] = alpha_ref.map_or(u32::MAX, u32::from);
                 constants[7] = u32::from(packed_bump);
@@ -741,10 +776,15 @@ impl GBufferMeshPipeline {
         let mut forward = camera;
         forward.Anonymous.Descriptor.ShaderRegister = 3;
         forward.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        let cube_range = D3D12_DESCRIPTOR_RANGE { RegisterSpace: 2, ..range };
+        let cube_range = D3D12_DESCRIPTOR_RANGE {
+            RegisterSpace: 2,
+            ..range
+        };
         let mut cubes = textures;
         cubes.Anonymous.DescriptorTable.pDescriptorRanges = &cube_range;
-        let parameters = [camera, textures, push, transforms, lights, surface, forward, cubes];
+        let parameters = [
+            camera, textures, push, transforms, lights, surface, forward, cubes,
+        ];
 
         let sampler = D3D12_STATIC_SAMPLER_DESC {
             Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
@@ -760,13 +800,16 @@ impl GBufferMeshPipeline {
             ..Default::default()
         };
 
-        let samplers = [sampler, D3D12_STATIC_SAMPLER_DESC {
-            AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-            AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-            AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-            ShaderRegister: 1,
-            ..sampler
-        }];
+        let samplers = [
+            sampler,
+            D3D12_STATIC_SAMPLER_DESC {
+                AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                ShaderRegister: 1,
+                ..sampler
+            },
+        ];
         let root_desc = D3D12_ROOT_SIGNATURE_DESC {
             NumParameters: parameters.len() as u32,
             pParameters: parameters.as_ptr(),
@@ -894,12 +937,22 @@ impl GBufferMeshPipeline {
             ..Default::default()
         };
 
-        let hud_vs = compiler.compile(&ShaderCompileRequest::new(source, "vs_hud_gbuffer", ShaderTarget::Vertex6_0))
+        let hud_vs = compiler
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "vs_hud_gbuffer",
+                ShaderTarget::Vertex6_0,
+            ))
             .map_err(|e| {
                 eprintln!("[GBufferMeshPipeline] vs_hud_gbuffer compile failed: {e:?}");
                 failure()
             })?;
-        let hud_ps = compiler.compile(&ShaderCompileRequest::new(source, "ps_hud_gbuffer", ShaderTarget::Pixel6_0))
+        let hud_ps = compiler
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "ps_hud_gbuffer",
+                ShaderTarget::Pixel6_0,
+            ))
             .map_err(|e| {
                 eprintln!("[GBufferMeshPipeline] ps_hud_gbuffer compile failed: {e:?}");
                 failure()
@@ -908,7 +961,8 @@ impl GBufferMeshPipeline {
         hud_inputs.push(D3D12_INPUT_ELEMENT_DESC {
             SemanticName: windows::core::s!("BINORMAL"),
             Format: DXGI_FORMAT_R32G32B32_FLOAT,
-            AlignedByteOffset: std::mem::offset_of!(crate::geometry_abi::HudVertex, bitangent) as u32,
+            AlignedByteOffset: std::mem::offset_of!(crate::geometry_abi::HudVertex, bitangent)
+                as u32,
             ..Default::default()
         });
 
@@ -950,17 +1004,32 @@ impl GBufferMeshPipeline {
             ..Default::default()
         };
 
-        let level_vs = compiler.compile(&ShaderCompileRequest::new(source, "vs_level", ShaderTarget::Vertex6_0))
+        let level_vs = compiler
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "vs_level",
+                ShaderTarget::Vertex6_0,
+            ))
             .map_err(|error| {
                 eprintln!("[GBufferMeshPipeline] vs_level compile failed: {error:?}");
                 failure()
             })?;
-        let level_ps = compiler.compile(&ShaderCompileRequest::new(source, "ps_level_gbuffer", ShaderTarget::Pixel6_0))
+        let level_ps = compiler
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "ps_level_gbuffer",
+                ShaderTarget::Pixel6_0,
+            ))
             .map_err(|error| {
                 eprintln!("[GBufferMeshPipeline] ps_level_gbuffer compile failed: {error:?}");
                 failure()
             })?;
-        let level_forward_ps = compiler.compile(&ShaderCompileRequest::new(source, "ps_level_forward", ShaderTarget::Pixel6_0))
+        let level_forward_ps = compiler
+            .compile(&ShaderCompileRequest::new(
+                source,
+                "ps_level_forward",
+                ShaderTarget::Pixel6_0,
+            ))
             .map_err(|error| {
                 eprintln!("[GBufferMeshPipeline] ps_level_forward compile failed: {error:?}");
                 failure()
@@ -1016,7 +1085,9 @@ impl GBufferMeshPipeline {
             NumElements: hud_inputs.len() as u32,
         };
         let pipelines = pso.and_then(|pso| unsafe {
-            device.CreateGraphicsPipelineState(&pso_desc).map(|hud_pso| (pso, hud_pso))
+            device
+                .CreateGraphicsPipelineState(&pso_desc)
+                .map(|hud_pso| (pso, hud_pso))
         });
         pso_desc.VS = D3D12_SHADER_BYTECODE {
             pShaderBytecode: level_vs.as_ptr().cast(),
@@ -1048,7 +1119,13 @@ impl GBufferMeshPipeline {
         let level_forward_pso = unsafe { device.CreateGraphicsPipelineState(&pso_desc) };
         unsafe { std::mem::ManuallyDrop::drop(&mut pso_desc.pRootSignature) };
         let (pso, hud_pso) = pipelines?;
-        Ok(Self { root, pso, hud_pso, level_pso: level_pso?, level_forward_pso: level_forward_pso? })
+        Ok(Self {
+            root,
+            pso,
+            hud_pso,
+            level_pso: level_pso?,
+            level_forward_pso: level_forward_pso?,
+        })
     }
 }
 
@@ -1123,7 +1200,10 @@ impl DeferredCombinePipeline {
             RegisterSpace: 0,
         };
 
-        let cube_range = D3D12_DESCRIPTOR_RANGE { RegisterSpace: 2, ..srv_range };
+        let cube_range = D3D12_DESCRIPTOR_RANGE {
+            RegisterSpace: 2,
+            ..srv_range
+        };
         let mut cubes = textures;
         cubes.Anonymous.DescriptorTable = D3D12_ROOT_DESCRIPTOR_TABLE {
             NumDescriptorRanges: 1,
@@ -1373,7 +1453,10 @@ impl DeferredCombinePipeline {
                 bindless_heap.GetGPUDescriptorHandleForHeapStart(),
             );
             cmd.SetGraphicsRootConstantBufferView(5, csm_va);
-            cmd.SetGraphicsRootDescriptorTable(6, bindless_heap.GetGPUDescriptorHandleForHeapStart());
+            cmd.SetGraphicsRootDescriptorTable(
+                6,
+                bindless_heap.GetGPUDescriptorHandleForHeapStart(),
+            );
 
             cmd.RSSetViewports(&[D3D12_VIEWPORT {
                 TopLeftX: 0.0,
@@ -1496,34 +1579,33 @@ mod tests {
         assert!(transitions.contains(&(
             resources.albedo,
             ResourceState::RenderTarget,
-            ResourceState::NonPixelShaderResource
+            ResourceState::PixelShaderResource
         )));
         assert!(transitions.contains(&(
             resources.normal,
             ResourceState::RenderTarget,
-            ResourceState::NonPixelShaderResource
+            ResourceState::PixelShaderResource
         )));
         assert!(transitions.contains(&(
             resources.material,
             ResourceState::RenderTarget,
-            ResourceState::NonPixelShaderResource
+            ResourceState::PixelShaderResource
         )));
         assert!(transitions.contains(&(
             resources.depth,
             ResourceState::DepthWrite,
-            ResourceState::NonPixelShaderResource
+            ResourceState::PixelShaderResource
         )));
         assert!(transitions.contains(&(
             resources.hdr_output,
-            ResourceState::Common,
-            ResourceState::UnorderedAccess
+            ResourceState::PixelShaderResource,
+            ResourceState::RenderTarget
         )));
     }
 
     #[test]
     fn test_deferred_shader_offline_compilation() {
-        let compiler =
-            ShaderCompiler::new().expect("Windows SDK dxc.exe not found on build host");
+        let compiler = ShaderCompiler::new().expect("Windows SDK dxc.exe not found on build host");
 
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let shaders_dir = manifest_dir.join("shaders");

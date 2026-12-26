@@ -88,6 +88,14 @@ impl BackpackAssets {
     }
 }
 
+fn checked_elapsed(elapsed: f32, dt: f32) -> Option<f32> {
+    if !elapsed.is_finite() || elapsed < 0.0 || !dt.is_finite() || dt < 0.0 {
+        return None;
+    }
+    let next = elapsed + dt;
+    next.is_finite().then_some(next)
+}
+
 impl BackpackSequence {
     pub fn start(assets: Arc<BackpackAssets>, was_crouched: bool, active_slot: u8) -> Self {
         Self {
@@ -100,7 +108,10 @@ impl BackpackSequence {
     }
 
     pub fn advance(&mut self, dt: f32) -> bool {
-        self.elapsed += dt;
+        let Some(next_elapsed) = checked_elapsed(self.elapsed, dt) else {
+            return false;
+        };
+        self.elapsed = next_elapsed;
         if self.phase == BackpackPhase::Opening && self.elapsed >= self.assets.opening.duration {
             self.phase = BackpackPhase::Open;
             self.elapsed = 0.0;
@@ -143,5 +154,23 @@ impl BackpackSequence {
         let (position, rotation) =
             motion.evaluate(motion.frame_start as f32 / motion.fps + self.elapsed);
         Some(matrix_set_xyzi_translate(rotation, position))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_elapsed;
+
+    #[test]
+    fn backpack_clock_rejects_invalid_deltas_without_corrupting_elapsed_time() {
+        let elapsed = 0.25;
+        for dt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.1] {
+            assert_eq!(checked_elapsed(elapsed, dt), None);
+        }
+        assert_eq!(checked_elapsed(f32::MAX, f32::MAX), None);
+        assert_eq!(checked_elapsed(f32::NAN, 0.1), None);
+        assert_eq!(checked_elapsed(-0.1, 0.1), None);
+        assert_eq!(checked_elapsed(elapsed, 0.1), Some(0.35));
+        assert_eq!(checked_elapsed(elapsed, 0.0), Some(elapsed));
     }
 }

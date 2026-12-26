@@ -45,7 +45,12 @@ pub fn unpack_argb_f32(argb: u32) -> [f32; 4] {
 #[inline]
 pub fn pack_rgba_f32(rgba: [f32; 4]) -> u32 {
     let quant = |c: f32| -> u8 { (c * 255.0).floor().clamp(0.0, 255.0) as u8 };
-    pack_argb(quant(rgba[3]), quant(rgba[0]), quant(rgba[1]), quant(rgba[2]))
+    pack_argb(
+        quant(rgba[3]),
+        quant(rgba[0]),
+        quant(rgba[1]),
+        quant(rgba[2]),
+    )
 }
 
 /// Swap R and B channels while preserving A and G (`subst_alpha(bgr2rgb(c), color_get_A(c))`).
@@ -163,9 +168,24 @@ impl LightAnimItem {
         (self.length_sec() * 1000.0).floor().max(0.0) as u32
     }
 
+    /// Set the playback rate when it is finite and non-negative.
+    ///
+    /// The infallible legacy setter preserves the current rate for invalid input; callers
+    /// that need error reporting can use `try_set_framerate`.
     #[inline]
     pub fn set_framerate(&mut self, fps: f32) {
+        let _ = self.try_set_framerate(fps);
+    }
+
+    #[inline]
+    pub fn try_set_framerate(&mut self, fps: f32) -> Result<(), FormatError> {
+        if !fps.is_finite() || fps < 0.0 {
+            return Err(FormatError::InvalidValue(
+                "light animation FPS must be finite and non-negative",
+            ));
+        }
         self.fps = fps;
+        Ok(())
     }
 
     #[inline]
@@ -233,13 +253,17 @@ impl LightAnimItem {
     }
 
     pub fn prev_key_frame(&self, frame: u32) -> Option<u32> {
-        self.keys.range(..frame).next_back().map(|(&k, _)| k).or_else(|| {
-            if self.keys.contains_key(&frame) {
-                Some(frame)
-            } else {
-                self.last_key_frame()
-            }
-        })
+        self.keys
+            .range(..frame)
+            .next_back()
+            .map(|(&k, _)| k)
+            .or_else(|| {
+                if self.keys.contains_key(&frame) {
+                    Some(frame)
+                } else {
+                    self.last_key_frame()
+                }
+            })
     }
 
     pub fn next_key_frame(&self, frame: u32) -> Option<u32> {
@@ -432,6 +456,27 @@ mod tests {
     }
 
     #[test]
+    fn framerate_setters_reject_non_finite_and_negative_values() {
+        let mut item = LightAnimItem::new("setter_validation");
+        item.set_framerate(24.0);
+        assert_eq!(item.fps, 24.0);
+
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            assert!(matches!(
+                item.try_set_framerate(invalid),
+                Err(FormatError::InvalidValue(
+                    "light animation FPS must be finite and non-negative"
+                ))
+            ));
+            item.set_framerate(invalid);
+            assert_eq!(item.fps, 24.0);
+        }
+
+        assert!(item.try_set_framerate(0.0).is_ok());
+        assert_eq!(item.fps, 0.0);
+    }
+
+    #[test]
     fn rejects_non_finite_light_animation_fps() {
         let mut writer = ChunkWriter::new();
         let mut common = Vec::new();
@@ -455,17 +500,27 @@ mod tests {
         flicker.default_fps = 20.0;
         flicker.frame_count = 10;
         flicker.keys.clear();
-        flicker.insert_key(0, pack_argb(0xFF, 0x00, 0x40, 0x80)).unwrap();
-        flicker.insert_key(4, pack_argb(0xFF, 0x80, 0xC0, 0x00)).unwrap();
-        flicker.insert_key(10, pack_argb(0xFF, 0xFF, 0x00, 0xFF)).unwrap();
+        flicker
+            .insert_key(0, pack_argb(0xFF, 0x00, 0x40, 0x80))
+            .unwrap();
+        flicker
+            .insert_key(4, pack_argb(0xFF, 0x80, 0xC0, 0x00))
+            .unwrap();
+        flicker
+            .insert_key(10, pack_argb(0xFF, 0xFF, 0x00, 0xFF))
+            .unwrap();
 
         let mut pulse = LightAnimItem::new("ui\\hud_pulse");
         pulse.fps = 10.0;
         pulse.default_fps = 10.0;
         pulse.frame_count = 4;
         pulse.keys.clear();
-        pulse.insert_key(0, pack_argb(0x20, 0xFF, 0x80, 0x00)).unwrap();
-        pulse.insert_key(4, pack_argb(0xFF, 0xFF, 0x80, 0x00)).unwrap();
+        pulse
+            .insert_key(0, pack_argb(0x20, 0xFF, 0x80, 0x00))
+            .unwrap();
+        pulse
+            .insert_key(4, pack_argb(0xFF, 0xFF, 0x80, 0x00))
+            .unwrap();
 
         let lib = LightAnimLibrary {
             version: LANIM_VERSION,
@@ -521,6 +576,9 @@ mod tests {
         let parsed = LightAnimLibrary::parse(&root.into_bytes()).unwrap();
         assert_eq!(parsed.version, 0);
         let upgraded = parsed.find_item("v0_torch").unwrap();
-        assert_eq!(upgraded.interpolate_rgb(0), pack_argb(0xCC, 0x99, 0x22, 0x11));
+        assert_eq!(
+            upgraded.interpolate_rgb(0),
+            pack_argb(0xCC, 0x99, 0x22, 0x11)
+        );
     }
 }

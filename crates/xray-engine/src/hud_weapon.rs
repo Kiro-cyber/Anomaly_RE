@@ -17,35 +17,37 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use xray_core::ltx_loader::{glob_matches_ascii, OwnedLtxDocument};
-use xray_audio::{decode_ogg_from_vfs, resolve_surface_category, AudioManager, SoundClip, SurfaceMaterialCategory};
+use xray_audio::{
+    AudioManager, SoundClip, SurfaceMaterialCategory, decode_ogg_from_vfs, resolve_surface_category,
+};
+use xray_core::ltx_loader::{OwnedLtxDocument, glob_matches_ascii};
 use xray_formats::camera::{
-    hud_projection_matrix as fmt_hud_projection_matrix, Dx12CameraConstants, DEFAULT_HUD_FOV_FACTOR,
+    DEFAULT_HUD_FOV_FACTOR, Dx12CameraConstants, hud_projection_matrix as fmt_hud_projection_matrix,
 };
 use xray_formats::cform::CformBvh;
-use xray_formats::gamemtl::{gamemtl_flags, GameMaterialLibrary};
-use xray_formats::hom::{frustum_planes, ClipFrustum};
+use xray_formats::gamemtl::{GameMaterialLibrary, gamemtl_flags};
+use xray_formats::hom::{ClipFrustum, frustum_planes};
 use xray_formats::lanims::pack_argb;
 use xray_formats::ogf::{
-    matrix_invert_43, matrix_mul_43, matrix_mul_44, matrix_rotate_x, matrix_rotate_y, matrix_rotate_z,
+    BonePoseMatrices, OgfModel, OgfSkeleton, OgfTextureLink, XRayMatrix, matrix_invert_43,
+    matrix_mul_43, matrix_mul_44, matrix_rotate_x, matrix_rotate_y, matrix_rotate_z,
     matrix_set_hpb, vector_generate_orthonormal_basis,
-    BonePoseMatrices, OgfModel, OgfSkeleton, OgfTextureLink, XRayMatrix,
 };
 use xray_formats::omf::{AnimationBlend, BlendCurvature, MAX_BLENDED_PER_CHANNEL, OmfMotions};
 use xray_formats::particles::{
-    project_static_wallmark_on_cform, StaticWallmarkConfig, StaticWallmarkRecord, WallmarkVertex,
+    StaticWallmarkConfig, StaticWallmarkRecord, WallmarkVertex, project_static_wallmark_on_cform,
 };
-use xray_formats::skinning::{skin_ogf_hierarchy_visible, BoneMask, BonePalette};
+use xray_formats::skinning::{BoneMask, BonePalette, skin_ogf_hierarchy_visible};
 use xray_formats::thm::ResolvedTextureLinks;
 use xray_formats::vfs_bridge::{load_ogf_from_vfs, load_omf_from_vfs, resolve_ogf_texture_links};
 use xray_render_dx12::geometry_abi::{CameraConstants, HudVertex, XRayVertex};
 use xray_render_dx12::lighting::GpuLight;
 use xray_render_dx12::particle::GpuParticleInstance;
 use xray_render_dx12::wallmarks::{GpuWallmarkVertex, WallmarksManager};
-use xray_vfs::{normalize_virtual_path, VirtualFileSystem};
+use xray_vfs::{VirtualFileSystem, normalize_virtual_path};
 
 use crate::alife_manager::{AlifeManager, EntityRole};
-use crate::camera::{FirstPersonCamera, HeadBobbing, DEFAULT_FOV_DEG};
+use crate::camera::{DEFAULT_FOV_DEG, FirstPersonCamera, HeadBobbing};
 use crate::input::{Action, EngineInput};
 use crate::inventory_animation::{BackpackAssets, BackpackPhase, BackpackSequence};
 use crate::world_loader::LoadedWorld;
@@ -79,10 +81,16 @@ fn load_hud_motion(
 ) -> Option<(OmfMotions, usize)> {
     let mut result = None;
     visit_hud_motion_libraries(vfs, skeleton, model_path, |motions| {
-        let Some(index) = motions.clips.iter().position(|motion| motion.name.eq_ignore_ascii_case(clip)) else {
+        let Some(index) = motions
+            .clips
+            .iter()
+            .position(|motion| motion.name.eq_ignore_ascii_case(clip))
+        else {
             return false;
         };
-        let Ok(bones) = motions.map_bones_to_skeleton(skeleton) else { return false };
+        let Ok(bones) = motions.map_bones_to_skeleton(skeleton) else {
+            return false;
+        };
         if motions.clips[index].tracks.len() != bones.len() {
             return false;
         }
@@ -103,13 +111,25 @@ fn visit_hud_motion_libraries(
     let mut visit_file = |path: &str| load_omf_from_vfs(vfs, path).ok().is_some_and(&mut visit);
     for reference in &skeleton.motion_refs {
         if reference.contains('*') {
-            let Ok(pattern) = normalize_virtual_path(reference) else { continue };
-            let pattern = if pattern.starts_with("meshes\\") { pattern } else { format!("meshes\\{pattern}") };
-            let Some((directory, filename)) = pattern.rsplit_once('\\') else { continue };
+            let Ok(pattern) = normalize_virtual_path(reference) else {
+                continue;
+            };
+            let pattern = if pattern.starts_with("meshes\\") {
+                pattern
+            } else {
+                format!("meshes\\{pattern}")
+            };
+            let Some((directory, filename)) = pattern.rsplit_once('\\') else {
+                continue;
+            };
             let prefix = format!("{directory}\\");
-            let Ok(paths) = vfs.list_files(directory) else { continue };
+            let Ok(paths) = vfs.list_files(directory) else {
+                continue;
+            };
             for path in paths {
-                if path.strip_prefix(&prefix).is_some_and(|name| !name.contains('\\') && glob_matches_ascii(filename, name))
+                if path
+                    .strip_prefix(&prefix)
+                    .is_some_and(|name| !name.contains('\\') && glob_matches_ascii(filename, name))
                     && visit_file(&path)
                 {
                     return;
@@ -138,7 +158,11 @@ fn sample_hud_pose(
     hud_palette(asset, pose, item)
 }
 
-fn hud_palette(asset: &CachedHudOgfAsset, mut pose: Vec<XRayMatrix>, item: bool) -> Option<BonePalette> {
+fn hud_palette(
+    asset: &CachedHudOgfAsset,
+    mut pose: Vec<XRayMatrix>,
+    item: bool,
+) -> Option<BonePalette> {
     let skeleton = asset.model.skeleton.as_ref()?;
     let bind_poses = asset.bind_poses.as_ref()?;
     if item {
@@ -166,9 +190,14 @@ enum HudLocomotion {
 }
 
 const LOCOMOTION_ALIASES: [&str; 8] = [
-    "anm_idle", "anm_idle_aim",
-    "anm_idle_moving", "anm_idle_moving_crouch", "anm_idle_sprint",
-    "anm_idle_moving_empty", "anm_idle_moving_crouch_empty", "anm_idle_sprint_empty",
+    "anm_idle",
+    "anm_idle_aim",
+    "anm_idle_moving",
+    "anm_idle_moving_crouch",
+    "anm_idle_sprint",
+    "anm_idle_moving_empty",
+    "anm_idle_moving_crouch_empty",
+    "anm_idle_sprint_empty",
 ];
 
 #[derive(Clone)]
@@ -201,10 +230,15 @@ impl HudCyclePlayer {
         let clip = &motion.library.clips[motion.index];
         let def = motion.library.defs.iter().find(|def| def.name == clip.name);
         // Keep the existing cached standing pose as the idle target.
-        let speed = if moving { def.map_or(1.0, |def| def.quantized_speed()) * alias_speed } else { 0.0 };
+        let speed = if moving {
+            def.map_or(1.0, |def| def.quantized_speed()) * alias_speed
+        } else {
+            0.0
+        };
         let same = self.cycles.last().is_some_and(|cycle| {
             Arc::ptr_eq(&cycle.motion.library, &motion.library)
-                && cycle.motion.index == motion.index && cycle.blend.speed == speed
+                && cycle.motion.index == motion.index
+                && cycle.blend.speed == speed
         });
         if !same {
             const DEFAULT_BLEND_RATE: f32 = 5.0;
@@ -212,21 +246,32 @@ impl HudCyclePlayer {
             let outgoing_rate = def.map_or(DEFAULT_BLEND_RATE, |def| def.effective_falloff());
             if self.cycles.len() == MAX_BLENDED_PER_CHANNEL {
                 // A long sequence of rapid input changes must stay within the native blend limit.
-                let weakest = self.cycles.iter().enumerate()
+                let weakest = self
+                    .cycles
+                    .iter()
+                    .enumerate()
                     .min_by(|(_, a), (_, b)| a.blend.blend_amount.total_cmp(&b.blend.blend_amount))
                     .map_or(0, |(index, _)| index);
                 self.cycles.remove(weakest);
             }
             for cycle in &mut self.cycles {
                 cycle.blend.curvature = BlendCurvature::Falloff;
-                cycle.blend.blend_falloff = if outgoing_rate > 0.0 { outgoing_rate } else { DEFAULT_BLEND_RATE };
+                cycle.blend.blend_falloff = if outgoing_rate > 0.0 {
+                    outgoing_rate
+                } else {
+                    DEFAULT_BLEND_RATE
+                };
             }
             self.cycles.push(HudCycle {
                 blend: AnimationBlend {
                     blend_amount: if self.cycles.is_empty() { 1.0 } else { 0.00001 },
                     time_total: clip.duration_seconds(),
                     curvature: BlendCurvature::Accrue,
-                    blend_accrue: if incoming_rate > 0.0 { incoming_rate } else { DEFAULT_BLEND_RATE },
+                    blend_accrue: if incoming_rate > 0.0 {
+                        incoming_rate
+                    } else {
+                        DEFAULT_BLEND_RATE
+                    },
                     blend_power: 1.0,
                     speed,
                     playing: true,
@@ -235,33 +280,61 @@ impl HudCyclePlayer {
                 motion,
             });
         }
-        self.cycles.retain_mut(|cycle| !cycle.blend.update(dt.min(0.066)).0);
+        self.cycles
+            .retain_mut(|cycle| !cycle.blend.update(dt.min(0.066)).0);
     }
 
-    fn pose(&self, asset: &CachedHudOgfAsset, path: &str, item: bool) -> Option<(&str, BonePalette)> {
+    fn pose(
+        &self,
+        asset: &CachedHudOgfAsset,
+        path: &str,
+        item: bool,
+    ) -> Option<(&str, BonePalette)> {
         let latest = self.cycles.last()?;
         if self.path != path || (self.cycles.len() == 1 && latest.blend.speed == 0.0) {
             return None;
         }
         let name = &latest.motion.library.clips[latest.motion.index].name;
         if self.cycles.len() == 1 {
-            return Some((name, sample_hud_pose(
-                asset, &latest.motion.library, latest.motion.index, latest.blend.time_current, item,
-            )?));
+            return Some((
+                name,
+                sample_hud_pose(
+                    asset,
+                    &latest.motion.library,
+                    latest.motion.index,
+                    latest.blend.time_current,
+                    item,
+                )?,
+            ));
         }
         let skeleton = asset.model.skeleton.as_ref()?;
-        let samples: Vec<_> = self.cycles.iter().map(|cycle| (
-            cycle.motion.library.as_ref(), cycle.motion.index, cycle.blend.time_current, cycle.blend.blend_amount,
-        )).collect();
+        let samples: Vec<_> = self
+            .cycles
+            .iter()
+            .map(|cycle| {
+                (
+                    cycle.motion.library.as_ref(),
+                    cycle.motion.index,
+                    cycle.blend.time_current,
+                    cycle.blend.blend_amount,
+                )
+            })
+            .collect();
         let pose = OmfMotions::evaluate_mixed_pose(skeleton, &samples).ok()?;
         Some((name, hud_palette(asset, pose, item)?))
     }
 
     fn movement_weight(&self) -> f32 {
-        let (moving, total) = self.cycles.iter().fold((0.0, 0.0), |(moving, total), cycle| {
-            let weight = cycle.blend.blend_amount;
-            (moving + if cycle.blend.speed > 0.0 { weight } else { 0.0 }, total + weight)
-        });
+        let (moving, total) = self
+            .cycles
+            .iter()
+            .fold((0.0, 0.0), |(moving, total), cycle| {
+                let weight = cycle.blend.blend_amount;
+                (
+                    moving + if cycle.blend.speed > 0.0 { weight } else { 0.0 },
+                    total + weight,
+                )
+            });
         moving / total.max(f32::EPSILON)
     }
 }
@@ -275,23 +348,38 @@ impl HudShowMotion {
     ) -> Option<Self> {
         let (mut motions, index) = load_hud_motion(vfs, skeleton, path, clip)?;
         let clip = motions.clips.swap_remove(index);
-        let speed = motions.defs.iter().find(|definition| definition.name == clip.name)
-            .map_or(1.0, |definition| definition.speed) * alias_speed;
+        let speed = motions
+            .defs
+            .iter()
+            .find(|definition| definition.name == clip.name)
+            .map_or(1.0, |definition| definition.speed)
+            * alias_speed;
         if !speed.is_finite() || speed <= 0.0 {
             return None;
         }
         motions.clips = vec![clip];
-        Some(Self { motion: (motions, 0), speed })
+        Some(Self {
+            motion: (motions, 0),
+            speed,
+        })
     }
 
     fn duration(&self) -> f32 {
         self.motion.0.clips[0].duration_seconds() / self.speed
     }
 
-    fn pose(&self, asset: &CachedHudOgfAsset, time: f32, item: bool) -> Option<(&str, BonePalette)> {
+    fn pose(
+        &self,
+        asset: &CachedHudOgfAsset,
+        time: f32,
+        item: bool,
+    ) -> Option<(&str, BonePalette)> {
         let clip = &self.motion.0.clips[0];
         let time = (time * self.speed).clamp(0.0, clip.duration_seconds());
-        Some((&clip.name, sample_hud_pose(asset, &self.motion.0, self.motion.1, time, item)?))
+        Some((
+            &clip.name,
+            sample_hud_pose(asset, &self.motion.0, self.motion.1, time, item)?,
+        ))
     }
 }
 
@@ -331,17 +419,33 @@ impl BackpackDrawAssets {
         let load_draw = |alias: &str| {
             let mut fields = alias.split(',').map(str::trim);
             let hands_clip = fields.next()?;
-            let item_clip = fields.next().filter(|clip| !clip.is_empty()).unwrap_or(hands_clip);
-            let speed = fields.next().and_then(|value| value.parse().ok()).unwrap_or(1.0);
+            let item_clip = fields
+                .next()
+                .filter(|clip| !clip.is_empty())
+                .unwrap_or(hands_clip);
+            let speed = fields
+                .next()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1.0);
             let right = HudShowMotion::load(vfs, right.as_ref()?, hands_clip, speed)?;
-            (right.duration() > 0.0).then(|| Arc::new(BackpackWeaponDraw {
-                right,
-                left: left.as_ref().and_then(|model| HudShowMotion::load(vfs, model, hands_clip, speed)),
-                item: item.as_ref().and_then(|model| HudShowMotion::load(vfs, model, item_clip, speed)),
-            }))
+            (right.duration() > 0.0).then(|| {
+                Arc::new(BackpackWeaponDraw {
+                    right,
+                    left: left
+                        .as_ref()
+                        .and_then(|model| HudShowMotion::load(vfs, model, hands_clip, speed)),
+                    item: item
+                        .as_ref()
+                        .and_then(|model| HudShowMotion::load(vfs, model, item_clip, speed)),
+                })
+            })
         };
         let normal = self.key.show.as_deref().and_then(load_draw);
-        let empty = self.key.show_empty.as_deref().map_or_else(|| normal.clone(), load_draw);
+        let empty = self
+            .key
+            .show_empty
+            .as_deref()
+            .map_or_else(|| normal.clone(), load_draw);
         let _ = self.motions.set([normal, empty]);
     }
 }
@@ -356,8 +460,12 @@ fn configured_sound(config: &OwnedLtxDocument, section: &str, key: &str) -> Opti
         if !visited.insert(path) {
             return None;
         }
-        path = config.read_str(path, "snd_1_layer")?
-            .split(',').next()?.trim().trim_matches('"');
+        path = config
+            .read_str(path, "snd_1_layer")?
+            .split(',')
+            .next()?
+            .trim()
+            .trim_matches('"');
     }
     (!path.is_empty()).then(|| path.to_string())
 }
@@ -672,6 +780,15 @@ pub fn hud_projection_matrix(hud_fov_factor: f32, aspect: f32, far_plane: f32) -
 
 /// Coordinates HUD projection/FOV zoom, weapon & hand OGF skeletal transforms, firing/reload/holster
 /// state machine, ballistic penetration raycasting, wallmarks, particles, and 3D combat audio.
+#[inline]
+fn finite_non_negative_seconds(value: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        0.0
+    }
+}
+
 pub struct HudWeaponController {
     pub base_world_fov_deg: f32,
     pub base_hud_fov_factor: f32,
@@ -786,13 +903,21 @@ impl HudWeaponController {
     /// Current HUD FOV factor interpolated smoothly between hip and ADS framing.
     #[inline]
     pub fn current_hud_fov_factor(&self) -> f32 {
-        if self.backpack.as_ref().is_some_and(|sequence| sequence.motion().is_some()) {
+        if self
+            .backpack
+            .as_ref()
+            .is_some_and(|sequence| sequence.motion().is_some())
+        {
             return 0.45;
         }
         if let Some((config, _)) = self.weapon_hud_config() {
             let section = &self.active_weapon().section;
             let base_override = config.read_f32(section, "hud_fov", 0.0);
-            let base = if base_override > 0.0 { base_override } else { self.base_hud_fov_factor };
+            let base = if base_override > 0.0 {
+                base_override
+            } else {
+                self.base_hud_fov_factor
+            };
             let addition = config.read_f32(section, "hud_fov_addition_modifier", 0.0);
             // Monolith's default hud_fov_aim_factor is disabled, leaving HUD projection
             // independent of world zoom for configured weapons.
@@ -877,9 +1002,9 @@ impl HudWeaponController {
         let proj = camera.projection_matrix();
         let vp = matrix_mul_44(&proj, &view);
         let frustum = ClipFrustum::from_view_proj_dx(&vp, frustum_planes::ALL);
-        let batches = self
-            .wallmarks
-            .collect_visible_batches(elapsed_sec, camera.position, &frustum, 0.0);
+        let batches =
+            self.wallmarks
+                .collect_visible_batches(elapsed_sec, camera.position, &frustum, 0.0);
         let mut out = Vec::new();
         for batch in batches {
             for v in &batch.vertices {
@@ -900,7 +1025,11 @@ impl HudWeaponController {
         if !self.ogf_cache.contains_key(&key) {
             let mut candidates = vec![
                 key.clone(),
-                if key.starts_with("meshes\\") { key.clone() } else { format!("meshes\\{key}") },
+                if key.starts_with("meshes\\") {
+                    key.clone()
+                } else {
+                    format!("meshes\\{key}")
+                },
             ];
             if key.contains("hand") {
                 candidates.push("meshes\\anomaly_weapons\\hands\\wpn_hand_00.ogf".to_string());
@@ -968,7 +1097,8 @@ impl HudWeaponController {
     }
 
     fn player_hud_section<'a>(&'a self, config: &'a OwnedLtxDocument) -> &'a str {
-        self.outfit_section.as_deref()
+        self.outfit_section
+            .as_deref()
             .and_then(|outfit| config.read_str(outfit, "player_hud_section"))
             .filter(|section| !section.is_empty())
             .unwrap_or("actor_hud_05")
@@ -1002,8 +1132,12 @@ impl HudWeaponController {
     fn hands_ogfs(&self, weapon: &WeaponSpec) -> [String; 2] {
         if let Some(config) = &self.sound_config {
             let hud_section = self.player_hud_section(config);
-            if let Some(visual) = config.read_str(hud_section, "visual").filter(|visual| !visual.is_empty()) {
-                let second = config.read_str(hud_section, "visual_2")
+            if let Some(visual) = config
+                .read_str(hud_section, "visual")
+                .filter(|visual| !visual.is_empty())
+            {
+                let second = config
+                    .read_str(hud_section, "visual_2")
                     .filter(|visual| !visual.is_empty())
                     .unwrap_or(visual);
                 return [Self::ogf_path(visual), Self::ogf_path(second)];
@@ -1018,7 +1152,10 @@ impl HudWeaponController {
         let mut clips = config.read_str(section, alias)?.split(',').map(str::trim);
         let hands_clip = clips.next()?;
         let clip = if item {
-            clips.next().filter(|clip| !clip.is_empty()).unwrap_or(hands_clip)
+            clips
+                .next()
+                .filter(|clip| !clip.is_empty())
+                .unwrap_or(hands_clip)
         } else {
             hands_clip
         };
@@ -1031,11 +1168,18 @@ impl HudWeaponController {
     fn ensure_idle_poses(&mut self, vfs: &VirtualFileSystem, path: &str, item: bool) {
         self.ensure_movement_motions(vfs, path, item);
         for alias in ["anm_idle", "anm_idle_aim"] {
-            let Some(key) = self.idle_pose_key(path, alias, item) else { continue };
+            let Some(key) = self.idle_pose_key(path, alias, item) else {
+                continue;
+            };
             if !self.idle_poses.contains_key(&key) {
                 let pose = self.cached_ogf(path).and_then(|asset| {
-                    let motion = self.cached_motion(&key.0, &key.1)
-                        .or_else(|| if item { self.cached_motion(&key.0, "idle") } else { None })?;
+                    let motion = self.cached_motion(&key.0, &key.1).or_else(|| {
+                        if item {
+                            self.cached_motion(&key.0, "idle")
+                        } else {
+                            None
+                        }
+                    })?;
                     sample_hud_pose(asset, &motion.library, motion.index, 0.0, item)
                 });
                 self.idle_poses.insert(key, pose);
@@ -1049,7 +1193,9 @@ impl HudWeaponController {
             let ((_, clip, _), pose) = self.idle_poses.get_key_value(&key)?;
             Some((clip.as_str(), pose.as_ref()?))
         };
-        if self.aim_requested && let Some(pose) = lookup("anm_idle_aim") {
+        if self.aim_requested
+            && let Some(pose) = lookup("anm_idle_aim")
+        {
             return Some(pose);
         }
         lookup("anm_idle")
@@ -1059,16 +1205,25 @@ impl HudWeaponController {
         let (config, section) = self.weapon_hud_config()?;
         let mut fields = config.read_str(section, alias)?.split(',').map(str::trim);
         let hands = fields.next().filter(|clip| !clip.is_empty())?;
-        let weapon = fields.next().filter(|clip| !clip.is_empty()).unwrap_or(hands);
-        let speed = fields.next().and_then(|field| field.parse::<f32>().ok())
-            .filter(|speed| speed.is_finite() && *speed > 0.0).unwrap_or(1.0);
+        let weapon = fields
+            .next()
+            .filter(|clip| !clip.is_empty())
+            .unwrap_or(hands);
+        let speed = fields
+            .next()
+            .and_then(|field| field.parse::<f32>().ok())
+            .filter(|speed| speed.is_finite() && *speed > 0.0)
+            .unwrap_or(1.0);
         Some((if item { weapon } else { hands }, speed))
     }
 
     fn ensure_movement_motions(&mut self, vfs: &VirtualFileSystem, path: &str, item: bool) {
-        let Ok(path) = normalize_virtual_path(path) else { return };
+        let Ok(path) = normalize_virtual_path(path) else {
+            return;
+        };
         let cached = self.movement_motions.get(&path);
-        let mut missing: BTreeMap<_, _> = LOCOMOTION_ALIASES.iter()
+        let mut missing: BTreeMap<_, _> = LOCOMOTION_ALIASES
+            .iter()
             .filter_map(|alias| self.movement_clip(alias, item).map(|(clip, _)| clip))
             .chain(item.then_some("idle"))
             .filter_map(|clip| {
@@ -1079,12 +1234,19 @@ impl HudWeaponController {
         if missing.is_empty() {
             return;
         }
-        if let Some(skeleton) = self.cached_ogf(&path).and_then(|asset| asset.model.skeleton.as_ref()) {
+        if let Some(skeleton) = self
+            .cached_ogf(&path)
+            .and_then(|asset| asset.model.skeleton.as_ref())
+        {
             visit_hud_motion_libraries(vfs, skeleton, &path, |mut motions| {
-                let Ok(bones) = motions.map_bones_to_skeleton(skeleton) else { return false };
+                let Ok(bones) = motions.map_bones_to_skeleton(skeleton) else {
+                    return false;
+                };
                 motions.clips.retain(|clip| {
                     clip.tracks.len() == bones.len()
-                        && missing.get(&clip.name.to_ascii_lowercase()).is_some_and(Option::is_none)
+                        && missing
+                            .get(&clip.name.to_ascii_lowercase())
+                            .is_some_and(Option::is_none)
                 });
                 if motions.clips.is_empty() {
                     return false;
@@ -1092,13 +1254,19 @@ impl HudWeaponController {
                 let library = Arc::new(motions);
                 for (index, clip) in library.clips.iter().enumerate() {
                     if let Some(pending) = missing.get_mut(&clip.name.to_ascii_lowercase()) {
-                        *pending = Some(HudMovementMotion { library: Arc::clone(&library), index });
+                        *pending = Some(HudMovementMotion {
+                            library: Arc::clone(&library),
+                            index,
+                        });
                     }
                 }
                 missing.values().all(Option::is_some)
             });
         }
-        self.movement_motions.entry(path).or_default().extend(missing);
+        self.movement_motions
+            .entry(path)
+            .or_default()
+            .extend(missing);
     }
 
     fn movement_alias(&self) -> Option<(&'static str, f32)> {
@@ -1108,25 +1276,40 @@ impl HudWeaponController {
         let empty = self.active_weapon().ammo_in_clip == 0;
         let (normal, empty_alias, speed) = match self.locomotion {
             HudLocomotion::Still => return None,
-            HudLocomotion::Walk => ("anm_idle_moving", "anm_idle_moving_empty", if self.accelerated { 1.0 } else { 0.75 }),
+            HudLocomotion::Walk => (
+                "anm_idle_moving",
+                "anm_idle_moving_empty",
+                if self.accelerated { 1.0 } else { 0.75 },
+            ),
             HudLocomotion::Sprint => ("anm_idle_sprint", "anm_idle_sprint_empty", 1.0),
-            HudLocomotion::Crouch => ("anm_idle_moving_crouch", "anm_idle_moving_crouch_empty", 1.0),
+            HudLocomotion::Crouch => (
+                "anm_idle_moving_crouch",
+                "anm_idle_moving_crouch_empty",
+                1.0,
+            ),
         };
         if empty && self.movement_clip(empty_alias, false).is_some() {
             Some((empty_alias, speed))
-        } else if self.locomotion == HudLocomotion::Crouch && self.movement_clip(normal, false).is_none() {
-            Some((if empty && self.movement_clip("anm_idle_moving_empty", false).is_some() {
-                "anm_idle_moving_empty"
-            } else {
-                "anm_idle_moving"
-            }, 0.7))
+        } else if self.locomotion == HudLocomotion::Crouch
+            && self.movement_clip(normal, false).is_none()
+        {
+            Some((
+                if empty && self.movement_clip("anm_idle_moving_empty", false).is_some() {
+                    "anm_idle_moving_empty"
+                } else {
+                    "anm_idle_moving"
+                },
+                0.7,
+            ))
         } else {
             Some((normal, speed))
         }
     }
 
     fn cached_motion(&self, path: &str, clip: &str) -> Option<&HudMovementMotion> {
-        let clips = self.movement_motions.get(&normalize_virtual_path(path).ok()?)?;
+        let clips = self
+            .movement_motions
+            .get(&normalize_virtual_path(path).ok()?)?;
         clips.get(&clip.to_ascii_lowercase())?.as_ref()
     }
 
@@ -1134,13 +1317,28 @@ impl HudWeaponController {
         let probe = |alias, speed, moving| {
             let (clip, multiplier) = self.movement_clip(alias, item)?;
             let cached = self.cached_motion(path, clip).or_else(|| {
-                if item { self.cached_motion(path, "idle") } else { None }
+                if item {
+                    self.cached_motion(path, "idle")
+                } else {
+                    None
+                }
             })?;
             let actual = &cached.library.clips[cached.index].name;
-            Some((cached.clone(), speed * multiplier, moving && actual.eq_ignore_ascii_case(clip)))
+            Some((
+                cached.clone(),
+                speed * multiplier,
+                moving && actual.eq_ignore_ascii_case(clip),
+            ))
         };
-        self.movement_alias().and_then(|(alias, speed)| probe(alias, speed, true))
-            .or_else(|| if self.aim_requested { probe("anm_idle_aim", 1.0, false) } else { None })
+        self.movement_alias()
+            .and_then(|(alias, speed)| probe(alias, speed, true))
+            .or_else(|| {
+                if self.aim_requested {
+                    probe("anm_idle_aim", 1.0, false)
+                } else {
+                    None
+                }
+            })
             .or_else(|| probe("anm_idle", 1.0, false))
     }
 
@@ -1154,7 +1352,14 @@ impl HudWeaponController {
         self.head_bobbing.reset();
     }
 
-    pub(crate) fn step_locomotion(&mut self, dt: f32, moving: bool, crouching: bool, sprinting: bool, vitals: [f32; 2]) {
+    pub(crate) fn step_locomotion(
+        &mut self,
+        dt: f32,
+        moving: bool,
+        crouching: bool,
+        sprinting: bool,
+        vitals: [f32; 2],
+    ) {
         let limping = self.head_bobbing.update_limp(vitals);
         self.accelerated = !limping && (!self.aim_requested || crouching);
         self.locomotion = if !moving {
@@ -1170,10 +1375,15 @@ impl HudWeaponController {
         let item = self.active_weapon_ogf();
         let split_hands = right != left;
         for (index, path) in [right, left, item].into_iter().enumerate() {
-            let desired = if index == 1 && !split_hands { None } else { self.desired_cycle(&path, index == 2) };
+            let desired = if index == 1 && !split_hands {
+                None
+            } else {
+                self.desired_cycle(&path, index == 2)
+            };
             self.locomotion_players[index].step(path, desired, dt);
         }
-        self.head_bobbing.step(dt, moving, self.accelerated, limping, crouching);
+        self.head_bobbing
+            .step(dt, moving, self.accelerated, limping, crouching);
     }
 
     pub(crate) fn movement_camera(&self, camera: &FirstPersonCamera) -> Option<FirstPersonCamera> {
@@ -1184,9 +1394,12 @@ impl HudWeaponController {
     pub fn ensure_active_ogfs_loaded(&mut self, vfs: &VirtualFileSystem) {
         if !self.sound_config_attempted {
             self.sound_config_attempted = true;
-            self.sound_config = xray_formats::vfs_bridge::load_ltx_tree_from_vfs(
-                vfs, "configs\\system.ltx", &[],
-            ).map_err(|err| eprintln!("[weapon-audio] config unavailable; using default paths: {err:?}")).ok();
+            self.sound_config =
+                xray_formats::vfs_bridge::load_ltx_tree_from_vfs(vfs, "configs\\system.ltx", &[])
+                    .map_err(|err| {
+                        eprintln!("[weapon-audio] config unavailable; using default paths: {err:?}")
+                    })
+                    .ok();
             if let Some(config) = &self.sound_config {
                 self.head_bobbing.configure(config);
             }
@@ -1195,15 +1408,19 @@ impl HudWeaponController {
             // Inventory synchronization replaces specs, so reapply configuration after it.
             for (spec, applied) in self.slots.iter_mut().zip(&mut self.applied_sound_specs) {
                 if applied.as_ref().is_some_and(|last| {
-                    last[0] == spec.section && last[1] == spec.shoot_sound
-                        && last[2] == spec.reload_sound && last[3] == spec.holster_sound
+                    last[0] == spec.section
+                        && last[1] == spec.shoot_sound
+                        && last[2] == spec.reload_sound
+                        && last[3] == spec.holster_sound
                 }) {
                     continue;
                 }
                 apply_weapon_sound_config(spec, config);
                 *applied = Some([
-                    spec.section.clone(), spec.shoot_sound.clone(),
-                    spec.reload_sound.clone(), spec.holster_sound.clone(),
+                    spec.section.clone(),
+                    spec.shoot_sound.clone(),
+                    spec.reload_sound.clone(),
+                    spec.holster_sound.clone(),
                 ]);
             }
         }
@@ -1220,9 +1437,15 @@ impl HudWeaponController {
     }
 
     pub(crate) fn is_lod_reduced_texture(&self, vpath: &str) -> bool {
-        self.sound_config.as_ref()
+        self.sound_config
+            .as_ref()
             .and_then(|config| config.sections.get("reduce_lod_texture_list"))
-            .is_some_and(|section| section.entries.keys().any(|pattern| vpath.contains(pattern)))
+            .is_some_and(|section| {
+                section
+                    .entries
+                    .keys()
+                    .any(|pattern| vpath.contains(pattern))
+            })
     }
 
     /// Compute world-space HUD root matrix anchored to `camera` with ADS blend, holster dip,
@@ -1251,7 +1474,8 @@ impl HudWeaponController {
         let t = self.ads_blend.clamp(0.0, 1.0);
         // The authored cycles supply their own sway. Fade the procedural idle
         // fallback with the same weights used by the hands.
-        let sway_amp = (1.0 - t * 0.78) * 0.004 * (1.0 - self.locomotion_players[0].movement_weight());
+        let sway_amp =
+            (1.0 - t * 0.78) * 0.004 * (1.0 - self.locomotion_players[0].movement_weight());
         let sway_x = (self.sway_time_sec * 1.9).sin() * sway_amp;
         let sway_y = (self.sway_time_sec * 3.8).cos() * sway_amp * 0.7;
 
@@ -1275,7 +1499,8 @@ impl HudWeaponController {
         };
 
         let local_x = hip[0] + (ads[0] - hip[0]) * t + sway_x;
-        let local_y = hip[1] + (ads[1] - hip[1]) * t + sway_y - state_drop + self.recoil_kick * 0.25;
+        let local_y =
+            hip[1] + (ads[1] - hip[1]) * t + sway_y - state_drop + self.recoil_kick * 0.25;
         let local_z = hip[2] + (ads[2] - hip[2]) * t - self.recoil_kick;
 
         let world_pos = [
@@ -1315,8 +1540,7 @@ impl HudWeaponController {
     /// Evaluate animated bone matrices (`BonePalette`) for a cached HUD skeleton based on active state.
     pub fn evaluate_asset_bone_palette(&self, asset: &CachedHudOgfAsset) -> Option<BonePalette> {
         let bind_poses = asset.bind_poses.as_ref()?;
-        let model_transforms: Vec<XRayMatrix> =
-            bind_poses.iter().map(|b| b.model_bind).collect();
+        let model_transforms: Vec<XRayMatrix> = bind_poses.iter().map(|b| b.model_bind).collect();
 
         BonePalette::from_model_transforms_with_bind(bind_poses, &model_transforms).ok()
     }
@@ -1330,7 +1554,9 @@ impl HudWeaponController {
         let (config, section) = self.weapon_hud_config()?;
         let skeleton = self.cached_ogf(hands_path)?.model.skeleton.as_ref()?;
         let anchor = config.read_str(self.player_hud_section(config), "ancor_0")?;
-        let anchor = pose.model_transforms.get(skeleton.bone_id(anchor)? as usize)?;
+        let anchor = pose
+            .model_transforms
+            .get(skeleton.bone_id(anchor)? as usize)?;
 
         let wide = camera.aspect < 0.75;
         let measure = |key, wide_key| {
@@ -1341,7 +1567,8 @@ impl HudWeaponController {
         };
         let hand_pos = measure("hands_position", "hands_position_16x9")?;
         let hand_rot = measure("hands_orientation", "hands_orientation_16x9")?;
-        let aim_delta = measure("aim_hud_offset_pos", "aim_hud_offset_pos_16x9").unwrap_or([0.0; 3]);
+        let aim_delta =
+            measure("aim_hud_offset_pos", "aim_hud_offset_pos_16x9").unwrap_or([0.0; 3]);
         let aim_rot = measure("aim_hud_offset_rot", "aim_hud_offset_rot_16x9").unwrap_or([0.0; 3]);
         let blend = self.ads_blend.clamp(0.0, 1.0);
         // UpdateHudAdditional rotates and translates the camera-local aim offset before
@@ -1351,7 +1578,12 @@ impl HudWeaponController {
             &matrix_rotate_z(z),
             &matrix_mul_43(&matrix_rotate_y(y), &matrix_rotate_x(x)),
         );
-        aim_transform[3] = [aim_delta[0] * blend, aim_delta[1] * blend, aim_delta[2] * blend, 1.0];
+        aim_transform[3] = [
+            aim_delta[0] * blend,
+            aim_delta[1] * blend,
+            aim_delta[2] * blend,
+            1.0,
+        ];
         let hand_basis = self.compute_hud_root_with_offsets(camera, [0.0; 3], [0.0; 3]);
         let hand_transform = matrix_mul_43(
             &matrix_mul_43(&hand_basis, &aim_transform),
@@ -1372,19 +1604,35 @@ impl HudWeaponController {
         self.backpack_draw_assets = None;
     }
 
-    fn backpack_assets(&mut self, vfs: &VirtualFileSystem, community_index: i32) -> Option<Arc<BackpackAssets>> {
+    fn backpack_assets(
+        &mut self,
+        vfs: &VirtualFileSystem,
+        community_index: i32,
+    ) -> Option<Arc<BackpackAssets>> {
         let cached = &mut self.backpack_assets;
-        if cached.as_ref().is_none_or(|(community, _)| *community != community_index) {
-            *cached = Some((community_index, BackpackAssets::load(vfs, community_index).map(Arc::new)));
+        if cached
+            .as_ref()
+            .is_none_or(|(community, _)| *community != community_index)
+        {
+            *cached = Some((
+                community_index,
+                BackpackAssets::load(vfs, community_index).map(Arc::new),
+            ));
         }
         cached.as_ref()?.1.clone()
     }
 
     pub(crate) fn preload_backpack_sounds(
-        &mut self, vfs: &VirtualFileSystem, community_index: i32, audio: &mut AudioManager,
+        &mut self,
+        vfs: &VirtualFileSystem,
+        community_index: i32,
+        audio: &mut AudioManager,
     ) {
         if let Some(assets) = self.backpack_assets(vfs, community_index) {
-            for sound in [&assets.opening.sound, &assets.closing.sound].into_iter().flatten() {
+            for sound in [&assets.opening.sound, &assets.closing.sound]
+                .into_iter()
+                .flatten()
+            {
                 audio.load_clip_from_vfs(sound);
             }
         }
@@ -1397,17 +1645,24 @@ impl HudWeaponController {
         was_crouched: bool,
         audio: &mut AudioManager,
     ) -> bool {
-        let Some(assets) = self.backpack_assets(vfs, community_index)
-            else { return false };
+        let Some(assets) = self.backpack_assets(vfs, community_index) else {
+            return false;
+        };
         if let Some(sound) = &assets.opening.sound {
             audio.play_ui_click(sound);
         }
-        self.backpack = Some(BackpackSequence::start(assets, was_crouched, self.active_slot));
+        self.backpack = Some(BackpackSequence::start(
+            assets,
+            was_crouched,
+            self.active_slot,
+        ));
         true
     }
 
     pub(crate) fn close_backpack(&mut self, audio: &mut AudioManager) -> bool {
-        let Some(sequence) = &mut self.backpack else { return false };
+        let Some(sequence) = &mut self.backpack else {
+            return false;
+        };
         if sequence.phase == BackpackPhase::Open {
             sequence.close();
             if let Some(sound) = &sequence.assets.closing.sound {
@@ -1418,7 +1673,9 @@ impl HudWeaponController {
     }
 
     pub(crate) fn backpack_blocks_input(&self) -> bool {
-        self.backpack.as_ref().is_some_and(|sequence| sequence.phase != BackpackPhase::Open)
+        self.backpack
+            .as_ref()
+            .is_some_and(|sequence| sequence.phase != BackpackPhase::Open)
     }
 
     pub(crate) fn backpack_camera_offset(&self) -> Option<XRayMatrix> {
@@ -1431,16 +1688,19 @@ impl HudWeaponController {
     }
 
     pub(crate) fn advance_backpack(&mut self, dt: f32, audio: &mut AudioManager) -> bool {
-        let Some(sequence) = &mut self.backpack else { return false };
+        let Some(sequence) = &mut self.backpack else {
+            return false;
+        };
         let opened = sequence.advance(dt);
         if sequence.ready_to_restore() {
             self.active_slot = sequence.active_slot;
             self.backpack = None;
             if self.visible {
                 let weapon = self.active_weapon();
-                let assets = self.backpack_draw_assets.as_ref().filter(|assets| {
-                    self.backpack_draw_key(weapon).as_ref() == Some(&assets.key)
-                });
+                let assets = self
+                    .backpack_draw_assets
+                    .as_ref()
+                    .filter(|assets| self.backpack_draw_key(weapon).as_ref() == Some(&assets.key));
                 if let Some(clip) = assets.and_then(|assets| assets.draw_sound.get()) {
                     audio.cache_vfs_clip(clip.clone());
                 }
@@ -1465,7 +1725,9 @@ impl HudWeaponController {
     fn backpack_draw_key(&self, weapon: &WeaponSpec) -> Option<BackpackDrawKey> {
         let (config, section) = self.weapon_hud_config_for(weapon)?;
         let show = config.read_str(section, "anm_show").map(str::to_owned);
-        let show_empty = config.read_str(section, "anm_show_empty").map(str::to_owned);
+        let show_empty = config
+            .read_str(section, "anm_show_empty")
+            .map(str::to_owned);
         (show.is_some() || show_empty.is_some()).then(|| BackpackDrawKey {
             hands: self.hands_ogfs(weapon),
             item: self.weapon_ogf(weapon),
@@ -1476,14 +1738,20 @@ impl HudWeaponController {
     }
 
     pub(crate) fn prepare_backpack_weapon_draw(&mut self, vfs: &Arc<VirtualFileSystem>) {
-        let Some(sequence) = &self.backpack else { return };
+        let Some(sequence) = &self.backpack else {
+            return;
+        };
         if !self.visible {
             return;
         }
-        let Some(key) = self.backpack_draw_key(self.weapon_in_slot(sequence.active_slot)) else { return };
-        if self.backpack_draw_assets.as_ref().is_some_and(|assets| {
-            assets.key == key || assets.motions.get().is_none()
-        }) {
+        let Some(key) = self.backpack_draw_key(self.weapon_in_slot(sequence.active_slot)) else {
+            return;
+        };
+        if self
+            .backpack_draw_assets
+            .as_ref()
+            .is_some_and(|assets| assets.key == key || assets.motions.get().is_none())
+        {
             return;
         }
 
@@ -1503,29 +1771,44 @@ impl HudWeaponController {
         let ready = assets.clone();
         let vfs = vfs.clone();
         // OMF lookups can search and decode many motion libraries. Keep them off the frame thread.
-        if std::thread::Builder::new().name("backpack-weapon-draw".into()).spawn(move || {
-            ready.load(&vfs, [right_model, left_model, item_model]);
-        }).is_ok() {
+        if std::thread::Builder::new()
+            .name("backpack-weapon-draw".into())
+            .spawn(move || {
+                ready.load(&vfs, [right_model, left_model, item_model]);
+            })
+            .is_ok()
+        {
             self.backpack_draw_assets = Some(assets);
         }
     }
 
     fn collect_backpack_parts(
-        &mut self, camera: &FirstPersonCamera, vfs: &VirtualFileSystem,
+        &mut self,
+        camera: &FirstPersonCamera,
+        vfs: &VirtualFileSystem,
     ) -> Vec<HudDrawPart> {
-        let Some(sequence) = &self.backpack else { return Vec::new() };
-        let Some((cue, alias)) = sequence.motion() else { return Vec::new() };
+        let Some(sequence) = &self.backpack else {
+            return Vec::new();
+        };
+        let Some((cue, alias)) = sequence.motion() else {
+            return Vec::new();
+        };
         let config = &sequence.assets.config;
         let section = &cue.section;
         let Some((hands_clip, item_clip)) = config.read_str(section, alias).and_then(|clips| {
             let mut clips = clips.split(',').map(str::trim);
             let hands = clips.next()?;
             Some((hands.to_owned(), clips.next().unwrap_or(hands).to_owned()))
-        }) else { return Vec::new() };
-        let Some(item_path) = config.read_str(section, "item_visual").map(Self::ogf_path)
-            else { return Vec::new() };
+        }) else {
+            return Vec::new();
+        };
+        let Some(item_path) = config.read_str(section, "item_visual").map(Self::ogf_path) else {
+            return Vec::new();
+        };
         let measure = |key, wide_key| {
-            if camera.aspect < 0.75 && let Some(value) = hud_measure_vec3(config, section, wide_key) {
+            if camera.aspect < 0.75
+                && let Some(value) = hud_measure_vec3(config, section, wide_key)
+            {
                 return value;
             }
             hud_measure_vec3(config, section, key).unwrap_or([0.0; 3])
@@ -1538,40 +1821,59 @@ impl HudWeaponController {
             hud_measure_vec3(config, section, "item_position").unwrap_or([0.0; 3]),
             hud_measure_vec3(config, section, "item_orientation").unwrap_or([0.0; 3]),
         );
-        let item_attached = config.read_str(section, "item_attached").is_none_or(|value| value != "false" && value != "0");
+        let item_attached = config
+            .read_str(section, "item_attached")
+            .is_none_or(|value| value != "false" && value != "0");
         let loop_motion = sequence.phase == BackpackPhase::Open;
         let time = sequence.elapsed * if loop_motion { 1.0 } else { cue.speed };
         let [right, left] = self.active_hands_ogfs();
-        let right_pose = self.sample_backpack_motion(vfs, &right, &hands_clip, time, loop_motion, false);
-        let left_pose = if right == left { right_pose.clone() } else {
+        let right_pose =
+            self.sample_backpack_motion(vfs, &right, &hands_clip, time, loop_motion, false);
+        let left_pose = if right == left {
+            right_pose.clone()
+        } else {
             self.sample_backpack_motion(vfs, &left, &hands_clip, time, loop_motion, false)
         };
-        let item_pose = self.sample_backpack_motion(vfs, &item_path, &item_clip, time, loop_motion, true);
+        let item_pose =
+            self.sample_backpack_motion(vfs, &item_path, &item_clip, time, loop_motion, true);
         let view = camera.view_matrix();
-        let Some(camera_world) = matrix_invert_43(&view) else { return Vec::new() };
+        let Some(camera_world) = matrix_invert_43(&view) else {
+            return Vec::new();
+        };
         let hands_transform = matrix_mul_43(&camera_world, &hands_offset);
         let item_transform = if item_attached {
-            let anchor_name = self.sound_config.as_ref()
+            let anchor_name = self
+                .sound_config
+                .as_ref()
                 .and_then(|config| config.read_str(self.player_hud_section(config), "ancor_0"))
                 .unwrap_or("lead_gun");
             let anchor = self.cached_ogf(&right).and_then(|asset| {
                 let id = asset.model.skeleton.as_ref()?.bone_id(anchor_name)?;
                 right_pose.as_ref()?.model_transforms.get(usize::from(id))
             });
-            anchor.map_or_else(|| matrix_mul_43(&hands_transform, &item_offset), |anchor| {
-                matrix_mul_43(&matrix_mul_43(&hands_transform, anchor), &item_offset)
-            })
+            anchor.map_or_else(
+                || matrix_mul_43(&hands_transform, &item_offset),
+                |anchor| matrix_mul_43(&matrix_mul_43(&hands_transform, anchor), &item_offset),
+            )
         } else {
             matrix_mul_43(&camera_world, &item_offset)
         };
         let mut parts = Vec::new();
         self.append_hands(
-            [&right, &left], hands_transform,
-            [right_pose.as_ref().map(|p| (hands_clip.as_str(), p)), left_pose.as_ref().map(|p| (hands_clip.as_str(), p))],
+            [&right, &left],
+            hands_transform,
+            [
+                right_pose.as_ref().map(|p| (hands_clip.as_str(), p)),
+                left_pose.as_ref().map(|p| (hands_clip.as_str(), p)),
+            ],
             &mut parts,
         );
         self.append_ogf_parts(
-            &item_path, item_transform, None, item_pose.as_ref().map(|p| (item_clip.as_str(), p)), &mut parts,
+            &item_path,
+            item_transform,
+            None,
+            item_pose.as_ref().map(|p| (item_clip.as_str(), p)),
+            &mut parts,
         );
         for part in &mut parts {
             part.transient = true;
@@ -1580,15 +1882,25 @@ impl HudWeaponController {
     }
 
     fn sample_backpack_motion(
-        &mut self, vfs: &VirtualFileSystem, path: &str, clip: &str, time: f32,
-        loop_motion: bool, item: bool,
+        &mut self,
+        vfs: &VirtualFileSystem,
+        path: &str,
+        clip: &str,
+        time: f32,
+        loop_motion: bool,
+        item: bool,
     ) -> Option<BonePalette> {
         let key = (normalize_virtual_path(path).ok()?, clip.to_owned());
         if !self.backpack_motions.contains_key(&key) {
             let addon_hands_motion = || {
                 // The addon ships a shared motion library for the player hands.
-                let motions = load_omf_from_vfs(vfs, "anomaly_weapons/hud_hands_animation/zzzz_ea_backpack").ok()?;
-                let index = motions.clips.iter().position(|motion| motion.name.eq_ignore_ascii_case(clip))?;
+                let motions =
+                    load_omf_from_vfs(vfs, "anomaly_weapons/hud_hands_animation/zzzz_ea_backpack")
+                        .ok()?;
+                let index = motions
+                    .clips
+                    .iter()
+                    .position(|motion| motion.name.eq_ignore_ascii_case(clip))?;
                 Some((motions, index))
             };
             let loaded = self.ensure_ogf_cached(vfs, path).and_then(|asset| {
@@ -1597,9 +1909,10 @@ impl HudWeaponController {
                     load_hud_motion(vfs, skeleton, &key.0, clip)
                         .or_else(|| load_hud_motion(vfs, skeleton, &key.0, "idle"))
                 } else {
-                    addon_hands_motion().filter(|(motions, index)| {
-                        sample_hud_pose(asset, motions, *index, 0.0, false).is_some()
-                    })
+                    addon_hands_motion()
+                        .filter(|(motions, index)| {
+                            sample_hud_pose(asset, motions, *index, 0.0, false).is_some()
+                        })
                         .or_else(|| load_hud_motion(vfs, skeleton, &key.0, clip))
                 }
             });
@@ -1608,19 +1921,36 @@ impl HudWeaponController {
         let motion = self.backpack_motions.get(&key)?.as_ref()?;
         let clip = &motion.0.clips[motion.1];
         let duration = clip.duration_seconds();
-        let speed = motion.0.defs.iter().find(|definition| definition.name == clip.name)
+        let speed = motion
+            .0
+            .defs
+            .iter()
+            .find(|definition| definition.name == clip.name)
             .map_or(1.0, |definition| definition.speed);
         let time = time * speed;
-        let time = if loop_motion && duration > 0.0 { time % duration } else { time.min(duration) };
+        let time = if loop_motion && duration > 0.0 {
+            time % duration
+        } else {
+            time.min(duration)
+        };
         sample_hud_pose(self.cached_ogf(path)?, &motion.0, motion.1, time, item)
     }
 
     fn append_hands(
-        &self, [right, left]: [&str; 2], transform: XRayMatrix,
-        [right_pose, left_pose]: [Option<(&str, &BonePalette)>; 2], parts: &mut Vec<HudDrawPart>,
+        &self,
+        [right, left]: [&str; 2],
+        transform: XRayMatrix,
+        [right_pose, left_pose]: [Option<(&str, &BonePalette)>; 2],
+        parts: &mut Vec<HudDrawPart>,
     ) {
-        let can_split = self.cached_ogf(right).and_then(|asset| asset.model.skeleton.as_ref())
-            .is_some_and(|skeleton| ["l_clavicle", "r_clavicle"].iter().all(|name| skeleton.bone_id(name).is_some()));
+        let can_split = self
+            .cached_ogf(right)
+            .and_then(|asset| asset.model.skeleton.as_ref())
+            .is_some_and(|skeleton| {
+                ["l_clavicle", "r_clavicle"]
+                    .iter()
+                    .all(|name| skeleton.bone_id(name).is_some())
+            });
         if right != left || can_split {
             self.append_ogf_parts(right, transform, Some("l_clavicle"), right_pose, parts);
             self.append_ogf_parts(left, transform, Some("r_clavicle"), left_pose, parts);
@@ -1650,29 +1980,57 @@ impl HudWeaponController {
         let [right, left] = self.active_hands_ogfs();
         let draw = self.backpack_weapon_draw.as_ref();
         let time = draw.map_or(0.0, |draw| draw.right.duration() - self.state_timer_sec);
-        let right_animated = draw.and_then(|draw| draw.right.pose(self.cached_ogf(&right)?, time, false))
+        let right_animated = draw
+            .and_then(|draw| draw.right.pose(self.cached_ogf(&right)?, time, false))
             .or_else(|| self.locomotion_players[0].pose(self.cached_ogf(&right)?, &right, false));
-        let left_animated = (left != right).then(|| {
-            draw.and_then(|draw| draw.left.as_ref()?.pose(self.cached_ogf(&left)?, time, false))
+        let left_animated = (left != right)
+            .then(|| {
+                draw.and_then(|draw| {
+                    draw.left
+                        .as_ref()?
+                        .pose(self.cached_ogf(&left)?, time, false)
+                })
                 .or_else(|| self.locomotion_players[1].pose(self.cached_ogf(&left)?, &left, false))
-        }).flatten();
-        let item_animated = draw.and_then(|draw| draw.item.as_ref()?.pose(self.cached_ogf(&weapon_key)?, time, true))
-            .or_else(|| self.locomotion_players[2].pose(self.cached_ogf(&weapon_key)?, &weapon_key, true));
-        let right_pose = right_animated.as_ref().map(|(clip, pose)| (*clip, pose))
+            })
+            .flatten();
+        let item_animated = draw
+            .and_then(|draw| {
+                draw.item
+                    .as_ref()?
+                    .pose(self.cached_ogf(&weapon_key)?, time, true)
+            })
+            .or_else(|| {
+                self.locomotion_players[2].pose(self.cached_ogf(&weapon_key)?, &weapon_key, true)
+            });
+        let right_pose = right_animated
+            .as_ref()
+            .map(|(clip, pose)| (*clip, pose))
             .or_else(|| self.idle_pose(&right, false));
-        let left_pose = if right == left { right_pose } else {
-            left_animated.as_ref().map(|(clip, pose)| (*clip, pose)).or_else(|| self.idle_pose(&left, false))
+        let left_pose = if right == left {
+            right_pose
+        } else {
+            left_animated
+                .as_ref()
+                .map(|(clip, pose)| (*clip, pose))
+                .or_else(|| self.idle_pose(&left, false))
         };
         let (hands_transform, weapon_transform) = right_pose
             .and_then(|(_, pose)| self.configured_attachment_transforms(camera, &right, pose))
             .unwrap_or((root_transform, root_transform));
 
         let mut parts = Vec::new();
-        let weapon_pose = item_animated.as_ref().map(|(clip, pose)| (*clip, pose))
+        let weapon_pose = item_animated
+            .as_ref()
+            .map(|(clip, pose)| (*clip, pose))
             .or_else(|| self.idle_pose(&weapon_key, true));
         self.append_ogf_parts(&weapon_key, weapon_transform, None, weapon_pose, &mut parts);
         let hands_start = parts.len();
-        self.append_hands([&right, &left], hands_transform, [right_pose, left_pose], &mut parts);
+        self.append_hands(
+            [&right, &left],
+            hands_transform,
+            [right_pose, left_pose],
+            &mut parts,
+        );
         for part in &mut parts[..hands_start] {
             // A rigid weapon following the animated hand anchor can use its cached mesh.
             part.transient = item_animated.is_some();
@@ -1716,12 +2074,17 @@ impl HudWeaponController {
                     continue;
                 }
                 visibility.set_visible(bone.id, false);
-                pending.extend(bone.children.iter().filter_map(|id| skeleton.bones.get(*id as usize)));
+                pending.extend(
+                    bone.children
+                        .iter()
+                        .filter_map(|id| skeleton.bones.get(*id as usize)),
+                );
             }
             Some((visibility, root.parent_id))
         });
 
-        let palette = idle_pose.map(|(_, pose)| pose.clone())
+        let palette = idle_pose
+            .map(|(_, pose)| pose.clone())
             .or_else(|| self.evaluate_asset_bone_palette(asset));
         let skinned_parts = palette.and_then(|mut palette| {
             if let Some((mask, parent_id)) = &visibility {
@@ -1751,7 +2114,9 @@ impl HudWeaponController {
                     .vertices
                     .into_iter()
                     .zip(sp.bitangents)
-                    .map(|(sv, bitangent)| hud_vertex(sv.position, sv.normal, sv.uv, sv.tangent, bitangent))
+                    .map(|(sv, bitangent)| {
+                        hud_vertex(sv.position, sv.normal, sv.uv, sv.tangent, bitangent)
+                    })
                     .collect();
                 let tex = sp
                     .texture
@@ -1759,7 +2124,11 @@ impl HudWeaponController {
                     .map(|t| t.texture.clone())
                     .or_else(|| asset.texture_links.first().map(|l| l.diffuse_dds.clone()));
                 out.push(HudDrawPart {
-                    key: format!("{key}#{}#{}#sk_{idx}", hidden_arm.unwrap_or_default(), idle_pose.map_or("", |(clip, _)| clip)),
+                    key: format!(
+                        "{key}#{}#{}#sk_{idx}",
+                        hidden_arm.unwrap_or_default(),
+                        idle_pose.map_or("", |(clip, _)| clip)
+                    ),
                     texture_vpath: tex,
                     shader: sp.texture.map(|link| link.shader),
                     visual_center: sp.visual_center,
@@ -1774,7 +2143,13 @@ impl HudWeaponController {
 
         // Static / rigid OGF child hierarchy fallback
         let default_tex = asset.texture_links.first().map(|l| l.diffuse_dds.clone());
-        collect_static_ogf_parts(&asset.model, &key, root_transform, default_tex.as_deref(), out);
+        collect_static_ogf_parts(
+            &asset.model,
+            &key,
+            root_transform,
+            default_tex.as_deref(),
+            out,
+        );
     }
 
     /// Advance the weapon state machine, smooth camera ADS FOV zoom, timers, particle sparks,
@@ -1791,7 +2166,8 @@ impl HudWeaponController {
         alife: Option<&mut AlifeManager>,
         audio: Option<&mut AudioManager>,
     ) -> Option<ShotReport> {
-        let dt = dt_sec.max(0.0);
+        let dt = finite_non_negative_seconds(dt_sec);
+        let elapsed_sec = finite_non_negative_seconds(elapsed_sec);
         self.sway_time_sec += dt;
         self.fire_cooldown_sec = (self.fire_cooldown_sec - dt).max(0.0);
         self.muzzle_flash_timer_sec = (self.muzzle_flash_timer_sec - dt).max(0.0);
@@ -1948,8 +2324,8 @@ impl HudWeaponController {
             (factor.is_finite() && factor > 0.0).then_some(factor * 0.75)
         });
         let aim_fov = config_zoom.unwrap_or(self.active_weapon().ads_fov_deg);
-        let target_fov = self.base_world_fov_deg
-            + (aim_fov - self.base_world_fov_deg) * self.ads_blend;
+        let target_fov =
+            self.base_world_fov_deg + (aim_fov - self.base_world_fov_deg) * self.ads_blend;
         camera.fov_deg = target_fov;
     }
 
@@ -1986,20 +2362,29 @@ impl HudWeaponController {
 
         // Apply slight upward camera recoil pitch kick
         let pitch_kick = spec_snapshot.recoil_pitch_kick * (1.0 - 0.35 * self.ads_blend);
-        camera.pitch = (camera.pitch + pitch_kick).clamp(
-            -crate::camera::PITCH_LIMIT,
-            crate::camera::PITCH_LIMIT,
-        );
+        camera.pitch = (camera.pitch + pitch_kick)
+            .clamp(-crate::camera::PITCH_LIMIT, crate::camera::PITCH_LIMIT);
 
         // Trigger 3D gunshot report
         if let Some(aud) = audio.as_deref_mut() {
-            aud.play_weapon_fire_3d(&spec_snapshot.shoot_sound, muzzle_world_pos, player_velocity);
+            aud.play_weapon_fire_3d(
+                &spec_snapshot.shoot_sound,
+                muzzle_world_pos,
+                player_velocity,
+            );
         }
 
         // Ballistic raycast vs CformBvh (with penetration) + live ALife entity hitboxes
         let gamemtl = world.and_then(|w| w.gamemtl.as_ref());
-        let default_material = if spec_snapshot.slot == 1 { "objects\\knife" } else { "objects\\bullet" };
-        let bullet_material = spec_snapshot.bullet_material.as_deref().unwrap_or(default_material);
+        let default_material = if spec_snapshot.slot == 1 {
+            "objects\\knife"
+        } else {
+            "objects\\bullet"
+        };
+        let bullet_material = spec_snapshot
+            .bullet_material
+            .as_deref()
+            .unwrap_or(default_material);
         let cform = world.and_then(|w| w.cform.as_ref());
         let mut impacts = Vec::new();
         let mut wallmarks_spawned = 0usize;
@@ -2067,7 +2452,13 @@ impl HudWeaponController {
 
                 // Trigger bullet impact 3D sound at surface point
                 if let Some(aud) = audio.as_deref_mut() {
-                    aud.play_bullet_impact_on_surface(gamemtl, bullet_material, hit.material, surface, hit.point);
+                    aud.play_bullet_impact_on_surface(
+                        gamemtl,
+                        bullet_material,
+                        hit.material,
+                        surface,
+                        hit.point,
+                    );
                 }
 
                 // Spawn surface wallmark (bullet hole) via WallmarksManager unless suppressed
@@ -2344,7 +2735,11 @@ fn hud_vertex(
         let length_sq = axis.into_iter().map(|v| v * v).sum::<f32>();
         length_sq.is_finite() && length_sq > 1e-8
     };
-    let normal = if valid_axis(normal) { normalize3(normal) } else { [0.0, 1.0, 0.0] };
+    let normal = if valid_axis(normal) {
+        normalize3(normal)
+    } else {
+        [0.0, 1.0, 0.0]
+    };
     let (tangent, bitangent) = if valid_axis(tangent) && valid_axis(bitangent) {
         (normalize3(tangent), normalize3(bitangent))
     } else {
@@ -2417,21 +2812,62 @@ fn make_box_mesh(min: [f32; 3], max: [f32; 3]) -> (Vec<HudVertex>, Vec<u16>) {
     let [x1, y1, z1] = max;
     let verts = vec![
         // Front (+Z)
-        XRayVertex { position: [x0, y0, z1], normal: [0.0, 0.0, 1.0], uv: [0.0, 1.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [x1, y0, z1], normal: [0.0, 0.0, 1.0], uv: [1.0, 1.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [x1, y1, z1], normal: [0.0, 0.0, 1.0], uv: [1.0, 0.0], tangent: [1.0, 0.0, 0.0] },
-        XRayVertex { position: [x0, y1, z1], normal: [0.0, 0.0, 1.0], uv: [0.0, 0.0], tangent: [1.0, 0.0, 0.0] },
+        XRayVertex {
+            position: [x0, y0, z1],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 1.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [x1, y0, z1],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 1.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [x1, y1, z1],
+            normal: [0.0, 0.0, 1.0],
+            uv: [1.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [x0, y1, z1],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0, 0.0],
+            tangent: [1.0, 0.0, 0.0],
+        },
         // Back (-Z)
-        XRayVertex { position: [x1, y0, z0], normal: [0.0, 0.0, -1.0], uv: [0.0, 1.0], tangent: [-1.0, 0.0, 0.0] },
-        XRayVertex { position: [x0, y0, z0], normal: [0.0, 0.0, -1.0], uv: [1.0, 1.0], tangent: [-1.0, 0.0, 0.0] },
-        XRayVertex { position: [x0, y1, z0], normal: [0.0, 0.0, -1.0], uv: [1.0, 0.0], tangent: [-1.0, 0.0, 0.0] },
-        XRayVertex { position: [x1, y1, z0], normal: [0.0, 0.0, -1.0], uv: [0.0, 0.0], tangent: [-1.0, 0.0, 0.0] },
+        XRayVertex {
+            position: [x1, y0, z0],
+            normal: [0.0, 0.0, -1.0],
+            uv: [0.0, 1.0],
+            tangent: [-1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [x0, y0, z0],
+            normal: [0.0, 0.0, -1.0],
+            uv: [1.0, 1.0],
+            tangent: [-1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [x0, y1, z0],
+            normal: [0.0, 0.0, -1.0],
+            uv: [1.0, 0.0],
+            tangent: [-1.0, 0.0, 0.0],
+        },
+        XRayVertex {
+            position: [x1, y1, z0],
+            normal: [0.0, 0.0, -1.0],
+            uv: [0.0, 0.0],
+            tangent: [-1.0, 0.0, 0.0],
+        },
     ];
     let indices = vec![
         0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 5, 0, 3, 5, 3, 6, 1, 4, 7, 1, 7, 2, 3, 2, 7, 3, 7, 6,
         5, 4, 1, 5, 1, 0,
     ];
-    let verts = verts.into_iter()
+    let verts = verts
+        .into_iter()
         .map(|v| hud_vertex(v.position, v.normal, v.uv, v.tangent, [0.0; 3]))
         .collect();
     (verts, indices)
@@ -2518,7 +2954,11 @@ fn build_quad_wallmark_fallback(
     let v1 = mk(corners[1]);
     let v2 = mk(corners[2]);
     let v3 = mk(corners[3]);
-    let time_end = if cfg.ttl < 0.0 { -1.0 } else { cfg.ttl.max(1.0) };
+    let time_end = if cfg.ttl < 0.0 {
+        -1.0
+    } else {
+        cfg.ttl.max(1.0)
+    };
     Some(StaticWallmarkRecord {
         bounds_center: offset,
         bounds_radius: sz * std::f32::consts::SQRT_2,
@@ -2625,8 +3065,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
     use xray_formats::cform::{CformModel, CformTriangle};
     use xray_formats::chunk::ChunkWriter;
-    use xray_formats::gamemtl::{gamemtl_chunks, gamemtl_root_chunks, GameMaterial};
-    use xray_formats::ogf::{ogf_chunks, skel_vert_type, OgfVisualType, VertBoned1W};
+    use xray_formats::gamemtl::{GameMaterial, gamemtl_chunks, gamemtl_root_chunks};
+    use xray_formats::ogf::{OgfVisualType, VertBoned1W, ogf_chunks, skel_vert_type};
 
     struct TempDirGuard(PathBuf);
     impl Drop for TempDirGuard {
@@ -2643,6 +3083,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("xray_hud_weapon_{tag}_{nonce}"));
         fs::create_dir_all(&dir).expect("create temp test dir");
         TempDirGuard(dir)
+    }
+
+    #[test]
+    fn weapon_timing_rejects_non_finite_and_negative_deltas() {
+        assert_eq!(finite_non_negative_seconds(f32::NAN), 0.0);
+        assert_eq!(finite_non_negative_seconds(f32::INFINITY), 0.0);
+        assert_eq!(finite_non_negative_seconds(f32::NEG_INFINITY), 0.0);
+        assert_eq!(finite_non_negative_seconds(-1.0), 0.0);
+        assert_eq!(finite_non_negative_seconds(0.0), 0.0);
+        assert_eq!(finite_non_negative_seconds(0.25), 0.25);
     }
 
     fn write_gamemtl_blob(materials: &[GameMaterial]) -> Vec<u8> {
@@ -2769,15 +3219,36 @@ mod tests {
         // Hold RMB -> smooth ADS zoom & Aiming state
         input.on_mouse_down(crate::input::MouseButton::Right);
         for _ in 0..20 {
-            ctrl.step(1.0 / 60.0, &input, &mut cam, [0.0; 3], 1.0, None, None, None);
+            ctrl.step(
+                1.0 / 60.0,
+                &input,
+                &mut cam,
+                [0.0; 3],
+                1.0,
+                None,
+                None,
+                None,
+            );
         }
         assert_eq!(ctrl.state, WeaponState::Aiming);
-        assert!(cam.fov_deg < DEFAULT_FOV_DEG - 4.0, "ADS must zoom camera FOV");
+        assert!(
+            cam.fov_deg < DEFAULT_FOV_DEG - 4.0,
+            "ADS must zoom camera FOV"
+        );
         assert!(ctrl.current_hud_fov_factor() < ctrl.base_hud_fov_factor);
 
         // Fire 2 rounds under RPM cadence while holding LMB on full-auto AK-74
         input.on_mouse_down(crate::input::MouseButton::Left);
-        let shot1 = ctrl.step(1.0 / 60.0, &input, &mut cam, [0.0; 3], 1.05, None, None, None);
+        let shot1 = ctrl.step(
+            1.0 / 60.0,
+            &input,
+            &mut cam,
+            [0.0; 3],
+            1.05,
+            None,
+            None,
+            None,
+        );
         assert!(shot1.is_some());
         assert_eq!(ctrl.active_weapon().ammo_in_clip, initial_ammo - 1);
         assert!(ctrl.muzzle_flash_light().is_some());
@@ -2803,18 +3274,39 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_second, "full-auto cadence must fire next round after cooldown");
+        assert!(
+            saw_second,
+            "full-auto cadence must fire next round after cooldown"
+        );
         input.on_mouse_up(crate::input::MouseButton::Left);
         input.on_mouse_up(crate::input::MouseButton::Right);
 
         // Trigger Reload (`R`) and advance through clip timer
         input.begin_frame();
         input.on_key_down(EngineInput::VK_KEY_R);
-        ctrl.step(1.0 / 60.0, &input, &mut cam, [0.0; 3], 1.2, None, None, None);
+        ctrl.step(
+            1.0 / 60.0,
+            &input,
+            &mut cam,
+            [0.0; 3],
+            1.2,
+            None,
+            None,
+            None,
+        );
         assert_eq!(ctrl.state, WeaponState::Reloading);
         for _ in 0..140 {
             input.begin_frame();
-            ctrl.step(1.0 / 60.0, &input, &mut cam, [0.0; 3], 3.5, None, None, None);
+            ctrl.step(
+                1.0 / 60.0,
+                &input,
+                &mut cam,
+                [0.0; 3],
+                3.5,
+                None,
+                None,
+                None,
+            );
         }
         assert_eq!(ctrl.active_weapon().ammo_in_clip, 30);
         assert_eq!(ctrl.reloads_completed, 1);
@@ -2822,11 +3314,29 @@ mod tests {
         // Swap slot to Slot2 (`PM` pistol) via Holstering -> Unholstering
         input.begin_frame();
         input.on_key_down(EngineInput::VK_KEY_2);
-        ctrl.step(1.0 / 60.0, &input, &mut cam, [0.0; 3], 3.6, None, None, None);
+        ctrl.step(
+            1.0 / 60.0,
+            &input,
+            &mut cam,
+            [0.0; 3],
+            3.6,
+            None,
+            None,
+            None,
+        );
         assert_eq!(ctrl.state, WeaponState::Holstering);
         for _ in 0..45 {
             input.begin_frame();
-            ctrl.step(1.0 / 60.0, &input, &mut cam, [0.0; 3], 4.5, None, None, None);
+            ctrl.step(
+                1.0 / 60.0,
+                &input,
+                &mut cam,
+                [0.0; 3],
+                4.5,
+                None,
+                None,
+                None,
+            );
         }
         assert_eq!(ctrl.active_slot, 2);
         assert_eq!(ctrl.state, WeaponState::Idle);
@@ -2869,7 +3379,8 @@ mod tests {
             shoot_factor: 1.35,
             ..Default::default()
         };
-        let gamemtl = GameMaterialLibrary::parse(&write_gamemtl_blob(&[wood, concrete])).expect("gamemtl");
+        let gamemtl =
+            GameMaterialLibrary::parse(&write_gamemtl_blob(&[wood, concrete])).expect("gamemtl");
 
         let world = LoadedWorld {
             level_dir: "levels\\test".to_string(),
@@ -2930,11 +3441,19 @@ mod tests {
             )
             .expect("shot report");
 
-        assert_eq!(report.impacts.len(), 2, "bullet must penetrate wood wall and hit concrete");
+        assert_eq!(
+            report.impacts.len(),
+            2,
+            "bullet must penetrate wood wall and hit concrete"
+        );
         assert_eq!(report.impacts[0].surface, SurfaceMaterialCategory::Wood);
         assert_eq!(report.impacts[1].surface, SurfaceMaterialCategory::Concrete);
         assert!(report.impacts[0].damage > report.impacts[1].damage);
-        assert_eq!(ctrl.wallmarks.len(), 2, "two bullet-hole decals added to WallmarksManager");
+        assert_eq!(
+            ctrl.wallmarks.len(),
+            2,
+            "two bullet-hole decals added to WallmarksManager"
+        );
         assert!(report.sparks_spawned >= 8);
         assert!(!ctrl.active_gpu_particles().is_empty());
 
@@ -2950,7 +3469,8 @@ mod tests {
     fn weapon_sounds_follow_inherited_config_and_layer_aliases() {
         use xray_core::ltx_loader::LoadedLtxSource;
         let config = OwnedLtxDocument::from_sources(&[LoadedLtxSource {
-            virtual_path: "weapons.ltx".into(), depth: 0,
+            virtual_path: "weapons.ltx".into(),
+            depth: 0,
             text: r#"
 [base]
 snd_shoot = rifle_report
@@ -2963,7 +3483,8 @@ snd_2_layer = weapons\mechanism
 snd_1_layer = cycle
 [broken]
 snd_shoot = cycle
-"#.into(),
+"#
+            .into(),
         }]);
         let mut spec = WeaponSpec::default_loadout()[2].clone();
         apply_weapon_sound_config(&mut spec, &config);
@@ -2985,12 +3506,25 @@ snd_shoot = cycle
         let mut ctrl = HudWeaponController::default();
         ctrl.ensure_active_ogfs_loaded(&vfs);
         assert_eq!(ctrl.slots[2].shoot_sound, "weapons/custom_report");
-        assert_eq!(ctrl.active_hands_ogfs(), ["hands/default.ogf", "hands/default.ogf"]);
+        assert_eq!(
+            ctrl.active_hands_ogfs(),
+            ["hands/default.ogf", "hands/default.ogf"]
+        );
         let mut inventory = crate::ui_inventory::InventoryManager::new_starter();
         inventory.sync_hud_weapon(&mut ctrl);
-        assert_eq!(ctrl.active_hands_ogfs(), ["hands/suit.ogf", "hands/suit.ogf"]);
-        assert!(inventory.unequip_slot(crate::ui_inventory::EquipmentSlot::Armor, Some(&mut ctrl), None));
-        assert_eq!(ctrl.active_hands_ogfs(), ["hands/default.ogf", "hands/default.ogf"]);
+        assert_eq!(
+            ctrl.active_hands_ogfs(),
+            ["hands/suit.ogf", "hands/suit.ogf"]
+        );
+        assert!(inventory.unequip_slot(
+            crate::ui_inventory::EquipmentSlot::Armor,
+            Some(&mut ctrl),
+            None
+        ));
+        assert_eq!(
+            ctrl.active_hands_ogfs(),
+            ["hands/default.ogf", "hands/default.ogf"]
+        );
         ctrl.slots[2] = WeaponSpec::default_loadout()[2].clone();
         ctrl.ensure_active_ogfs_loaded(&vfs);
         assert_eq!(ctrl.slots[2].shoot_sound, "weapons/custom_report");
@@ -3004,7 +3538,8 @@ snd_shoot = cycle
         fs::create_dir_all(&wpn_dir).unwrap();
         fs::create_dir_all(&hand_dir).unwrap();
 
-        let ogf_bytes = build_synthetic_skeletal_ogf_bytes(0, &[("wpn_body", ""), ("wpn_bolt", "wpn_body")]);
+        let ogf_bytes =
+            build_synthetic_skeletal_ogf_bytes(0, &[("wpn_body", ""), ("wpn_bolt", "wpn_body")]);
         fs::write(wpn_dir.join("wpn_ak74_hud.ogf"), &ogf_bytes).unwrap();
         fs::write(hand_dir.join("hand_stalker_hud.ogf"), &ogf_bytes).unwrap();
 
@@ -3015,8 +3550,16 @@ snd_shoot = cycle
         let cam = FirstPersonCamera::new(1280, 720);
         ctrl.recoil_kick = 0.05;
         let parts = ctrl.collect_hud_draw_parts(&cam, Some(&vfs));
-        assert_eq!(parts.len(), 2, "both weapon HUD OGF and hand HUD OGF must stream & skin");
-        assert!(parts.iter().all(|p| p.vertices.len() == 3 && p.indices.len() == 3));
+        assert_eq!(
+            parts.len(),
+            2,
+            "both weapon HUD OGF and hand HUD OGF must stream & skin"
+        );
+        assert!(
+            parts
+                .iter()
+                .all(|p| p.vertices.len() == 3 && p.indices.len() == 3)
+        );
     }
 
     #[test]
@@ -3026,10 +3569,27 @@ snd_shoot = cycle
         let meshes = dir.0.join("meshes");
         fs::create_dir_all(&configs).unwrap();
         fs::create_dir_all(&meshes).unwrap();
-        fs::write(configs.join("system.ltx"), "[actor_hud_05]\nvisual = right\nvisual_2 = left\n").unwrap();
-        let bones = [("root", ""), ("r_clavicle", "root"), ("l_clavicle", "root"), ("l_hand", "l_clavicle")];
-        fs::write(meshes.join("right.ogf"), build_synthetic_skeletal_ogf_bytes(3, &bones)).unwrap();
-        fs::write(meshes.join("left.ogf"), build_synthetic_skeletal_ogf_bytes(3, &bones)).unwrap();
+        fs::write(
+            configs.join("system.ltx"),
+            "[actor_hud_05]\nvisual = right\nvisual_2 = left\n",
+        )
+        .unwrap();
+        let bones = [
+            ("root", ""),
+            ("r_clavicle", "root"),
+            ("l_clavicle", "root"),
+            ("l_hand", "l_clavicle"),
+        ];
+        fs::write(
+            meshes.join("right.ogf"),
+            build_synthetic_skeletal_ogf_bytes(3, &bones),
+        )
+        .unwrap();
+        fs::write(
+            meshes.join("left.ogf"),
+            build_synthetic_skeletal_ogf_bytes(3, &bones),
+        )
+        .unwrap();
         let mut vfs = VirtualFileSystem::new();
         vfs.mount_loose_dir(&dir.0);
 
@@ -3047,7 +3607,9 @@ snd_shoot = cycle
         let meshes = dir.0.join("meshes");
         fs::create_dir_all(&configs).unwrap();
         fs::create_dir_all(&meshes).unwrap();
-        fs::write(configs.join("system.ltx"), "\
+        fs::write(
+            configs.join("system.ltx"),
+            "\
 [wpn_ak74]
 hud = ak_hud
 scope_zoom_factor = 20
@@ -3065,7 +3627,9 @@ item_position = 0.2, 0, 0
 [actor_hud_05]
 visual = test_hands
 ancor_0 = lead_gun
-").unwrap();
+",
+        )
+        .unwrap();
         let model = build_synthetic_skeletal_ogf_bytes(0, &[("lead_gun", "")]);
         fs::write(meshes.join("test_hands.ogf"), &model).unwrap();
         fs::write(meshes.join("test_weapon.ogf"), &model).unwrap();
@@ -3077,10 +3641,14 @@ ancor_0 = lead_gun
         assert_eq!(ctrl.active_weapon_ogf(), "test_weapon.ogf");
         assert!(ctrl.cached_ogf("test_weapon.ogf").is_some());
         let hands_path = "test_hands.ogf";
-        let mut pose = ctrl.evaluate_asset_bone_palette(ctrl.cached_ogf(hands_path).unwrap()).unwrap();
+        let mut pose = ctrl
+            .evaluate_asset_bone_palette(ctrl.cached_ogf(hands_path).unwrap())
+            .unwrap();
         pose.model_transforms[0][3][0] = 0.5;
         let camera = FirstPersonCamera::new(1280, 720);
-        let (hands, item) = ctrl.configured_attachment_transforms(&camera, hands_path, &pose).unwrap();
+        let (hands, item) = ctrl
+            .configured_attachment_transforms(&camera, hands_path, &pose)
+            .unwrap();
         assert!((hands[3][0] - (camera.position[0] + 0.1)).abs() < 1e-5);
         assert!((item[3][0] - hands[3][0] - 0.7).abs() < 1e-5);
 
@@ -3090,15 +3658,27 @@ ancor_0 = lead_gun
             ctrl.idle_poses.insert(key, Some(pose.clone()));
         }
         assert_eq!(ctrl.idle_pose(hands_path, false).unwrap().0, "custom_idle");
-        assert_eq!(ctrl.idle_pose_key(hands_path, "anm_idle_aim", true).unwrap().1, "item_aim");
+        assert_eq!(
+            ctrl.idle_pose_key(hands_path, "anm_idle_aim", true)
+                .unwrap()
+                .1,
+            "item_aim"
+        );
 
-        use xray_formats::omf::{BoneMotionTrack, BoneTranslationKeys, MotionClip, MotionDef,
-            MotionPartition, MotionPartitionBone, QuantizedRotKey};
+        use xray_formats::omf::{
+            BoneMotionTrack, BoneTranslationKeys, MotionClip, MotionDef, MotionPartition,
+            MotionPartitionBone, QuantizedRotKey,
+        };
         let track = BoneMotionTrack {
             flags: 0,
             frame_count: 4,
             rot_crc32: None,
-            rot_keys: vec![QuantizedRotKey { x: 0, y: 0, z: 0, w: i16::MAX }],
+            rot_keys: vec![QuantizedRotKey {
+                x: 0,
+                y: 0,
+                z: 0,
+                w: i16::MAX,
+            }],
             translation: BoneTranslationKeys::Quantized8 {
                 crc32: 0,
                 keys: vec![[0; 3], [1, 0, 0], [2, 0, 0], [1, 0, 0]],
@@ -3110,32 +3690,60 @@ ancor_0 = lead_gun
             sm_params_version: 4,
             partitions: vec![MotionPartition {
                 name: "hands".into(),
-                bones: vec![MotionPartitionBone { name: "lead_gun".into(), motion_bone_index: 0 }],
+                bones: vec![MotionPartitionBone {
+                    name: "lead_gun".into(),
+                    motion_bone_index: 0,
+                }],
             }],
             defs: vec![MotionDef {
-                name: "custom_idle".into(), bone_or_part: 0, motion: 1,
-                speed: 1.0, power: 1.0, accrue: 4.0, falloff: 2.0,
-                flags: 0, marks: Vec::new(),
+                name: "custom_idle".into(),
+                bone_or_part: 0,
+                motion: 1,
+                speed: 1.0,
+                power: 1.0,
+                accrue: 4.0,
+                falloff: 2.0,
+                flags: 0,
+                marks: Vec::new(),
             }],
             clips: vec![
-                MotionClip { name: "custom_walk".into(), frame_count: 4, tracks: vec![track.clone()] },
                 MotionClip {
-                    name: "custom_idle".into(), frame_count: 4,
+                    name: "custom_walk".into(),
+                    frame_count: 4,
+                    tracks: vec![track.clone()],
+                },
+                MotionClip {
+                    name: "custom_idle".into(),
+                    frame_count: 4,
                     tracks: vec![BoneMotionTrack {
-                        translation: BoneTranslationKeys::Static { init_t: [0.5, 0.0, 0.0] },
+                        translation: BoneTranslationKeys::Static {
+                            init_t: [0.5, 0.0, 0.0],
+                        },
                         ..track
                     }],
                 },
             ],
         });
         let motions = ctrl.movement_motions.entry(hands_path.into()).or_default();
-        motions.insert("custom_walk".into(), Some(HudMovementMotion { library: Arc::clone(&library), index: 0 }));
-        motions.insert("custom_idle".into(), Some(HudMovementMotion { library, index: 1 }));
+        motions.insert(
+            "custom_walk".into(),
+            Some(HudMovementMotion {
+                library: Arc::clone(&library),
+                index: 0,
+            }),
+        );
+        motions.insert(
+            "custom_idle".into(),
+            Some(HudMovementMotion { library, index: 1 }),
+        );
         ctrl.step_locomotion(0.025, true, false, false, [1.0; 2]);
         let start = ctrl.collect_hud_draw_parts(&camera, Some(&vfs));
         ctrl.step_locomotion(0.025, true, false, false, [1.0; 2]);
         let next = ctrl.collect_hud_draw_parts(&camera, Some(&vfs));
-        assert!(next.iter().any(|part| part.transient && part.key.starts_with(hands_path)));
+        assert!(
+            next.iter()
+                .any(|part| part.transient && part.key.starts_with(hands_path))
+        );
         assert!((next[0].world_transform[3][0] - start[0].world_transform[3][0]).abs() > 0.01);
         assert!(ctrl.movement_camera(&camera).unwrap().position[1] > camera.position[1]);
         ctrl.step_locomotion(0.0, false, false, false, [1.0; 2]);
@@ -3159,7 +3767,9 @@ ancor_0 = lead_gun
         ctrl.aim_requested = true;
         ctrl.ads_blend = 1.0;
         assert_eq!(ctrl.idle_pose(hands_path, false).unwrap().0, "custom_aim");
-        let (hands, item) = ctrl.configured_attachment_transforms(&camera, hands_path, &pose).unwrap();
+        let (hands, item) = ctrl
+            .configured_attachment_transforms(&camera, hands_path, &pose)
+            .unwrap();
         assert!((item[3][0] - hands[3][0]).abs() < 1e-5);
         assert!((item[3][2] - hands[3][2] + 0.7).abs() < 1e-5);
         let mut camera = camera;

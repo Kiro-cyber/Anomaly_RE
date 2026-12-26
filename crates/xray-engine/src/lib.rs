@@ -14,9 +14,9 @@ pub mod render_bridge;
 mod script_bootstrap;
 pub mod timer;
 pub mod ui_inventory;
-pub mod ui_pda;
-mod ui_pause;
 mod ui_message_box;
+mod ui_pause;
+pub mod ui_pda;
 pub mod window;
 pub mod world_loader;
 
@@ -24,24 +24,22 @@ pub use xray_audio;
 pub use xray_audio::{AudioListener, AudioManager, AudioManagerConfig, SurfaceMaterialCategory};
 
 pub use alife_manager::{AlifeManager, EntityRole, LiveAlifeEntity, RemotePeerAvatar};
-pub use camera::{FirstPersonCamera, DEFAULT_FAR_Z, DEFAULT_FOV_DEG, DEFAULT_NEAR_Z};
+pub use camera::{DEFAULT_FAR_Z, DEFAULT_FOV_DEG, DEFAULT_NEAR_Z, FirstPersonCamera};
 pub use game_loop::{EngineConfig, EngineRuntime, NetworkSession};
-pub use launcher::{resolve_game_root, validate_game_root, LauncherConfig, LauncherError};
-pub use script_bootstrap::bootstrap_scripts;
 pub use hud_weapon::{
-    hud_projection_matrix, BallisticImpact, HudDrawPart, HudWeaponController, ShotReport,
-    WeaponFireMode, WeaponSpec, WeaponState,
+    BallisticImpact, HudDrawPart, HudWeaponController, ShotReport, WeaponFireMode, WeaponSpec,
+    WeaponState, hud_projection_matrix,
 };
 pub use input::{Action, EngineInput, MouseButton};
+pub use launcher::{LauncherConfig, LauncherError, resolve_game_root, validate_game_root};
 pub use level_transition::{
-    canonical_level_name, lookup_level_metadata, resolve_level_vfs_dir, ActiveTransition,
-    LevelChangerVolume, LevelTransitionManager, TransitionState, TransitionStepOutput,
-    TransitionUiLayout, TravelPrompt, ZoneLevelMetadata,
+    ActiveTransition, LevelChangerVolume, LevelTransitionManager, TransitionState,
+    TransitionStepOutput, TransitionUiLayout, TravelPrompt, ZoneLevelMetadata,
+    canonical_level_name, lookup_level_metadata, resolve_level_vfs_dir,
 };
 pub use physics::{CapsuleConfig, StalkerController};
 pub use render_bridge::{FrameRenderStats, HudOverlayState, RenderBridge, RenderBridgeConfig};
-pub use xray_render_api::{CameraFrame, FrameLight, FrameSubmit, RendererBackend, RendererBackendDyn};
-pub use xray_render_dx12::Dx12Backend;
+pub use script_bootstrap::bootstrap_scripts;
 pub use timer::EngineTimer;
 pub use ui_inventory::{
     DialoguePromptState, DragState, EquipmentSlot, InventoryItem, InventoryLayout,
@@ -53,3 +51,7 @@ pub use world_loader::{
     LevelLoadConfig, LoadedDynamicModel, LoadedVisualMesh, LoadedWorld, WorldLoadError,
     WorldLoadSummary, WorldLoader, WorldWeatherState,
 };
+pub use xray_render_api::{
+    CameraFrame, FrameLight, FrameSubmit, RendererBackend, RendererBackendDyn,
+};
+pub use xray_render_dx12::Dx12Backend;

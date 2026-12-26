@@ -34,7 +34,10 @@ const ALIAS_MAP: &[(&str, &str)] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VfsSource {
     LooseFile(PathBuf),
-    Archive { archive_name: String, entry_name: String },
+    Archive {
+        archive_name: String,
+        entry_name: String,
+    },
 }
 
 /// Normalize an X-Ray engine path or `$game_*$` alias into canonical lowercase segments.
@@ -77,8 +80,10 @@ fn normalize_virtual_segments(raw: &str) -> Result<Vec<String>, VfsError> {
             continue;
         }
         // Windows normalizes trailing spaces and dots in path components.
-        // Reject those spellings of parent traversal before they reach disk I/O.
-        if part.trim_end_matches(|ch| ch == ' ' || ch == '.') == ".." {
+        // Reject those spellings of parent traversal before they reach disk I/O;
+        // components made only of dots (>=2) and spaces resolve to `..` or are invalid.
+        let stripped = part.trim_end_matches([' ', '.']);
+        if stripped.is_empty() && part.bytes().filter(|&b| b == b'.').count() >= 2 {
             return Err(VfsError::InvalidPath(format!(
                 "path traversal '..' is not allowed: '{raw}'"
             )));
@@ -139,9 +144,7 @@ impl Default for VirtualFileSystem {
     }
 }
 
-fn failed_batch_chunk<'a>(
-    paths: &[&'a str],
-) -> Vec<(&'a str, Result<Vec<u8>, VfsError>)> {
+fn failed_batch_chunk<'a>(paths: &[&'a str]) -> Vec<(&'a str, Result<Vec<u8>, VfsError>)> {
     paths
         .iter()
         .map(|&path| {
@@ -376,22 +379,22 @@ impl VirtualFileSystem {
             .clamp(1, paths.len());
         let chunk_size = paths.len().div_ceil(max_workers);
 
-        let chunk_results: Vec<Vec<_>> =
-            std::thread::scope(|scope| {
-                let mut handles = Vec::new();
-                for slice in paths.chunks(chunk_size) {
-                    handles.push((slice, scope.spawn(move || {
-                        slice.iter().map(|&p| (p, self.read_bytes(p))).collect()
-                    })));
-                }
-                handles
-                    .into_iter()
-                    .map(|(slice, handle)| match handle.join() {
-                        Ok(results) => results,
-                        Err(_) => failed_batch_chunk(slice),
-                    })
-                    .collect()
-            });
+        let chunk_results: Vec<Vec<_>> = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for slice in paths.chunks(chunk_size) {
+                handles.push((
+                    slice,
+                    scope.spawn(move || slice.iter().map(|&p| (p, self.read_bytes(p))).collect()),
+                ));
+            }
+            handles
+                .into_iter()
+                .map(|(slice, handle)| match handle.join() {
+                    Ok(results) => results,
+                    Err(_) => failed_batch_chunk(slice),
+                })
+                .collect()
+        });
 
         chunk_results.into_iter().flatten().collect()
     }
@@ -547,7 +550,12 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let p = std::env::temp_dir().join(format!("xray_vfs_test_{}_{}_{}", std::process::id(), nanos, tag));
+        let p = std::env::temp_dir().join(format!(
+            "xray_vfs_test_{}_{}_{}",
+            std::process::id(),
+            nanos,
+            tag
+        ));
         std::fs::create_dir_all(&p).unwrap();
         p
     }
@@ -594,7 +602,12 @@ mod tests {
 
     #[test]
     fn test_path_normalization_rejects_windows_traversal_and_drive_components() {
-        for path in [".. \\outside.ltx", ".. .\\outside.ltx", "C:\\outside.ltx", "configs\\bad:name.ltx"] {
+        for path in [
+            ".. \\outside.ltx",
+            ".. .\\outside.ltx",
+            "C:\\outside.ltx",
+            "configs\\bad:name.ltx",
+        ] {
             assert!(normalize_virtual_path(path).is_err(), "accepted {path}");
         }
         assert_eq!(
@@ -603,6 +616,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn test_path_normalization_aliases_and_traversal_guard() {
         assert_eq!(
             normalize_virtual_path("$game_textures$/ui//cursor_cross.dds").unwrap(),
@@ -660,7 +674,10 @@ mod tests {
 
             let vfs = VirtualFileSystem::mount_game_root(&root).unwrap();
             assert_eq!(vfs.read_bytes("textures/test.dds").unwrap(), texture);
-            assert_eq!(vfs.read_bytes("configs/settings.ltx").unwrap(), b"user override");
+            assert_eq!(
+                vfs.read_bytes("configs/settings.ltx").unwrap(),
+                b"user override"
+            );
             assert_eq!(
                 vfs.archives()[0].read_file("configs/settings.ltx").unwrap(),
                 b"stock settings",
@@ -688,15 +705,24 @@ mod tests {
         ]);
         let patch_xdb = build_synthetic_db(&[
             ("configs\\system.ltx", b"from_patch_xdb", false),
-            ("configs\\weapons\\ak74.ltx", b"ak74_patch_v2_rebalanced", true),
+            (
+                "configs\\weapons\\ak74.ltx",
+                b"ak74_patch_v2_rebalanced",
+                true,
+            ),
         ]);
 
         std::fs::write(db_dir.join("base.db0"), &base_db).unwrap();
         std::fs::write(root.join("patch.xdb0"), &patch_xdb).unwrap();
         // Loose gamedata overrides both archives for system.ltx
-        std::fs::write(gamedata_dir.join("configs\\system.ltx"), b"from_loose_gamedata").unwrap();
+        std::fs::write(
+            gamedata_dir.join("configs\\system.ltx"),
+            b"from_loose_gamedata",
+        )
+        .unwrap();
 
-        let vfs = VirtualFileSystem::mount_game_root(&root).expect("mount_game_root should succeed");
+        let vfs =
+            VirtualFileSystem::mount_game_root(&root).expect("mount_game_root should succeed");
         assert_eq!(vfs.archive_count(), 2);
         assert_eq!(vfs.loose_mount_count(), 1);
         assert_eq!(vfs.archive_entry_count(), 3);

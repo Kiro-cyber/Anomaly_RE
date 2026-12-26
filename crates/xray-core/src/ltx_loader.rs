@@ -4,8 +4,8 @@
 //! cleanly through an abstract reader/listing callback so `xray-core` remains zero-dependency
 //! and works identically over both `std::fs` and `xray-vfs::VirtualFileSystem`.
 
-use std::collections::{HashMap, HashSet};
 use crate::LtxDocument;
+use std::collections::{HashMap, HashSet};
 
 /// Result of resolving an `#include` directive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,10 +192,7 @@ impl OwnedLtxDocument {
     /// Merge multiple loaded LTX sources using `LtxDocument::parse_sources` and materialize
     /// an owned document independent of source buffer lifetimes.
     pub fn from_sources(sources: &[LoadedLtxSource]) -> Self {
-        let pairs: Vec<(i32, &str)> = sources
-            .iter()
-            .map(|s| (s.depth, s.text.as_str()))
-            .collect();
+        let pairs: Vec<(i32, &str)> = sources.iter().map(|s| (s.depth, s.text.as_str())).collect();
         let borrowed = LtxDocument::parse_sources(&pairs);
 
         let mut owned = Self {
@@ -284,16 +281,23 @@ fn normalize_rel_path(path: &str) -> String {
 /// Reject paths that could escape a provider's virtual root. Leading separators
 /// are normalized as root-relative by normalize_rel_path; parent components,
 /// drive-qualified paths, and embedded NULs are never valid include targets.
+fn is_parent_traversal_component(part: &str) -> bool {
+    // Windows strips trailing spaces/dots from path components, so a component
+    // made up exclusively of dots (at least two) and spaces resolves to `..`
+    // or an invalid name; reject every such spelling (`..`, `.. `, `.. .`, ...).
+    let stripped = part.trim_end_matches([' ', '.']);
+    stripped.is_empty() && part.bytes().filter(|&b| b == b'.').count() >= 2
+}
+
 fn is_safe_rel_path(path: &str) -> bool {
     let normalized = normalize_rel_path(path);
     !normalized.is_empty()
         && !normalized.contains('\0')
-        // Windows strips trailing spaces/dots from path components, so reject
-        // spellings such as ".. " and ".. ." as traversal too.
+        && !normalized.split('\\').any(is_parent_traversal_component)
         && !normalized
             .split('\\')
-            .any(|part| part.trim_end_matches(|ch| ch == ' ' || ch == '.') == "..")
-        && !normalized.split('\\').next().is_some_and(|part| part.contains(':'))
+            .next()
+            .is_some_and(|part| part.contains(':'))
 }
 
 fn join_rel_path(base_dir: &str, child: &str) -> String {
@@ -361,7 +365,11 @@ mod tests {
         .unwrap();
 
         assert_eq!(sources.len(), 2);
-        assert!(sources.iter().any(|source| source.virtual_path == "safe.ltx"));
+        assert!(
+            sources
+                .iter()
+                .any(|source| source.virtual_path == "safe.ltx")
+        );
         assert!(!sources.iter().any(|source| source.text.contains("escaped")));
     }
 
@@ -385,7 +393,8 @@ mod tests {
 
     #[test]
     fn test_extract_includes_and_glob() {
-        let doc = "\u{feff}; comment\n#include \"materials_*.ltx\"\n#include \"weapons\\ak74.ltx\"\n";
+        let doc =
+            "\u{feff}; comment\n#include \"materials_*.ltx\"\n#include \"weapons\\ak74.ltx\"\n";
         assert_eq!(
             extract_includes(doc),
             vec!["materials_*.ltx", "weapons\\ak74.ltx"]

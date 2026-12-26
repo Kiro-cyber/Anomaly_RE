@@ -47,6 +47,9 @@ pub struct GpuLight {
     pub attenuation: [f32; 2],
 }
 
+const _: () = assert!(std::mem::size_of::<GpuLight>() == 64);
+const _: () = assert!(std::mem::align_of::<GpuLight>() == 16);
+
 impl Default for GpuLight {
     fn default() -> Self {
         Self {
@@ -72,19 +75,27 @@ impl GpuLight {
             && self.light_type < LightType::Directional as u32
             && self.spot_params.iter().all(|value| value.is_finite())
             && (self.light_type != LightType::Spot as u32
-                || (self.direction.iter().map(|value| (*value as f64).powi(2)).sum::<f64>() > 1.0e-10
-                    && self.spot_params.iter().all(|value| (-1.0..=1.0).contains(value))
+                || (self
+                    .direction
+                    .iter()
+                    .map(|value| (*value as f64).powi(2))
+                    .sum::<f64>()
+                    > 1.0e-10
+                    && self
+                        .spot_params
+                        .iter()
+                        .all(|value| (-1.0..=1.0).contains(value))
                     && self.spot_params[0] >= self.spot_params[1]))
-            && self.attenuation.iter().all(|value| value.is_finite() && *value >= 0.0)
+            && self
+                .attenuation
+                .iter()
+                .all(|value| value.is_finite() && *value >= 0.0)
     }
 
     /// Return the raw byte slice for a list of GPU lights
     pub fn as_bytes(lights: &[GpuLight]) -> &[u8] {
         unsafe {
-            std::slice::from_raw_parts(
-                lights.as_ptr().cast::<u8>(),
-                std::mem::size_of_val(lights),
-            )
+            std::slice::from_raw_parts(lights.as_ptr().cast::<u8>(), std::mem::size_of_val(lights))
         }
     }
 }
@@ -97,8 +108,8 @@ pub struct DynamicLight {
     pub range: f32,
     pub direction: [f32; 3],
     pub spot_cone_angles: [f32; 2], // [inner_rad, outer_rad]
-    pub color: [f32; 4],           // [r, g, b, intensity/multiplier]
-    pub attenuation: [f32; 2],     // [constant_factor, linear_factor]
+    pub color: [f32; 4],            // [r, g, b, intensity/multiplier]
+    pub attenuation: [f32; 2],      // [constant_factor, linear_factor]
     pub anim_curve: Option<LightAnimItem>,
     pub enabled: bool,
 }
@@ -116,7 +127,12 @@ impl DynamicLight {
             && self.spot_cone_angles[1] >= self.spot_cone_angles[0]
             && self.spot_cone_angles[1] <= std::f32::consts::PI
             && (self.light_type != LightType::Spot
-                || self.direction.iter().map(|value| (*value as f64).powi(2)).sum::<f64>() > 1.0e-10)
+                || self
+                    .direction
+                    .iter()
+                    .map(|value| (*value as f64).powi(2))
+                    .sum::<f64>()
+                    > 1.0e-10)
             && self.attenuation.iter().all(|v| v.is_finite() && *v >= 0.0)
     }
 
@@ -144,7 +160,10 @@ impl DynamicLight {
         outer_angle_rad: f32,
         color: [f32; 4],
     ) -> Self {
-        let len_sq = direction.iter().map(|value| (*value as f64).powi(2)).sum::<f64>();
+        let len_sq = direction
+            .iter()
+            .map(|value| (*value as f64).powi(2))
+            .sum::<f64>();
         let len = len_sq.sqrt();
         let norm_dir = if len.is_finite() && len > 1.0e-5 {
             [
@@ -218,7 +237,10 @@ impl DynamicLight {
     pub fn intersects_aabb(&self, aabb_min: [f32; 3], aabb_max: [f32; 3]) -> bool {
         if !self.enabled
             || !self.is_valid()
-            || !aabb_min.iter().chain(aabb_max.iter()).all(|v| v.is_finite())
+            || !aabb_min
+                .iter()
+                .chain(aabb_max.iter())
+                .all(|v| v.is_finite())
             || (0..3).any(|i| aabb_min[i] > aabb_max[i])
         {
             return false;
@@ -306,7 +328,10 @@ impl LightManager {
         time_seconds: f32,
     ) -> Vec<GpuLight> {
         if !time_seconds.is_finite()
-            || !aabb_min.iter().chain(aabb_max.iter()).all(|v| v.is_finite())
+            || !aabb_min
+                .iter()
+                .chain(aabb_max.iter())
+                .all(|v| v.is_finite())
             || (0..3).any(|i| aabb_min[i] > aabb_max[i])
         {
             return Vec::new();
@@ -320,7 +345,9 @@ impl LightManager {
         let mut candidate_lights: Vec<(f64, GpuLight)> = self
             .lights
             .iter()
-            .filter(|light| light.enabled && light.is_valid() && light.intersects_aabb(aabb_min, aabb_max))
+            .filter(|light| {
+                light.enabled && light.is_valid() && light.intersects_aabb(aabb_min, aabb_max)
+            })
             .map(|light| {
                 let dx = light.position[0] as f64 - center[0];
                 let dy = light.position[1] as f64 - center[1];
@@ -344,6 +371,13 @@ impl LightManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_light_layout_matches_the_64_byte_hlsl_structured_buffer_stride() {
+        assert_eq!(std::mem::size_of::<GpuLight>(), 64);
+        assert_eq!(std::mem::align_of::<GpuLight>(), 16);
+        assert_eq!(GpuLight::as_bytes(&[GpuLight::default()]).len(), 64);
+    }
 
     #[test]
     fn directional_dynamic_lights_are_rejected_until_gpu_shader_supports_them() {
@@ -383,14 +417,8 @@ mod tests {
         light.spot_params = [0.4, 0.8];
         assert!(!light.is_valid());
 
-        let huge_direction = DynamicLight::new_spot(
-            [0.0; 3],
-            [f32::MAX, 0.0, 0.0],
-            10.0,
-            0.2,
-            0.5,
-            [1.0; 4],
-        );
+        let huge_direction =
+            DynamicLight::new_spot([0.0; 3], [f32::MAX, 0.0, 0.0], 10.0, 0.2, 0.5, [1.0; 4]);
         assert!(huge_direction.is_valid());
         assert_eq!(huge_direction.direction, [1.0, 0.0, 0.0]);
         assert!(huge_direction.evaluate_at(0.0).is_valid());
@@ -448,8 +476,8 @@ mod tests {
             keys,
         };
 
-        let light = DynamicLight::new_point([0.0, 0.0, 0.0], 10.0, [1.0, 1.0, 1.0, 1.0])
-            .with_anim(anim);
+        let light =
+            DynamicLight::new_point([0.0, 0.0, 0.0], 10.0, [1.0, 1.0, 1.0, 1.0]).with_anim(anim);
 
         // At t = 0.0, white
         let gpu0 = light.evaluate_at(0.0);
@@ -471,20 +499,25 @@ mod tests {
         invalid_position.position[0] = f32::NAN;
         manager.add_light(invalid_position);
 
-        let mut invalid_cone = DynamicLight::new_spot(
-            [0.0; 3], [0.0, -1.0, 0.0], 10.0, 0.8, 0.4, [1.0; 4],
-        );
+        let mut invalid_cone =
+            DynamicLight::new_spot([0.0; 3], [0.0, -1.0, 0.0], 10.0, 0.8, 0.4, [1.0; 4]);
         invalid_cone.spot_cone_angles = [0.8, 0.4];
         manager.add_light(invalid_cone);
         manager.add_light(DynamicLight::new_point([0.0; 3], 10.0, [1.0; 4]));
 
         assert_eq!(manager.build_gpu_lights(0.0).len(), 1);
         assert!(manager.build_gpu_lights(f32::INFINITY).is_empty());
-        assert!(manager.select_visible_lights([1.0; 3], [-1.0; 3], 8, 0.0).is_empty());
-        assert!(manager.select_visible_lights([-1.0; 3], [1.0; 3], 8, f32::NAN).is_empty());
-        assert!(!manager.lights[2].intersects_aabb(
-            [f32::NAN; 3], [1.0; 3]
-        ));
+        assert!(
+            manager
+                .select_visible_lights([1.0; 3], [-1.0; 3], 8, 0.0)
+                .is_empty()
+        );
+        assert!(
+            manager
+                .select_visible_lights([-1.0; 3], [1.0; 3], 8, f32::NAN)
+                .is_empty()
+        );
+        assert!(!manager.lights[2].intersects_aabb([f32::NAN; 3], [1.0; 3]));
     }
 
     #[test]
@@ -510,11 +543,23 @@ mod tests {
     fn test_light_manager_culling_and_priority() {
         let mut mgr = LightManager::new();
         // Light 1: Close to center [0, 0, 0], range 10
-        mgr.add_light(DynamicLight::new_point([1.0, 0.0, 0.0], 10.0, [1.0, 0.0, 0.0, 1.0]));
+        mgr.add_light(DynamicLight::new_point(
+            [1.0, 0.0, 0.0],
+            10.0,
+            [1.0, 0.0, 0.0, 1.0],
+        ));
         // Light 2: Farther from center [0, 0, 0], range 20
-        mgr.add_light(DynamicLight::new_point([5.0, 0.0, 0.0], 20.0, [0.0, 1.0, 0.0, 1.0]));
+        mgr.add_light(DynamicLight::new_point(
+            [5.0, 0.0, 0.0],
+            20.0,
+            [0.0, 1.0, 0.0, 1.0],
+        ));
         // Light 3: Out of range
-        mgr.add_light(DynamicLight::new_point([50.0, 0.0, 0.0], 10.0, [0.0, 0.0, 1.0, 1.0]));
+        mgr.add_light(DynamicLight::new_point(
+            [50.0, 0.0, 0.0],
+            10.0,
+            [0.0, 0.0, 1.0, 1.0],
+        ));
 
         let visible = mgr.select_visible_lights([-2.0, -2.0, -2.0], [2.0, 2.0, 2.0], 2, 0.0);
         assert_eq!(visible.len(), 2);

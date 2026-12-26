@@ -8,8 +8,8 @@ use std::ffi::c_void;
 use std::panic::catch_unwind;
 use windows::Win32::Foundation::HWND;
 
-use crate::renderer::{DeviceState, Dx12Renderer, RenderStats};
 pub use crate::geometry_ffi::*;
+use crate::renderer::{DeviceState, Dx12Renderer, RenderStats};
 
 pub const XR_DX12_OK: i32 = 0;
 pub const XR_DX12_ERR_NULL_PTR: i32 = -1;
@@ -30,7 +30,9 @@ pub unsafe extern "C" fn xr_dx12_renderer_create(
             return XR_DX12_ERR_NULL_PTR;
         }
 
-        unsafe { out_ptr.write(std::ptr::null_mut()); }
+        unsafe {
+            out_ptr.write(std::ptr::null_mut());
+        }
 
         match Dx12Renderer::new(worker_count as usize) {
             Ok(renderer) => {
@@ -247,16 +249,46 @@ mod tests {
     #[test]
     fn test_c_ffi_null_pointer_checks() {
         unsafe {
-            assert_eq!(xr_dx12_renderer_create(2, ptr::null_mut()), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_destroy(ptr::null_mut()), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_attach_window(ptr::null_mut(), ptr::null_mut(), 800, 600), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_resize(ptr::null_mut(), 800, 600), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_begin_frame(ptr::null_mut()), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_clear(ptr::null_mut(), 0.0, 0.0, 0.0, 1.0), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_end_frame(ptr::null_mut(), 0), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_wait_for_gpu(ptr::null_mut()), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_get_device_state(ptr::null_mut(), ptr::null_mut()), XR_DX12_ERR_NULL_PTR);
-            assert_eq!(xr_dx12_renderer_get_stats(ptr::null_mut(), ptr::null_mut()), XR_DX12_ERR_NULL_PTR);
+            assert_eq!(
+                xr_dx12_renderer_create(2, ptr::null_mut()),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_destroy(ptr::null_mut()),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_attach_window(ptr::null_mut(), ptr::null_mut(), 800, 600),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_resize(ptr::null_mut(), 800, 600),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_begin_frame(ptr::null_mut()),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_clear(ptr::null_mut(), 0.0, 0.0, 0.0, 1.0),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_end_frame(ptr::null_mut(), 0),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_wait_for_gpu(ptr::null_mut()),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_get_device_state(ptr::null_mut(), ptr::null_mut()),
+                XR_DX12_ERR_NULL_PTR
+            );
+            assert_eq!(
+                xr_dx12_renderer_get_stats(ptr::null_mut(), ptr::null_mut()),
+                XR_DX12_ERR_NULL_PTR
+            );
         }
     }
 
@@ -269,11 +301,17 @@ mod tests {
             assert!(!renderer_ptr.is_null());
 
             let mut state: i32 = -1;
-            assert_eq!(xr_dx12_renderer_get_device_state(renderer_ptr, &mut state), XR_DX12_OK);
+            assert_eq!(
+                xr_dx12_renderer_get_device_state(renderer_ptr, &mut state),
+                XR_DX12_OK
+            );
             assert_eq!(state, 0); // DeviceState::Ok
 
             let mut stats = RenderStats::default();
-            assert_eq!(xr_dx12_renderer_get_stats(renderer_ptr, &mut stats), XR_DX12_OK);
+            assert_eq!(
+                xr_dx12_renderer_get_stats(renderer_ptr, &mut stats),
+                XR_DX12_OK
+            );
             assert_eq!(stats.frame_index, 0);
 
             assert_eq!(xr_dx12_renderer_wait_for_gpu(renderer_ptr), XR_DX12_OK);

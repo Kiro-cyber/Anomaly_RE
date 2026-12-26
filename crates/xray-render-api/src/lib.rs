@@ -125,25 +125,18 @@ fn transform_normal(matrix: Mat4, normal: Vec3) -> Vec3 {
             a[0][0] * a[1][1] - a[0][1] * a[1][0],
         ],
     ];
-    let determinant = a[0][0] * cofactors[0][0]
-        + a[0][1] * cofactors[0][1]
-        + a[0][2] * cofactors[0][2];
+    let determinant =
+        a[0][0] * cofactors[0][0] + a[0][1] * cofactors[0][1] + a[0][2] * cofactors[0][2];
     if !determinant.is_finite() || determinant.abs() <= f32::EPSILON {
         return [0.0; 3];
     }
     let inverse_determinant = determinant.recip();
     [
-        (cofactors[0][0] * normal[0]
-            + cofactors[0][1] * normal[1]
-            + cofactors[0][2] * normal[2])
+        (cofactors[0][0] * normal[0] + cofactors[0][1] * normal[1] + cofactors[0][2] * normal[2])
             * inverse_determinant,
-        (cofactors[1][0] * normal[0]
-            + cofactors[1][1] * normal[1]
-            + cofactors[1][2] * normal[2])
+        (cofactors[1][0] * normal[0] + cofactors[1][1] * normal[1] + cofactors[1][2] * normal[2])
             * inverse_determinant,
-        (cofactors[2][0] * normal[0]
-            + cofactors[2][1] * normal[1]
-            + cofactors[2][2] * normal[2])
+        (cofactors[2][0] * normal[0] + cofactors[2][1] * normal[1] + cofactors[2][2] * normal[2])
             * inverse_determinant,
     ]
 }
@@ -153,65 +146,143 @@ impl SkinnedMeshPacket {
     pub fn skin_cpu(&self) -> Result<MeshPacket, FrameValidationError> {
         let count = self.mesh.vertices_xyz.len();
         if self.bone_indices.len() != count || self.bone_weights.len() != count {
-            return Err(FrameValidationError("skinned mesh bone indices/weights must match vertex count"));
+            return Err(FrameValidationError(
+                "skinned mesh bone indices/weights must match vertex count",
+            ));
         }
-        if self.bone_matrices.is_empty() || self.bone_matrices.iter().flatten().flatten().any(|v| !v.is_finite()) {
-            return Err(FrameValidationError("skinned mesh bone palette is empty or non-finite"));
+        if self.bone_matrices.is_empty()
+            || self
+                .bone_matrices
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|v| !v.is_finite())
+        {
+            return Err(FrameValidationError(
+                "skinned mesh bone palette is empty or non-finite",
+            ));
         }
         if count < 3
             || (!self.mesh.normals.is_empty() && self.mesh.normals.len() != count)
             || (!self.mesh.uvs.is_empty() && self.mesh.uvs.len() != count)
         {
-            return Err(FrameValidationError("skinned mesh vertex attributes or triangle topology are invalid"));
+            return Err(FrameValidationError(
+                "skinned mesh vertex attributes or triangle topology are invalid",
+            ));
         }
-        let index_count = if self.mesh.indices.is_empty() { count } else { self.mesh.indices.len() };
-        if index_count < 3 || index_count % 3 != 0
-            || self.mesh.indices.iter().any(|index| *index as usize >= count)
+        let index_count = if self.mesh.indices.is_empty() {
+            count
+        } else {
+            self.mesh.indices.len()
+        };
+        if index_count < 3
+            || index_count % 3 != 0
+            || self
+                .mesh
+                .indices
+                .iter()
+                .any(|index| *index as usize >= count)
         {
-            return Err(FrameValidationError("skinned mesh has invalid triangle-list indices"));
+            return Err(FrameValidationError(
+                "skinned mesh has invalid triangle-list indices",
+            ));
         }
-        if self.mesh.vertices_xyz.iter().flatten().any(|value| !value.is_finite())
-            || self.mesh.normals.iter().flatten().any(|value| !value.is_finite())
-            || self.mesh.uvs.iter().flatten().any(|value| !value.is_finite())
-            || self.mesh.world.iter().flatten().any(|value| !value.is_finite())
-            || self.mesh.material.as_ref().is_some_and(|material| {
-                material.base_color.iter().any(|value| !value.is_finite())
-            })
+        if self
+            .mesh
+            .vertices_xyz
+            .iter()
+            .flatten()
+            .any(|value| !value.is_finite())
+            || self
+                .mesh
+                .normals
+                .iter()
+                .flatten()
+                .any(|value| !value.is_finite())
+            || self
+                .mesh
+                .uvs
+                .iter()
+                .flatten()
+                .any(|value| !value.is_finite())
+            || self
+                .mesh
+                .world
+                .iter()
+                .flatten()
+                .any(|value| !value.is_finite())
+            || self
+                .mesh
+                .material
+                .as_ref()
+                .is_some_and(|material| material.base_color.iter().any(|value| !value.is_finite()))
         {
-            return Err(FrameValidationError("skinned mesh contains non-finite source mesh data"));
+            return Err(FrameValidationError(
+                "skinned mesh contains non-finite source mesh data",
+            ));
         }
         let mut output = self.mesh.clone();
         for vertex in 0..count {
             let weights = self.bone_weights[vertex];
-            if weights.iter().any(|weight| !weight.is_finite() || *weight < 0.0) {
-                return Err(FrameValidationError("skinned mesh has invalid bone weights"));
+            if weights
+                .iter()
+                .any(|weight| !weight.is_finite() || *weight < 0.0)
+            {
+                return Err(FrameValidationError(
+                    "skinned mesh has invalid bone weights",
+                ));
             }
             let total: f32 = weights.iter().sum();
             if !total.is_finite() || total <= f32::EPSILON {
-                return Err(FrameValidationError("skinned mesh vertex has zero total bone weight"));
+                return Err(FrameValidationError(
+                    "skinned mesh vertex has zero total bone weight",
+                ));
             }
             let mut position = [0.0; 3];
             let mut normal = [0.0; 3];
             for influence in 0..4 {
                 let weight = weights[influence] / total;
-                if weight == 0.0 { continue; }
+                if weight == 0.0 {
+                    continue;
+                }
                 let bone = usize::from(self.bone_indices[vertex][influence]);
-                let matrix = self.bone_matrices.get(bone).ok_or(FrameValidationError("skinned mesh bone index is outside its palette"))?;
-                let source_normal = self.mesh.normals.get(vertex).copied().unwrap_or([0.0, 1.0, 0.0]);
-                let transformed_normal = transform_normal(matrix, source_normal);
+                let matrix = self.bone_matrices.get(bone).ok_or(FrameValidationError(
+                    "skinned mesh bone index is outside its palette",
+                ))?;
+                let source_normal = self
+                    .mesh
+                    .normals
+                    .get(vertex)
+                    .copied()
+                    .unwrap_or([0.0, 1.0, 0.0]);
+                let transformed_normal = transform_normal(*matrix, source_normal);
                 for row in 0..3 {
-                    let p = matrix[row][0] * self.mesh.vertices_xyz[vertex][0] + matrix[row][1] * self.mesh.vertices_xyz[vertex][1] + matrix[row][2] * self.mesh.vertices_xyz[vertex][2] + matrix[row][3];
+                    let p = matrix[row][0] * self.mesh.vertices_xyz[vertex][0]
+                        + matrix[row][1] * self.mesh.vertices_xyz[vertex][1]
+                        + matrix[row][2] * self.mesh.vertices_xyz[vertex][2]
+                        + matrix[row][3];
                     position[row] += p * weight;
                     normal[row] += transformed_normal[row] * weight;
                 }
             }
-            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-            if length.is_finite() && length > f32::EPSILON { for value in &mut normal { *value /= length; } } else { normal = [0.0, 1.0, 0.0]; }
+            let length =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            if length.is_finite() && length > f32::EPSILON {
+                for value in &mut normal {
+                    *value /= length;
+                }
+            } else {
+                normal = [0.0, 1.0, 0.0];
+            }
             if position.iter().chain(normal.iter()).any(|v| !v.is_finite()) {
-                return Err(FrameValidationError("skinned mesh produced non-finite vertex data"));
+                return Err(FrameValidationError(
+                    "skinned mesh produced non-finite vertex data",
+                ));
             }
             output.vertices_xyz[vertex] = position;
-            if output.normals.len() == count { output.normals[vertex] = normal; }
+            if output.normals.len() == count {
+                output.normals[vertex] = normal;
+            }
         }
         Ok(output)
     }
@@ -309,12 +380,18 @@ impl TextureUpload {
             let level_bytes = if block_bytes != 0 {
                 let blocks_w = (width as usize).div_ceil(4);
                 let blocks_h = (height as usize).div_ceil(4);
-                blocks_w.checked_mul(blocks_h).and_then(|n| n.checked_mul(block_bytes))
+                blocks_w
+                    .checked_mul(blocks_h)
+                    .and_then(|n| n.checked_mul(block_bytes))
             } else {
-                (width as usize).checked_mul(height as usize)
+                (width as usize)
+                    .checked_mul(height as usize)
                     .and_then(|n| n.checked_mul(bytes_per_pixel))
-            }.ok_or(TextureUploadError::SizeOverflow)?;
-            expected = expected.checked_add(level_bytes).ok_or(TextureUploadError::SizeOverflow)?;
+            }
+            .ok_or(TextureUploadError::SizeOverflow)?;
+            expected = expected
+                .checked_add(level_bytes)
+                .ok_or(TextureUploadError::SizeOverflow)?;
             width = (width / 2).max(1);
             height = (height / 2).max(1);
         }
@@ -344,25 +421,44 @@ impl std::fmt::Display for TextureUploadError {
             Self::EmptyName => write!(f, "texture upload name must not be empty"),
             Self::ZeroDimensions => write!(f, "texture dimensions must be non-zero"),
             Self::ZeroMipLevels => write!(f, "texture must contain at least one mip level"),
-            Self::TooManyMipLevels { supplied, maximum } =>
-                write!(f, "texture has {supplied} mip levels; maximum for dimensions is {maximum}"),
+            Self::TooManyMipLevels { supplied, maximum } => write!(
+                f,
+                "texture has {supplied} mip levels; maximum for dimensions is {maximum}"
+            ),
             Self::SizeOverflow => write!(f, "texture upload byte size overflow"),
-            Self::InvalidByteLength { expected, actual } =>
-                write!(f, "texture upload has {actual} bytes; expected {expected}"),
+            Self::InvalidByteLength { expected, actual } => {
+                write!(f, "texture upload has {actual} bytes; expected {expected}")
+            }
         }
     }
 }
 
 impl std::error::Error for TextureUploadError {}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct UiDrawPacket {
     pub x: f32,
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// Normalized texture coordinates in [u0, v0, u1, v1] order.
+    pub uv_rect: [f32; 4],
     pub color: ColorRgba,
     pub texture_vpath: Option<String>,
+}
+
+impl Default for UiDrawPacket {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            uv_rect: [0.0, 0.0, 1.0, 1.0],
+            color: [0.0; 4],
+            texture_vpath: None,
+        }
+    }
 }
 
 /// Renderer-neutral glyph geometry for a pre-shaped bitmap-font run.
@@ -417,10 +513,15 @@ impl std::error::Error for FrameValidationError {}
 impl FrameSubmit {
     pub fn validate(&self) -> Result<(), FrameValidationError> {
         let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
-        let camera = self.camera.view.iter().flatten()
+        let camera = self
+            .camera
+            .view
+            .iter()
+            .flatten()
             .chain(self.camera.projection.iter().flatten())
             .chain(self.camera.view_projection.iter().flatten())
-            .copied().chain(self.camera.position)
+            .copied()
+            .chain(self.camera.position)
             .chain([self.camera.near_z, self.camera.far_z, self.camera.fov_y_deg]);
         if !camera.into_iter().all(f32::is_finite) {
             return Err(FrameValidationError("camera contains non-finite values"));
@@ -429,18 +530,27 @@ impl FrameSubmit {
             || self.camera.far_z <= self.camera.near_z
             || !(0.0..180.0).contains(&self.camera.fov_y_deg)
         {
-            return Err(FrameValidationError("camera projection parameters are outside valid ranges"));
+            return Err(FrameValidationError(
+                "camera projection parameters are outside valid ranges",
+            ));
         }
         if !finite(&self.clear_color) {
-            return Err(FrameValidationError("clear color contains non-finite values"));
+            return Err(FrameValidationError(
+                "clear color contains non-finite values",
+            ));
         }
         for light in &self.lights {
-            if !finite(&light.position) || !finite(&light.color)
-                || !finite(&light.direction) || !finite(&light.spot_params)
-                || !finite(&light.attenuation) || !light.range.is_finite()
+            if !finite(&light.position)
+                || !finite(&light.color)
+                || !finite(&light.direction)
+                || !finite(&light.spot_params)
+                || !finite(&light.attenuation)
+                || !light.range.is_finite()
                 || light.range < 0.0
             {
-                return Err(FrameValidationError("light contains invalid numeric values"));
+                return Err(FrameValidationError(
+                    "light contains invalid numeric values",
+                ));
             }
         }
         for mesh in self.static_meshes.iter().chain(&self.dynamic_meshes) {
@@ -448,30 +558,57 @@ impl FrameSubmit {
                 || mesh.normals.iter().flatten().any(|v| !v.is_finite())
                 || mesh.uvs.iter().flatten().any(|v| !v.is_finite())
                 || mesh.world.iter().flatten().any(|v| !v.is_finite())
-                || mesh.material.as_ref().is_some_and(|material| !finite(&material.base_color))
+                || mesh
+                    .material
+                    .as_ref()
+                    .is_some_and(|material| !finite(&material.base_color))
             {
-                return Err(FrameValidationError("mesh contains non-finite vertex, transform, or material data"));
+                return Err(FrameValidationError(
+                    "mesh contains non-finite vertex, transform, or material data",
+                ));
             }
             if mesh.material.as_ref().is_some_and(|material| {
-                material.diffuse_vpath.as_deref().is_some_and(|path| path.trim().is_empty())
-                    || material.bump_vpath.as_deref().is_some_and(|path| path.trim().is_empty())
+                material
+                    .diffuse_vpath
+                    .as_deref()
+                    .is_some_and(|path| path.trim().is_empty())
+                    || material
+                        .bump_vpath
+                        .as_deref()
+                        .is_some_and(|path| path.trim().is_empty())
             }) {
-                return Err(FrameValidationError("mesh material contains an empty texture path"));
+                return Err(FrameValidationError(
+                    "mesh material contains an empty texture path",
+                ));
             }
             let vertex_count = mesh.vertices_xyz.len();
             if vertex_count < 3 {
-                return Err(FrameValidationError("mesh must contain at least three vertices"));
+                return Err(FrameValidationError(
+                    "mesh must contain at least three vertices",
+                ));
             }
             if (!mesh.normals.is_empty() && mesh.normals.len() != vertex_count)
                 || (!mesh.uvs.is_empty() && mesh.uvs.len() != vertex_count)
             {
-                return Err(FrameValidationError("mesh normal/UV counts must be zero or match vertex count"));
+                return Err(FrameValidationError(
+                    "mesh normal/UV counts must be zero or match vertex count",
+                ));
             }
-            let index_count = if mesh.indices.is_empty() { vertex_count } else { mesh.indices.len() };
+            let index_count = if mesh.indices.is_empty() {
+                vertex_count
+            } else {
+                mesh.indices.len()
+            };
             if index_count < 3 || index_count % 3 != 0 {
-                return Err(FrameValidationError("triangle-list mesh index count must be a non-zero multiple of three"));
+                return Err(FrameValidationError(
+                    "triangle-list mesh index count must be a non-zero multiple of three",
+                ));
             }
-            if mesh.indices.iter().any(|index| *index as usize >= vertex_count) {
+            if mesh
+                .indices
+                .iter()
+                .any(|index| *index as usize >= vertex_count)
+            {
                 return Err(FrameValidationError("mesh index is outside vertex range"));
             }
         }
@@ -481,100 +618,198 @@ impl FrameSubmit {
                 || mesh.normals.iter().flatten().any(|v| !v.is_finite())
                 || mesh.uvs.iter().flatten().any(|v| !v.is_finite())
                 || mesh.world.iter().flatten().any(|v| !v.is_finite())
-                || mesh.material.as_ref().is_some_and(|material| !finite(&material.base_color))
+                || mesh
+                    .material
+                    .as_ref()
+                    .is_some_and(|material| !finite(&material.base_color))
             {
-                return Err(FrameValidationError("skinned mesh contains non-finite vertex, transform, or material data"));
+                return Err(FrameValidationError(
+                    "skinned mesh contains non-finite vertex, transform, or material data",
+                ));
             }
             if mesh.material.as_ref().is_some_and(|material| {
-                material.diffuse_vpath.as_deref().is_some_and(|path| path.trim().is_empty())
-                    || material.bump_vpath.as_deref().is_some_and(|path| path.trim().is_empty())
+                material
+                    .diffuse_vpath
+                    .as_deref()
+                    .is_some_and(|path| path.trim().is_empty())
+                    || material
+                        .bump_vpath
+                        .as_deref()
+                        .is_some_and(|path| path.trim().is_empty())
             }) {
-                return Err(FrameValidationError("skinned mesh material contains an empty texture path"));
+                return Err(FrameValidationError(
+                    "skinned mesh material contains an empty texture path",
+                ));
             }
             let vertex_count = mesh.vertices_xyz.len();
             if vertex_count < 3 {
-                return Err(FrameValidationError("skinned mesh must contain at least three vertices"));
+                return Err(FrameValidationError(
+                    "skinned mesh must contain at least three vertices",
+                ));
             }
             if (!mesh.normals.is_empty() && mesh.normals.len() != vertex_count)
                 || (!mesh.uvs.is_empty() && mesh.uvs.len() != vertex_count)
             {
-                return Err(FrameValidationError("skinned mesh normal/UV counts must match vertex count"));
+                return Err(FrameValidationError(
+                    "skinned mesh normal/UV counts must match vertex count",
+                ));
             }
-            let index_count = if mesh.indices.is_empty() { vertex_count } else { mesh.indices.len() };
-            if index_count < 3 || index_count % 3 != 0
-                || mesh.indices.iter().any(|index| *index as usize >= vertex_count)
+            let index_count = if mesh.indices.is_empty() {
+                vertex_count
+            } else {
+                mesh.indices.len()
+            };
+            if index_count < 3
+                || index_count % 3 != 0
+                || mesh
+                    .indices
+                    .iter()
+                    .any(|index| *index as usize >= vertex_count)
             {
-                return Err(FrameValidationError("skinned mesh has invalid triangle-list indices"));
+                return Err(FrameValidationError(
+                    "skinned mesh has invalid triangle-list indices",
+                ));
             }
-            if skinned.bone_matrices.iter().flatten().flatten().any(|v| !v.is_finite()) {
-                return Err(FrameValidationError("skinned mesh contains non-finite bone transforms"));
+            if skinned
+                .bone_matrices
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|v| !v.is_finite())
+            {
+                return Err(FrameValidationError(
+                    "skinned mesh contains non-finite bone transforms",
+                ));
             }
             if skinned.bone_indices.len() != skinned.mesh.vertices_xyz.len()
                 || skinned.bone_weights.len() != skinned.mesh.vertices_xyz.len()
             {
-                return Err(FrameValidationError("skinned mesh bone indices/weights must match vertex count"));
+                return Err(FrameValidationError(
+                    "skinned mesh bone indices/weights must match vertex count",
+                ));
             }
             if skinned.bone_weights.iter().any(|weights| {
                 let total = weights.iter().sum::<f32>();
-                weights.iter().any(|weight| !weight.is_finite() || *weight < 0.0)
+                weights
+                    .iter()
+                    .any(|weight| !weight.is_finite() || *weight < 0.0)
                     || !total.is_finite()
                     || total <= f32::EPSILON
             }) {
-                return Err(FrameValidationError("skinned mesh contains invalid bone weights"));
+                return Err(FrameValidationError(
+                    "skinned mesh contains invalid bone weights",
+                ));
             }
             for (indices, weights) in skinned.bone_indices.iter().zip(&skinned.bone_weights) {
-                if indices.iter().zip(weights).any(|(index, weight)| *weight > 0.0 && usize::from(*index) >= skinned.bone_matrices.len()) {
-                    return Err(FrameValidationError("skinned mesh bone index is outside its palette"));
+                if indices.iter().zip(weights).any(|(index, weight)| {
+                    *weight > 0.0 && usize::from(*index) >= skinned.bone_matrices.len()
+                }) {
+                    return Err(FrameValidationError(
+                        "skinned mesh bone index is outside its palette",
+                    ));
                 }
             }
         }
         for particle in &self.particles {
-            if !finite(&particle.position) || !finite(&particle.size)
+            if !finite(&particle.position)
+                || !finite(&particle.size)
                 || !particle.rotation_radians.is_finite()
                 || !finite(&particle.color)
                 || particle.size.iter().any(|size| *size < 0.0)
             {
-                return Err(FrameValidationError("particle contains invalid numeric values"));
+                return Err(FrameValidationError(
+                    "particle contains invalid numeric values",
+                ));
             }
-            if particle.texture_vpath.as_deref().is_some_and(|path| path.trim().is_empty()) {
-                return Err(FrameValidationError("particle contains an empty texture path"));
+            if particle
+                .texture_vpath
+                .as_deref()
+                .is_some_and(|path| path.trim().is_empty())
+            {
+                return Err(FrameValidationError(
+                    "particle contains an empty texture path",
+                ));
             }
         }
         for rect in &self.ui {
             if !finite(&[rect.x, rect.y, rect.w, rect.h])
-                || !finite(&rect.color) || rect.w < 0.0 || rect.h < 0.0
+                || !finite(&rect.color)
+                || rect.w < 0.0
+                || rect.h < 0.0
+                || !(rect.x + rect.w).is_finite()
+                || !(rect.y + rect.h).is_finite()
             {
-                return Err(FrameValidationError("UI rectangle contains invalid numeric values"));
+                return Err(FrameValidationError(
+                    "UI rectangle contains invalid numeric values",
+                ));
             }
-            if rect.texture_vpath.as_deref().is_some_and(|path| path.trim().is_empty()) {
-                return Err(FrameValidationError("UI rectangle contains an empty texture path"));
+            if rect
+                .uv_rect
+                .iter()
+                .any(|uv| !uv.is_finite() || !(0.0..=1.0).contains(uv))
+                || rect.uv_rect[2] < rect.uv_rect[0]
+                || rect.uv_rect[3] < rect.uv_rect[1]
+            {
+                return Err(FrameValidationError(
+                    "UI rectangle contains invalid texture coordinates",
+                ));
+            }
+            if rect
+                .texture_vpath
+                .as_deref()
+                .is_some_and(|path| path.trim().is_empty())
+            {
+                return Err(FrameValidationError(
+                    "UI rectangle contains an empty texture path",
+                ));
             }
         }
         for text in &self.ui_text {
-            if !finite(&[text.x, text.y, text.size_px]) || !finite(&text.color)
+            if !finite(&[text.x, text.y, text.size_px])
+                || !finite(&text.color)
                 || text.size_px <= 0.0
             {
-                return Err(FrameValidationError("UI text contains invalid numeric values"));
+                return Err(FrameValidationError(
+                    "UI text contains invalid numeric values",
+                ));
             }
             if text.glyphs.iter().any(|glyph| {
-                !finite(&glyph.screen_rect) || !finite(&glyph.uv_rect)
-                    || glyph.screen_rect[2] < 0.0 || glyph.screen_rect[3] < 0.0
+                !finite(&glyph.screen_rect)
+                    || !finite(&glyph.uv_rect)
+                    || glyph.screen_rect[2] < 0.0
+                    || glyph.screen_rect[3] < 0.0
+                    || !(glyph.screen_rect[0] + glyph.screen_rect[2]).is_finite()
+                    || !(glyph.screen_rect[1] + glyph.screen_rect[3]).is_finite()
                     || glyph.uv_rect.iter().any(|uv| !(0.0..=1.0).contains(uv))
+                    || glyph.uv_rect[2] < glyph.uv_rect[0]
+                    || glyph.uv_rect[3] < glyph.uv_rect[1]
             }) {
-                return Err(FrameValidationError("UI text contains invalid glyph geometry"));
+                return Err(FrameValidationError(
+                    "UI text contains invalid glyph geometry",
+                ));
             }
             if !text.glyphs.is_empty()
-                && text.font_vpath.as_deref().is_none_or(|path| path.trim().is_empty())
+                && text
+                    .font_vpath
+                    .as_deref()
+                    .is_none_or(|path| path.trim().is_empty())
             {
-                return Err(FrameValidationError("UI text glyphs require a non-empty font atlas path"));
+                return Err(FrameValidationError(
+                    "UI text glyphs require a non-empty font atlas path",
+                ));
             }
         }
-        let mut texture_names = std::collections::HashSet::with_capacity(self.texture_uploads.len());
+        let mut texture_names =
+            std::collections::HashSet::with_capacity(self.texture_uploads.len());
         for texture in &self.texture_uploads {
-            texture.validate().map_err(|_| FrameValidationError("texture upload payload is invalid"))?;
+            texture
+                .validate()
+                .map_err(|_| FrameValidationError("texture upload payload is invalid"))?;
             let normalized_name = texture.name.to_ascii_lowercase().replace('\\', "/");
             if !texture_names.insert(normalized_name) {
-                return Err(FrameValidationError("frame contains duplicate texture upload names"));
+                return Err(FrameValidationError(
+                    "frame contains duplicate texture upload names",
+                ));
             }
         }
         Ok(())
@@ -592,9 +827,16 @@ pub trait RendererBackend {
 /// Object-safe facade for runtime-selected renderers. Concrete backends keep their
 /// native error types through RendererBackend; engine orchestration uses this facade.
 pub trait RendererBackendDyn {
-    fn resize(&mut self, width: u32, height: u32) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    fn resize(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
     fn begin_frame(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
-    fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
+    fn submit(
+        &mut self,
+        frame: &FrameSubmit,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
     fn present(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>>;
 }
 
@@ -603,13 +845,20 @@ where
     T: RendererBackend,
     T::Error: std::error::Error + Send + Sync + 'static,
 {
-    fn resize(&mut self, width: u32, height: u32) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn resize(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         RendererBackend::resize(self, width, height).map_err(Into::into)
     }
     fn begin_frame(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         RendererBackend::begin_frame(self).map_err(Into::into)
     }
-    fn submit(&mut self, frame: &FrameSubmit) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    fn submit(
+        &mut self,
+        frame: &FrameSubmit,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         RendererBackend::submit(self, frame).map_err(Into::into)
     }
     fn present(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -625,8 +874,15 @@ mod skinning_contract_tests {
         let mut matrix = CameraFrame::identity().view;
         matrix[0][3] = 2.0;
         let packet = SkinnedMeshPacket {
-            mesh: MeshPacket { vertices_xyz: vec![[1.0, 0.0, 0.0]], normals: vec![[0.0, 1.0, 0.0]], ..Default::default() },
-            bone_matrices: vec![matrix], bone_indices: vec![[0; 4]], bone_weights: vec![[2.0, 0.0, 0.0, 0.0]],
+            mesh: MeshPacket {
+                vertices_xyz: vec![[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+                normals: vec![[0.0, 1.0, 0.0]; 3],
+                indices: vec![0, 1, 2],
+                ..Default::default()
+            },
+            bone_matrices: vec![matrix],
+            bone_indices: vec![[0; 4]; 3],
+            bone_weights: vec![[2.0, 0.0, 0.0, 0.0]; 3],
         };
         let result = packet.skin_cpu().unwrap();
         assert_eq!(result.vertices_xyz[0], [3.0, 0.0, 0.0]);
@@ -638,7 +894,7 @@ mod skinning_contract_tests {
         matrix[0][0] = 2.0;
         let packet = SkinnedMeshPacket {
             mesh: MeshPacket {
-                vertices_xyz: vec![[0.0,  0.0, 0.0]; 3],
+                vertices_xyz: vec![[0.0, 0.0, 0.0]; 3],
                 normals: vec![[1.0, 1.0, 0.0]; 3],
                 indices: vec![0, 1, 2],
                 ..Default::default()
@@ -657,17 +913,39 @@ mod skinning_contract_tests {
 
     #[test]
     fn cpu_skinning_rejects_bad_bone_indices_and_zero_weights() {
-        let packet = SkinnedMeshPacket { mesh: MeshPacket { vertices_xyz: vec![[0.0; 3]], ..Default::default() }, bone_matrices: vec![CameraFrame::identity().view], bone_indices: vec![[1, 0, 0, 0]], bone_weights: vec![[1.0, 0.0, 0.0, 0.0]] };
-        assert!(packet.skin_cpu().unwrap_err().0.contains("triangle topology"));
-        let valid_mesh = MeshPacket { vertices_xyz: vec![[0.0; 3]; 3], indices: vec![0, 1, 2], ..Default::default() };
+        let packet = SkinnedMeshPacket {
+            mesh: MeshPacket {
+                vertices_xyz: vec![[0.0; 3]],
+                ..Default::default()
+            },
+            bone_matrices: vec![CameraFrame::identity().view],
+            bone_indices: vec![[1, 0, 0, 0]],
+            bone_weights: vec![[1.0, 0.0, 0.0, 0.0]],
+        };
+        assert!(
+            packet
+                .skin_cpu()
+                .unwrap_err()
+                .0
+                .contains("triangle topology")
+        );
+        let valid_mesh = MeshPacket {
+            vertices_xyz: vec![[0.0; 3]; 3],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        };
         let invalid_index = SkinnedMeshPacket {
-            mesh: valid_mesh.clone(), bone_matrices: vec![CameraFrame::identity().view],
-            bone_indices: vec![[1, 0, 0, 0]; 3], bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
+            mesh: valid_mesh.clone(),
+            bone_matrices: vec![CameraFrame::identity().view],
+            bone_indices: vec![[1, 0, 0, 0]; 3],
+            bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
         };
         assert!(invalid_index.skin_cpu().unwrap_err().0.contains("outside"));
         let zero = SkinnedMeshPacket {
-            mesh: valid_mesh, bone_matrices: vec![CameraFrame::identity().view],
-            bone_indices: vec![[0; 4]; 3], bone_weights: vec![[0.0; 4]; 3],
+            mesh: valid_mesh,
+            bone_matrices: vec![CameraFrame::identity().view],
+            bone_indices: vec![[0; 4]; 3],
+            bone_weights: vec![[0.0; 4]; 3],
         };
         assert!(zero.skin_cpu().unwrap_err().0.contains("zero total"));
     }
@@ -684,7 +962,13 @@ mod skinning_contract_tests {
             bone_indices: vec![[0; 4]; 3],
             bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
         };
-        assert!(packet.skin_cpu().unwrap_err().0.contains("vertex attributes"));
+        assert!(
+            packet
+                .skin_cpu()
+                .unwrap_err()
+                .0
+                .contains("vertex attributes")
+        );
     }
 
     #[test]
@@ -698,7 +982,13 @@ mod skinning_contract_tests {
             bone_indices: vec![[0; 4]; 3],
             bone_weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
         };
-        assert!(packet.skin_cpu().unwrap_err().0.contains("non-finite source"));
+        assert!(
+            packet
+                .skin_cpu()
+                .unwrap_err()
+                .0
+                .contains("non-finite source")
+        );
     }
 }
 #[cfg(test)]
@@ -719,46 +1009,184 @@ mod tests {
     #[test]
     fn frame_validation_rejects_invalid_camera_projection_ranges() {
         for camera in [
-            CameraFrame { near_z: 0.0, ..CameraFrame::identity() },
-            CameraFrame { near_z: 10.0, far_z: 10.0, ..CameraFrame::identity() },
-            CameraFrame { fov_y_deg: 180.0, ..CameraFrame::identity() },
-            CameraFrame { fov_y_deg: -1.0, ..CameraFrame::identity() },
+            CameraFrame {
+                near_z: 0.0,
+                ..CameraFrame::identity()
+            },
+            CameraFrame {
+                near_z: 10.0,
+                far_z: 10.0,
+                ..CameraFrame::identity()
+            },
+            CameraFrame {
+                fov_y_deg: 180.0,
+                ..CameraFrame::identity()
+            },
+            CameraFrame {
+                fov_y_deg: -1.0,
+                ..CameraFrame::identity()
+            },
         ] {
-            let frame = FrameSubmit { camera, ..Default::default() };
-            assert!(frame.validate().unwrap_err().to_string().contains("projection parameters"));
+            let frame = FrameSubmit {
+                camera,
+                ..Default::default()
+            };
+            assert!(
+                frame
+                    .validate()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("projection parameters")
+            );
         }
+    }
+
+    #[test]
+    fn frame_validation_rejects_invalid_ui_texture_coordinates() {
+        for uv_rect in [
+            [f32::NAN, 0.0, 1.0, 1.0],
+            [0.0, 0.0, 1.01, 1.0],
+            [0.0, 0.0, -0.1, 1.0],
+            [0.8, 0.0, 0.2, 1.0],
+            [0.0, 0.9, 1.0, 0.1],
+        ] {
+            let frame = FrameSubmit {
+                ui: vec![UiDrawPacket {
+                    texture_vpath: Some("textures/ui/map.dds".into()),
+                    uv_rect,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            assert!(
+                frame
+                    .validate()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("texture coordinates")
+            );
+        }
+        assert!(
+            FrameSubmit {
+                ui: vec![UiDrawPacket {
+                    texture_vpath: Some("textures/ui/map.dds".into()),
+                    uv_rect: [0.1, 0.2, 0.9, 0.8],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+            .validate()
+            .is_ok()
+        );
     }
 
     #[test]
     fn frame_validation_rejects_non_finite_and_negative_packet_values() {
         let bad_camera = FrameSubmit {
-            camera: CameraFrame { position: [f32::NAN, 0.0, 0.0], ..Default::default() },
+            camera: CameraFrame {
+                position: [f32::NAN, 0.0, 0.0],
+                ..Default::default()
+            },
             ..Default::default()
         };
-        assert!(bad_camera.validate().unwrap_err().to_string().contains("camera"));
+        assert!(
+            bad_camera
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("camera")
+        );
 
         let bad_particle = FrameSubmit {
-            particles: vec![ParticlePacket { size: [-1.0, 1.0], ..Default::default() }],
+            particles: vec![ParticlePacket {
+                size: [-1.0, 1.0],
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        assert!(bad_particle.validate().unwrap_err().to_string().contains("particle"));
+        assert!(
+            bad_particle
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("particle")
+        );
 
         let bad_ui = FrameSubmit {
-            ui: vec![UiDrawPacket { w: f32::INFINITY, ..Default::default() }],
+            ui: vec![UiDrawPacket {
+                w: f32::INFINITY,
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        assert!(bad_ui.validate().unwrap_err().to_string().contains("UI rectangle"));
+        assert!(
+            bad_ui
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("UI rectangle")
+        );
 
         assert!(FrameSubmit::default().validate().is_ok());
     }
 
     #[test]
-    fn frame_validation_rejects_malformed_mesh_topology_and_attributes() {
-        let short = FrameSubmit {
-            static_meshes: vec![MeshPacket { vertices_xyz: vec![[0.0; 3]; 2], ..Default::default() }],
+    fn frame_validation_rejects_ui_rectangles_whose_edges_overflow() {
+        let rectangle = FrameSubmit {
+            ui: vec![UiDrawPacket {
+                x: f32::MAX,
+                y: 0.0,
+                w: f32::MAX,
+                h: 1.0,
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        assert!(short.validate().unwrap_err().to_string().contains("three vertices"));
+        assert!(
+            rectangle
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("UI rectangle")
+        );
+
+        let glyph = FrameSubmit {
+            ui_text: vec![UiTextPacket {
+                size_px: 16.0,
+                font_vpath: Some("textures/ui/font.dds".into()),
+                glyphs: vec![UiGlyphPacket {
+                    screen_rect: [0.0, f32::MAX, 1.0, f32::MAX],
+                    uv_rect: [0.0, 0.0, 1.0, 1.0],
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(
+            glyph
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("glyph geometry")
+        );
+    }
+
+    #[test]
+    fn frame_validation_rejects_malformed_mesh_topology_and_attributes() {
+        let short = FrameSubmit {
+            static_meshes: vec![MeshPacket {
+                vertices_xyz: vec![[0.0; 3]; 2],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(
+            short
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("three vertices")
+        );
 
         let mismatched = FrameSubmit {
             dynamic_meshes: vec![MeshPacket {
@@ -768,7 +1196,13 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(mismatched.validate().unwrap_err().to_string().contains("normal/UV"));
+        assert!(
+            mismatched
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("normal/UV")
+        );
 
         let out_of_range = FrameSubmit {
             static_meshes: vec![MeshPacket {
@@ -778,7 +1212,13 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(out_of_range.validate().unwrap_err().to_string().contains("outside vertex range"));
+        assert!(
+            out_of_range
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("outside vertex range")
+        );
     }
 
     #[test]
@@ -793,22 +1233,40 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(bad_skinned.validate().unwrap_err().to_string().contains("mesh"));
+        assert!(
+            bad_skinned
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("mesh")
+        );
 
         let bad_material = FrameSubmit {
             static_meshes: vec![MeshPacket {
-                material: Some(MaterialDesc { base_color: [1.0, f32::INFINITY, 1.0, 1.0], ..Default::default() }),
+                material: Some(MaterialDesc {
+                    base_color: [1.0, f32::INFINITY, 1.0, 1.0],
+                    ..Default::default()
+                }),
                 ..Default::default()
             }],
             ..Default::default()
         };
-        assert!(bad_material.validate().unwrap_err().to_string().contains("material"));
+        assert!(
+            bad_material
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("material")
+        );
 
         let bad_skinned_material = FrameSubmit {
             skinned_meshes: vec![SkinnedMeshPacket {
                 mesh: MeshPacket {
                     vertices_xyz: vec![[0.0; 3]; 3],
-                    material: Some(MaterialDesc { bump_vpath: Some(" ".into()), ..Default::default() }),
+                    material: Some(MaterialDesc {
+                        bump_vpath: Some(" ".into()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 },
                 bone_matrices: vec![CameraFrame::identity().view],
@@ -817,7 +1275,38 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(bad_skinned_material.validate().unwrap_err().to_string().contains("skinned mesh material"));
+        assert!(
+            bad_skinned_material
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("skinned mesh material")
+        );
+    }
+
+    #[test]
+    fn frame_validation_rejects_inverted_glyph_uv_rectangles() {
+        for uv_rect in [[0.8, 0.0, 0.2, 1.0], [0.0, 0.9, 1.0, 0.1]] {
+            let frame = FrameSubmit {
+                ui_text: vec![UiTextPacket {
+                    size_px: 16.0,
+                    font_vpath: Some("textures/ui/font.dds".into()),
+                    glyphs: vec![UiGlyphPacket {
+                        screen_rect: [0.0, 0.0, 8.0, 12.0],
+                        uv_rect,
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            assert!(
+                frame
+                    .validate()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("glyph geometry")
+            );
+        }
     }
 
     #[test]
@@ -825,34 +1314,69 @@ mod tests {
         let material = FrameSubmit {
             static_meshes: vec![MeshPacket {
                 vertices_xyz: vec![[0.0; 3]; 3],
-                material: Some(MaterialDesc { diffuse_vpath: Some("  ".into()), ..Default::default() }),
+                material: Some(MaterialDesc {
+                    diffuse_vpath: Some("  ".into()),
+                    ..Default::default()
+                }),
                 ..Default::default()
             }],
             ..Default::default()
         };
-        assert!(material.validate().unwrap_err().to_string().contains("material"));
+        assert!(
+            material
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("material")
+        );
 
         let particle = FrameSubmit {
-            particles: vec![ParticlePacket { texture_vpath: Some(String::new()), ..Default::default() }],
+            particles: vec![ParticlePacket {
+                texture_vpath: Some(String::new()),
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        assert!(particle.validate().unwrap_err().to_string().contains("particle"));
+        assert!(
+            particle
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("particle")
+        );
 
         let rectangle = FrameSubmit {
-            ui: vec![UiDrawPacket { texture_vpath: Some(" ".into()), ..Default::default() }],
+            ui: vec![UiDrawPacket {
+                texture_vpath: Some(" ".into()),
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        assert!(rectangle.validate().unwrap_err().to_string().contains("UI rectangle"));
+        assert!(
+            rectangle
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("UI rectangle")
+        );
 
         let text = FrameSubmit {
             ui_text: vec![UiTextPacket {
                 size_px: 16.0,
-                glyphs: vec![UiGlyphPacket { screen_rect: [0.0, 0.0, 1.0, 1.0], uv_rect: [0.0, 0.0, 1.0, 1.0] }],
+                glyphs: vec![UiGlyphPacket {
+                    screen_rect: [0.0, 0.0, 1.0, 1.0],
+                    uv_rect: [0.0, 0.0, 1.0, 1.0],
+                }],
                 ..Default::default()
             }],
             ..Default::default()
         };
-        assert!(text.validate().unwrap_err().to_string().contains("font atlas"));
+        assert!(
+            text.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("font atlas")
+        );
     }
 
     #[test]
@@ -861,10 +1385,18 @@ mod tests {
         struct Mock;
         impl RendererBackend for Mock {
             type Error = std::io::Error;
-            fn resize(&mut self, _: u32, _: u32) -> Result<(), Self::Error> { Ok(()) }
-            fn begin_frame(&mut self) -> Result<(), Self::Error> { Ok(()) }
-            fn submit(&mut self, _: &FrameSubmit) -> Result<(), Self::Error> { Ok(()) }
-            fn present(&mut self) -> Result<(), Self::Error> { Ok(()) }
+            fn resize(&mut self, _: u32, _: u32) -> Result<(), Self::Error> {
+                Ok(())
+            }
+            fn begin_frame(&mut self) -> Result<(), Self::Error> {
+                Ok(())
+            }
+            fn submit(&mut self, _: &FrameSubmit) -> Result<(), Self::Error> {
+                Ok(())
+            }
+            fn present(&mut self) -> Result<(), Self::Error> {
+                Ok(())
+            }
         }
         accepts_runtime_backend(&mut Mock);
     }
@@ -872,14 +1404,24 @@ mod tests {
     #[test]
     fn texture_upload_validation_checks_uncompressed_and_block_compressed_mips() {
         let rgba = TextureUpload {
-            name: "test/rgba".into(), width: 4, height: 2, mip_levels: 2, format: TextureFormat::Rgba8,
-            pixels: vec![0; 40], ..Default::default()
+            name: "test/rgba".into(),
+            width: 4,
+            height: 2,
+            mip_levels: 2,
+            format: TextureFormat::Rgba8,
+            pixels: vec![0; 40],
+            ..Default::default()
         };
         assert_eq!(rgba.validate(), Ok(()));
         let bc1 = TextureUpload {
-            name: "test/bc1".into(), width: 5, height: 5, mip_levels: 2, format: TextureFormat::Bc1,
+            name: "test/bc1".into(),
+            width: 5,
+            height: 5,
+            mip_levels: 2,
+            format: TextureFormat::Bc1,
             // 2x2 BC1 blocks at 5x5, then one 2x2 block at 2x2.
-            pixels: vec![0; 40], ..Default::default()
+            pixels: vec![0; 40],
+            ..Default::default()
         };
         assert_eq!(bc1.validate(), Ok(()));
     }
@@ -887,8 +1429,12 @@ mod tests {
     #[test]
     fn texture_upload_validation_rejects_empty_names() {
         let empty = TextureUpload {
-            name: "  ".into(), width: 1, height: 1, mip_levels: 1,
-            format: TextureFormat::R8, pixels: vec![0],
+            name: "  ".into(),
+            width: 1,
+            height: 1,
+            mip_levels: 1,
+            format: TextureFormat::R8,
+            pixels: vec![0],
         };
         assert_eq!(empty.validate(), Err(TextureUploadError::EmptyName));
     }
@@ -896,30 +1442,68 @@ mod tests {
     #[test]
     fn frame_validation_rejects_duplicate_texture_upload_names_after_normalization() {
         let texture = |name: &str| TextureUpload {
-            name: name.into(), width: 1, height: 1, mip_levels: 1,
-            format: TextureFormat::R8, pixels: vec![255],
+            name: name.into(),
+            width: 1,
+            height: 1,
+            mip_levels: 1,
+            format: TextureFormat::R8,
+            pixels: vec![255],
         };
         let frame = FrameSubmit {
-            texture_uploads: vec![texture("Textures\\UI\\Atlas.dds"), texture("textures/ui/atlas.dds")],
+            texture_uploads: vec![
+                texture("Textures\\UI\\Atlas.dds"),
+                texture("textures/ui/atlas.dds"),
+            ],
             ..Default::default()
         };
-        assert!(frame.validate().unwrap_err().to_string().contains("duplicate texture upload"));
+        assert!(
+            frame
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate texture upload")
+        );
     }
 
     #[test]
     fn texture_upload_validation_rejects_bad_dimensions_mips_and_lengths() {
-        let zero = TextureUpload { name: "zero".into(), width: 0, height: 4, mip_levels: 1, ..Default::default() };
+        let zero = TextureUpload {
+            name: "zero".into(),
+            width: 0,
+            height: 4,
+            mip_levels: 1,
+            ..Default::default()
+        };
         assert_eq!(zero.validate(), Err(TextureUploadError::ZeroDimensions));
         let too_many = TextureUpload {
-            name: "too-many-mips".into(), width: 2, height: 2, mip_levels: 3, format: TextureFormat::R8,
-            pixels: vec![0; 5], ..Default::default()
+            name: "too-many-mips".into(),
+            width: 2,
+            height: 2,
+            mip_levels: 3,
+            format: TextureFormat::R8,
+            pixels: vec![0; 5],
+            ..Default::default()
         };
-        assert!(matches!(too_many.validate(), Err(TextureUploadError::TooManyMipLevels { .. })));
+        assert!(matches!(
+            too_many.validate(),
+            Err(TextureUploadError::TooManyMipLevels { .. })
+        ));
         let short = TextureUpload {
-            name: "short-payload".into(), width: 2, height: 2, mip_levels: 1, format: TextureFormat::R8,
-            pixels: vec![0; 3], ..Default::default()
+            name: "short-payload".into(),
+            width: 2,
+            height: 2,
+            mip_levels: 1,
+            format: TextureFormat::R8,
+            pixels: vec![0; 3],
+            ..Default::default()
         };
-        assert_eq!(short.validate(), Err(TextureUploadError::InvalidByteLength { expected: 4, actual: 3 }));
+        assert_eq!(
+            short.validate(),
+            Err(TextureUploadError::InvalidByteLength {
+                expected: 4,
+                actual: 3
+            })
+        );
     }
 
     #[test]
@@ -946,7 +1530,8 @@ mod tests {
     fn frame_validation_rejects_invalid_glyph_geometry() {
         let frame = FrameSubmit {
             ui_text: vec![UiTextPacket {
-                text: "A".into(), size_px: 16.0,
+                text: "A".into(),
+                size_px: 16.0,
                 glyphs: vec![UiGlyphPacket {
                     screen_rect: [0.0, 0.0, 10.0, 10.0],
                     uv_rect: [0.0, 0.0, 1.1, 1.0],
@@ -962,12 +1547,21 @@ mod tests {
     fn frame_contract_carries_texture_uploads_and_text_ui() {
         let frame = FrameSubmit {
             texture_uploads: vec![TextureUpload {
-                name: "ui/frame".into(), width: 4, height: 4, mip_levels: 1,
-                format: TextureFormat::Rgba8, pixels: vec![255; 64],
+                name: "ui/frame".into(),
+                width: 4,
+                height: 4,
+                mip_levels: 1,
+                format: TextureFormat::Rgba8,
+                pixels: vec![255; 64],
             }],
             ui_text: vec![UiTextPacket {
-                text: "Loading".into(), x: 10.0, y: 20.0, size_px: 18.0,
-                color: [1.0; 4], font_vpath: Some("fonts/ui.fnt".into()),
+                text: "Loading".into(),
+                x: 10.0,
+                y: 20.0,
+                size_px: 18.0,
+                color: [1.0; 4],
+                font_vpath: Some("fonts/ui.fnt".into()),
+                glyphs: Vec::new(),
             }],
             ..Default::default()
         };
@@ -990,6 +1584,8 @@ mod tests {
             skinned_meshes: vec![SkinnedMeshPacket {
                 mesh: MeshPacket::default(),
                 bone_matrices: vec![CameraFrame::identity().view],
+                bone_indices: Vec::new(),
+                bone_weights: Vec::new(),
             }],
             particles: vec![ParticlePacket {
                 position: [1.0, 2.0, 3.0],
@@ -1000,7 +1596,10 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(frame.static_meshes[0].material.as_ref().unwrap().name, material.name);
+        assert_eq!(
+            frame.static_meshes[0].material.as_ref().unwrap().name,
+            material.name
+        );
         assert_eq!(frame.skinned_meshes[0].bone_matrices.len(), 1);
         assert_eq!(frame.particles[0].blend, ParticleBlendMode::Additive);
     }

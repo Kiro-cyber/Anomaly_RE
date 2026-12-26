@@ -14,8 +14,8 @@
 
 use std::collections::HashSet;
 
-use xray_core::ltx_loader::OwnedLtxDocument;
 use xray_core::LtxDocument;
+use xray_core::ltx_loader::OwnedLtxDocument;
 
 use crate::ai_graph::{GameEdge, GameGraph};
 use crate::spawns::{AlifeLevelChangerState, AlifeObjectState, AlifeSpawnArchive};
@@ -179,7 +179,10 @@ fn parse_vec3_str(text: &str) -> Option<[f32; 3]> {
         parts[1].parse::<f32>().ok()?,
         parts[2].parse::<f32>().ok()?,
     ];
-    values.iter().all(|value| value.is_finite()).then_some(values)
+    values
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(values)
 }
 
 fn parse_object_flags_str(text: &str) -> Option<u32> {
@@ -299,7 +302,8 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
             if tol.is_finite() && tol >= 0.0 {
                 cfg.link_tolerance = tol;
             } else {
-                cfg.diagnostics.push("[settings] link_tolerance must be finite and non-negative".to_string());
+                cfg.diagnostics
+                    .push("[settings] link_tolerance must be finite and non-negative".to_string());
             }
         }
     }
@@ -318,9 +322,8 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
                     });
                 }
                 _ => {
-                    cfg.diagnostics.push(format!(
-                        "[{sec}] {k}: expected 'level:x,y,z = level:x,y,z'"
-                    ));
+                    cfg.diagnostics
+                        .push(format!("[{sec}] {k}: expected 'level:x,y,z = level:x,y,z'"));
                 }
             }
         }
@@ -352,7 +355,8 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
         } else if let Some(position) = parse_vec3_str(v) {
             Some(position)
         } else {
-            cfg.diagnostics.push(format!("[spawn_remove] {k}: invalid match position"));
+            cfg.diagnostics
+                .push(format!("[spawn_remove] {k}: invalid match position"));
             continue;
         };
         cfg.spawn_removes.push(OverlayObjectSelector {
@@ -367,7 +371,8 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
         } else if let Some(position) = parse_vec3_str(v) {
             Some(position)
         } else {
-            cfg.diagnostics.push(format!("[spawn_replace] {k}: invalid match position"));
+            cfg.diagnostics
+                .push(format!("[spawn_replace] {k}: invalid match position"));
             continue;
         };
         cfg.spawn_replaces.push(OverlayObjectSelector {
@@ -404,8 +409,7 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
         for (k, v) in view.sorted_entries(sec) {
             let v_trim = v.trim();
             if v_trim.is_empty() {
-                cfg.diagnostics
-                    .push(format!("[{sec}] {k}: empty value"));
+                cfg.diagnostics.push(format!("[{sec}] {k}: empty value"));
                 continue;
             }
             match k {
@@ -413,20 +417,23 @@ fn parse_overlay_from_view<V: OverlayLtxView>(view: &V) -> SpawnOverlaysConfig {
                     patch.match_position = parse_vec3_str(v_trim);
                     if patch.match_position.is_none() {
                         invalid_match_position = true;
-                        cfg.diagnostics.push(format!("[{sec}] match_position: invalid vector"));
+                        cfg.diagnostics
+                            .push(format!("[{sec}] match_position: invalid vector"));
                     }
                 }
                 "level" => patch.level = Some(v_trim.to_string()),
                 "position" => {
                     patch.position = parse_vec3_str(v_trim);
                     if patch.position.is_none() {
-                        cfg.diagnostics.push(format!("[{sec}] position: invalid vector"));
+                        cfg.diagnostics
+                            .push(format!("[{sec}] position: invalid vector"));
                     }
                 }
                 "direction" => {
                     patch.direction = parse_vec3_str(v_trim);
                     if patch.direction.is_none() {
-                        cfg.diagnostics.push(format!("[{sec}] direction: invalid vector"));
+                        cfg.diagnostics
+                            .push(format!("[{sec}] direction: invalid vector"));
                     }
                 }
                 "custom_data" => patch.custom_data = Some(unescape_custom_data(v_trim)),
@@ -678,8 +685,12 @@ impl SpawnOverlaysConfig {
                 graph.vertices[usize::from(vb)].global_point,
             );
 
-            let has_ab = adj[usize::from(va)].iter().any(|e| e.target_vertex_id == vb);
-            let has_ba = adj[usize::from(vb)].iter().any(|e| e.target_vertex_id == va);
+            let has_ab = adj[usize::from(va)]
+                .iter()
+                .any(|e| e.target_vertex_id == vb);
+            let has_ba = adj[usize::from(vb)]
+                .iter()
+                .any(|e| e.target_vertex_id == va);
             if has_ab && has_ba {
                 continue;
             }
@@ -752,7 +763,9 @@ impl SpawnOverlaysConfig {
 
         // [spawn_patch@*]
         for patch in &self.spawn_patches {
-            let Some(idx) = find_spawn_vertex_idx(archive, &patch.target_name, patch.match_position) else {
+            let Some(idx) =
+                find_spawn_vertex_idx(archive, &patch.target_name, patch.match_position)
+            else {
                 continue;
             };
             let target_level_id = if let Some(lvl_name) = patch.level.as_deref() {
@@ -775,10 +788,8 @@ impl SpawnOverlaysConfig {
                 vertex.spawn.angle = dir;
             }
             if !vertex.spawn.is_graph_point()
-                && let Ok(mut alife) = AlifeObjectState::parse(
-                    vertex.spawn.version,
-                    &vertex.spawn.state_payload,
-                )
+                && let Ok(mut alife) =
+                    AlifeObjectState::parse(vertex.spawn.version, &vertex.spawn.state_payload)
             {
                 if let Some(cd) = &patch.custom_data {
                     alife.custom_data = cd.clone();
@@ -940,12 +951,12 @@ mod tests {
         XRAI_CURRENT_VERSION,
     };
     use crate::spawns::{
-        alife_object_flags, m_spawn_flags, AlifeSpaceRestrictorState, PatrolPath, PatrolPoint,
-        ServerShapeDef, SpawnEdge, SpawnHeader, SpawnPacket, SpawnVertex, INVALID_OBJECT_ID,
-        INVALID_SPAWN_STORY_ID, INVALID_STORY_ID, M_UPDATE, SPAWN_VERSION,
+        AlifeSpaceRestrictorState, INVALID_OBJECT_ID, INVALID_SPAWN_STORY_ID, INVALID_STORY_ID,
+        M_UPDATE, PatrolPath, PatrolPoint, SPAWN_VERSION, ServerShapeDef, SpawnEdge, SpawnHeader,
+        SpawnPacket, SpawnVertex, alife_object_flags, m_spawn_flags,
     };
     use std::path::Path;
-    use xray_core::ltx_loader::{collect_ltx_sources, LtxFileProvider, OwnedLtxDocument};
+    use xray_core::ltx_loader::{LtxFileProvider, OwnedLtxDocument, collect_ltx_sources};
 
     struct FsLtxProvider;
 
@@ -954,7 +965,11 @@ mod tests {
 
         fn read_ltx_text(&self, virtual_path: &str) -> Result<String, Self::Error> {
             let rel = virtual_path.replace('\\', "/");
-            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel))
+            std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(rel),
+            )
         }
 
         fn list_ltx_matches(&self, _dir: &str, _pat: &str) -> Result<Vec<String>, Self::Error> {
@@ -971,7 +986,8 @@ mod tests {
 
     #[test]
     fn parse_real_repo_spawn_overlays_and_dltx_mod_if_present() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gamedata/configs/spawn_overlays.ltx");
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gamedata/configs/spawn_overlays.ltx");
         let mod_meadow = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../gamedata/configs/mod_spawn_overlays_meadow.ltx");
         if !root.exists() || !mod_meadow.exists() {
@@ -990,7 +1006,11 @@ mod tests {
         assert!(cfg.sync_level_offsets);
         assert!((cfg.link_tolerance - 2.0).abs() < 1.0e-5);
         assert_eq!(cfg.graph_links.len(), 2);
-        assert!(cfg.graph_links.iter().any(|l| l.a.level_name == "l01_escape" && l.b.level_name == "y04_pole"));
+        assert!(
+            cfg.graph_links
+                .iter()
+                .any(|l| l.a.level_name == "l01_escape" && l.b.level_name == "y04_pole")
+        );
     }
 
     #[test]
@@ -1029,7 +1049,10 @@ object_flags = 0x201
             cfg.spawn_patches[0].custom_data.as_deref(),
             Some("[logic]\ncfg = scripts\\gen.ltx")
         );
-        assert_eq!(cfg.spawn_patches[0].spawn_story_id, Some(INVALID_SPAWN_STORY_ID));
+        assert_eq!(
+            cfg.spawn_patches[0].spawn_story_id,
+            Some(INVALID_SPAWN_STORY_ID)
+        );
         assert_eq!(cfg.spawn_patches[0].object_flags, Some(0x201));
 
         // Build a 3-vertex GameGraph (one vertex per level), with initial edge 0 -> 2 (l01 <-> l03)
@@ -1041,9 +1064,27 @@ object_flags = 0x201
                 death_point_count: 1,
                 guid: [1, 2],
                 levels: vec![
-                    GameLevelInfo { name: "l01_escape".into(), offset: [0.0; 3], id: 1, section: "level01".into(), guid: [1, 1] },
-                    GameLevelInfo { name: "l02_garbage".into(), offset: [0.0, 0.0, 100.0], id: 2, section: "level02".into(), guid: [2, 2] },
-                    GameLevelInfo { name: "l03_agroprom".into(), offset: [-100.0, 0.0, 0.0], id: 3, section: "level03".into(), guid: [3, 3] },
+                    GameLevelInfo {
+                        name: "l01_escape".into(),
+                        offset: [0.0; 3],
+                        id: 1,
+                        section: "level01".into(),
+                        guid: [1, 1],
+                    },
+                    GameLevelInfo {
+                        name: "l02_garbage".into(),
+                        offset: [0.0, 0.0, 100.0],
+                        id: 2,
+                        section: "level02".into(),
+                        guid: [2, 2],
+                    },
+                    GameLevelInfo {
+                        name: "l03_agroprom".into(),
+                        offset: [-100.0, 0.0, 0.0],
+                        id: 3,
+                        section: "level03".into(),
+                        guid: [3, 3],
+                    },
                 ],
             },
             vertices: vec![
@@ -1082,37 +1123,48 @@ object_flags = 0x201
                 },
             ],
             edges: vec![
-                GameEdge { target_vertex_id: 2, distance: 110.0 },
-                GameEdge { target_vertex_id: 0, distance: 110.0 },
+                GameEdge {
+                    target_vertex_id: 2,
+                    distance: 110.0,
+                },
+                GameEdge {
+                    target_vertex_id: 0,
+                    distance: 110.0,
+                },
             ],
-            death_points: vec![GameDeathPoint { point: [1.0; 3], level_vertex_id: 10, distance: 0.5 }],
+            death_points: vec![GameDeathPoint {
+                point: [1.0; 3],
+                level_vertex_id: 10,
+                distance: 0.5,
+            }],
             cross_tables: Vec::new(),
         };
 
-        let mk_spawn = |id: u16, section: &str, name: &str, pos: [f32; 3], payload: Vec<u8>| SpawnVertex {
-            spawn_id: id,
-            spawn: SpawnPacket {
-                section: section.to_string(),
-                name_replace: name.to_string(),
-                game_id_legacy: 0,
-                rp: 0xFE,
-                position: pos,
-                angle: [0.0; 3],
-                respawn_time: 0,
-                id: INVALID_OBJECT_ID,
-                parent_id: INVALID_OBJECT_ID,
-                phantom_id: INVALID_OBJECT_ID,
-                flags: m_spawn_flags::VERSION,
-                version: SPAWN_VERSION,
-                game_type: u16::MAX,
-                script_version: 10,
-                client_data: Vec::new(),
+        let mk_spawn =
+            |id: u16, section: &str, name: &str, pos: [f32; 3], payload: Vec<u8>| SpawnVertex {
                 spawn_id: id,
-                state_payload: payload,
-                trailing_update_payload: Vec::new(),
-            },
-            update_packet: M_UPDATE.to_le_bytes().to_vec(),
-        };
+                spawn: SpawnPacket {
+                    section: section.to_string(),
+                    name_replace: name.to_string(),
+                    game_id_legacy: 0,
+                    rp: 0xFE,
+                    position: pos,
+                    angle: [0.0; 3],
+                    respawn_time: 0,
+                    id: INVALID_OBJECT_ID,
+                    parent_id: INVALID_OBJECT_ID,
+                    phantom_id: INVALID_OBJECT_ID,
+                    flags: m_spawn_flags::VERSION,
+                    version: SPAWN_VERSION,
+                    game_type: u16::MAX,
+                    script_version: 10,
+                    client_data: Vec::new(),
+                    spawn_id: id,
+                    state_payload: payload,
+                    trailing_update_payload: Vec::new(),
+                },
+                update_packet: M_UPDATE.to_le_bytes().to_vec(),
+            };
 
         let box_state = AlifeObjectState {
             game_vertex_id: 0,
@@ -1128,7 +1180,10 @@ object_flags = 0x201
         let lc_state = AlifeLevelChangerState {
             restrictor: AlifeSpaceRestrictorState {
                 alife: box_state.clone(),
-                shapes: vec![ServerShapeDef::Sphere { center: [0.0; 3], radius: 3.0 }],
+                shapes: vec![ServerShapeDef::Sphere {
+                    center: [0.0; 3],
+                    radius: 3.0,
+                }],
                 restrictor_type: 0,
                 trailing: Vec::new(),
             },
@@ -1151,16 +1206,60 @@ object_flags = 0x201
                 level_count: 3,
             },
             spawns: vec![
-                mk_spawn(0, "actor", "single_player", [0.0; 3], AlifeObjectState { game_vertex_id: 2, ..box_state.clone() }.to_bytes()),
-                mk_spawn(1, "physic_object", "shared_box", [5.1, 0.0, 0.0], box_state.to_bytes()),
-                mk_spawn(2, "physic_object", "shared_box", [50.0, 0.0, 0.0], box_state.to_bytes()),
-                mk_spawn(3, "physic_object", "esc_generator", [9.0, 0.0, 0.0], box_state.to_bytes()),
-                mk_spawn(4, "level_changer", "lc_esc_to_agr", [0.0; 3], lc_state.to_bytes()),
+                mk_spawn(
+                    0,
+                    "actor",
+                    "single_player",
+                    [0.0; 3],
+                    AlifeObjectState {
+                        game_vertex_id: 2,
+                        ..box_state.clone()
+                    }
+                    .to_bytes(),
+                ),
+                mk_spawn(
+                    1,
+                    "physic_object",
+                    "shared_box",
+                    [5.1, 0.0, 0.0],
+                    box_state.to_bytes(),
+                ),
+                mk_spawn(
+                    2,
+                    "physic_object",
+                    "shared_box",
+                    [50.0, 0.0, 0.0],
+                    box_state.to_bytes(),
+                ),
+                mk_spawn(
+                    3,
+                    "physic_object",
+                    "esc_generator",
+                    [9.0, 0.0, 0.0],
+                    box_state.to_bytes(),
+                ),
+                mk_spawn(
+                    4,
+                    "level_changer",
+                    "lc_esc_to_agr",
+                    [0.0; 3],
+                    lc_state.to_bytes(),
+                ),
             ],
-            edges: vec![SpawnEdge { from: 0, to: 1, weight: 1.0 }],
+            edges: vec![SpawnEdge {
+                from: 0,
+                to: 1,
+                weight: 1.0,
+            }],
             artefact_spawn_positions: Vec::new(),
             patrol_paths: vec![
-                PatrolPath { name: "dead_patrol".into(), level_override: None, way_type: 0, points: Vec::new(), edges: Vec::new() },
+                PatrolPath {
+                    name: "dead_patrol".into(),
+                    level_override: None,
+                    way_type: 0,
+                    points: Vec::new(),
+                    edges: Vec::new(),
+                },
                 PatrolPath {
                     name: "agr_patrol".into(),
                     level_override: None,
@@ -1193,7 +1292,8 @@ object_flags = 0x201
             game_graph: gg,
         };
 
-        let report = cfg.apply_to_spawn_archive(&mut archive, false, &[("l02_garbage", [0.0, 0.0, 200.0])]);
+        let report =
+            cfg.apply_to_spawn_archive(&mut archive, false, &[("l02_garbage", [0.0, 0.0, 200.0])]);
         assert_eq!(report.graph.levels_moved, 1);
         assert_eq!(report.graph.edges_removed, 2);
         assert_eq!(report.graph.edges_added, 2);
@@ -1224,10 +1324,10 @@ object_flags = 0x201
     }
 }
 
-
 #[cfg(test)]
 mod spawn_overlay_numeric_validation_tests {
     use super::*;
+    use crate::{GameGraphHeader, GameLevelInfo, GameVertex};
 
     #[test]
     fn rejects_non_finite_level_offsets_without_mutating_the_graph() {
@@ -1265,19 +1365,15 @@ mod spawn_overlay_numeric_validation_tests {
             death_points: Vec::new(),
             cross_tables: Vec::new(),
         };
-        let report = config.apply_to_game_graph(
-            &mut graph,
-            &[("test_level", [f32::NAN, 10.0, 20.0])],
-        );
+        let report =
+            config.apply_to_game_graph(&mut graph, &[("test_level", [f32::NAN, 10.0, 20.0])]);
         assert_eq!(report.levels_moved, 0);
         assert_eq!(graph.header.levels[0].offset, [0.0; 3]);
         assert_eq!(graph.vertices[0].global_point, [1.0, 2.0, 3.0]);
 
         graph.header.levels[0].offset = [-f32::MAX, 0.0, 0.0];
-        let report = config.apply_to_game_graph(
-            &mut graph,
-            &[("test_level", [f32::MAX, 10.0, 20.0])],
-        );
+        let report =
+            config.apply_to_game_graph(&mut graph, &[("test_level", [f32::MAX, 10.0, 20.0])]);
         assert_eq!(report.levels_moved, 0);
         assert_eq!(graph.vertices[0].global_point, [1.0, 2.0, 3.0]);
     }
@@ -1292,12 +1388,28 @@ mod spawn_overlay_numeric_validation_tests {
             "[settings]\nlink_tolerance = NaN\n[spawn_remove]\nshared_box = 0, inf, 0\n[spawn_patch@test]\nposition = 0, inf, 0\n[spawn_patch@bad_match]\nmatch_position = 0, inf, 0\n",
         );
         assert_eq!(cfg.link_tolerance, DEFAULT_LINK_TOLERANCE);
-        assert!(cfg.diagnostics.iter().any(|message| message.contains("link_tolerance")));
+        assert!(
+            cfg.diagnostics
+                .iter()
+                .any(|message| message.contains("link_tolerance"))
+        );
         assert!(cfg.spawn_removes.is_empty());
-        assert!(cfg.diagnostics.iter().any(|message| message.contains("spawn_remove")));
+        assert!(
+            cfg.diagnostics
+                .iter()
+                .any(|message| message.contains("spawn_remove"))
+        );
         assert_eq!(cfg.spawn_patches.len(), 1);
         assert!(cfg.spawn_patches[0].position.is_none());
-        assert!(cfg.diagnostics.iter().any(|message| message.contains("position")));
-        assert!(cfg.diagnostics.iter().any(|message| message.contains("match_position")));
+        assert!(
+            cfg.diagnostics
+                .iter()
+                .any(|message| message.contains("position"))
+        );
+        assert!(
+            cfg.diagnostics
+                .iter()
+                .any(|message| message.contains("match_position"))
+        );
     }
 }

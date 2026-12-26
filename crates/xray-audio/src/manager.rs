@@ -11,13 +11,13 @@ use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
 
 use xray_core::ltx_loader::glob_matches_ascii;
-use xray_formats::gamemtl::{gamemtl_flags, GameMaterialLibrary};
+use xray_formats::gamemtl::{GameMaterialLibrary, gamemtl_flags};
 use xray_formats::sound_env::{LevelStaticSounds, OggXRayParams, SoundOcclusionMesh};
 use xray_vfs::{VirtualFileSystem, normalize_virtual_path};
 
 use crate::backend::AudioOutputBackend;
 use crate::mixer::{
-    AudioCategory, SoundClip, SpatialAudioMixer, VoiceId, DEFAULT_MIXER_SAMPLE_RATE,
+    AudioCategory, DEFAULT_MIXER_SAMPLE_RATE, SoundClip, SpatialAudioMixer, VoiceId,
 };
 use crate::ogg_vorbis::decode_ogg_from_vfs;
 use crate::spatial::{AttenuationModel, AudioEmitter3D, AudioListener};
@@ -127,17 +127,49 @@ impl SurfaceMaterialCategory {
 /// a normalized footstep audio bucket.
 pub fn classify_material_name(name: &str) -> SurfaceMaterialCategory {
     let lower = name.to_ascii_lowercase();
-    if lower.contains("water") || lower.contains("puddle") || lower.contains("swamp") || lower.contains("liquid") {
+    if lower.contains("water")
+        || lower.contains("puddle")
+        || lower.contains("swamp")
+        || lower.contains("liquid")
+    {
         SurfaceMaterialCategory::Water
-    } else if lower.contains("metal") || lower.contains("iron") || lower.contains("steel") || lower.contains("tin") || lower.contains("grate") || lower.contains("barrel") {
+    } else if lower.contains("metal")
+        || lower.contains("iron")
+        || lower.contains("steel")
+        || lower.contains("tin")
+        || lower.contains("grate")
+        || lower.contains("barrel")
+    {
         SurfaceMaterialCategory::Metal
-    } else if lower.contains("wood") || lower.contains("plank") || lower.contains("tree") || lower.contains("bark") {
+    } else if lower.contains("wood")
+        || lower.contains("plank")
+        || lower.contains("tree")
+        || lower.contains("bark")
+    {
         SurfaceMaterialCategory::Wood
-    } else if lower.contains("gravel") || lower.contains("pebble") || lower.contains("rubble") || lower.contains("sand") || lower.contains("crushed") {
+    } else if lower.contains("gravel")
+        || lower.contains("pebble")
+        || lower.contains("rubble")
+        || lower.contains("sand")
+        || lower.contains("crushed")
+    {
         SurfaceMaterialCategory::Gravel
-    } else if lower.contains("grass") || lower.contains("bush") || lower.contains("leaf") || lower.contains("leaves") || lower.contains("moss") || lower.contains("reed") {
+    } else if lower.contains("grass")
+        || lower.contains("bush")
+        || lower.contains("leaf")
+        || lower.contains("leaves")
+        || lower.contains("moss")
+        || lower.contains("reed")
+    {
         SurfaceMaterialCategory::Grass
-    } else if lower.contains("concrete") || lower.contains("asphalt") || lower.contains("brick") || lower.contains("stone") || lower.contains("tile") || lower.contains("slate") || lower.contains("glass") {
+    } else if lower.contains("concrete")
+        || lower.contains("asphalt")
+        || lower.contains("brick")
+        || lower.contains("stone")
+        || lower.contains("tile")
+        || lower.contains("slate")
+        || lower.contains("glass")
+    {
         SurfaceMaterialCategory::Concrete
     } else {
         SurfaceMaterialCategory::Dirt
@@ -281,10 +313,8 @@ impl AudioManager {
         let mut mixer_inner = SpatialAudioMixer::new(config.sample_rate);
         mixer_inner.master_volume = config.master_volume;
         let mixer = Arc::new(Mutex::new(mixer_inner));
-        let backend = AudioOutputBackend::open_default(
-            Arc::clone(&mixer),
-            config.prefer_hardware_output,
-        );
+        let backend =
+            AudioOutputBackend::open_default(Arc::clone(&mixer), config.prefer_hardware_output);
 
         Self {
             mixer,
@@ -340,7 +370,11 @@ impl AudioManager {
 
     pub fn set_master_volume(&self, volume: f32) {
         if let Ok(mut m) = self.mixer.lock() {
-            m.master_volume = if volume.is_finite() { volume.clamp(0.0, 2.0) } else { 0.0 };
+            m.master_volume = if volume.is_finite() {
+                volume.clamp(0.0, 2.0)
+            } else {
+                0.0
+            };
         }
     }
 
@@ -361,7 +395,8 @@ impl AudioManager {
     }
 
     pub fn register_clip(&mut self, key: impl Into<String>, clip: Arc<SoundClip>) {
-        self.clip_cache.insert(key.into().to_ascii_lowercase(), clip);
+        self.clip_cache
+            .insert(key.into().to_ascii_lowercase(), clip);
     }
 
     /// Mix `frames` stereo frames synchronously into an interleaved `f32` buffer
@@ -435,7 +470,12 @@ impl AudioManager {
         }
     }
 
-    fn resolve_or_synthesize<F>(&mut self, candidates: &[&str], synth_key: &str, synth: F) -> Arc<SoundClip>
+    fn resolve_or_synthesize<F>(
+        &mut self,
+        candidates: &[&str],
+        synth_key: &str,
+        synth: F,
+    ) -> Arc<SoundClip>
     where
         F: FnOnce() -> SoundClip,
     {
@@ -448,7 +488,9 @@ impl AudioManager {
         if let Some(existing) = self.clip_cache.get(&skey) {
             return Arc::clone(existing);
         }
-        eprintln!("[audio] no decodable VFS sound among {candidates:?}; using synthetic fallback {synth_key}");
+        eprintln!(
+            "[audio] no decodable VFS sound among {candidates:?}; using synthetic fallback {synth_key}"
+        );
         let generated = Arc::new(synth());
         self.clip_cache.insert(skey, Arc::clone(&generated));
         generated
@@ -588,11 +630,9 @@ impl AudioManager {
         .unwrap_or_else(|| {
             let defaults = surface.default_step_paths();
             let chosen = defaults[idx % defaults.len()];
-            self.resolve_or_synthesize(
-                &[chosen],
-                &format!("step_{}", surface.key()),
-                || synthesize_footstep(surface),
-            )
+            self.resolve_or_synthesize(&[chosen], &format!("step_{}", surface.key()), || {
+                synthesize_footstep(surface)
+            })
         });
 
         let mut emitter = AudioEmitter3D::from_xray_params(feet_pos, &clip.xray_params);
@@ -622,8 +662,8 @@ impl AudioManager {
         } else {
             0.0
         };
-        let target_rain = ((rain_density.max(0.0) * 0.8 + wetness.clamp(0.0, 1.0) * 0.25) * 0.9)
-            .clamp(0.0, 0.85);
+        let target_rain =
+            ((rain_density.max(0.0) * 0.8 + wetness.clamp(0.0, 1.0) * 0.25) * 0.9).clamp(0.0, 0.85);
         self.wind_gain = target_wind;
         self.rain_gain = target_rain;
 
@@ -644,7 +684,12 @@ impl AudioManager {
         }
         if self.wind_voice.is_none() && target_wind > 0.01 {
             let clip = self.resolve_or_synthesize(
-                &["ambient\\wind_01", "ambient\\air_1", "ambient\\amb1", "nature\\wind_1"],
+                &[
+                    "ambient\\wind_01",
+                    "ambient\\air_1",
+                    "ambient\\amb1",
+                    "nature\\wind_1",
+                ],
                 "weather_wind",
                 synthesize_wind_loop,
             );
@@ -699,33 +744,27 @@ impl AudioManager {
     }
 
     /// Synchronize looping `level.snd_static` ambient point sources according to current in-game hour.
-    pub fn sync_static_sounds(
-        &mut self,
-        static_sounds: &LevelStaticSounds,
-        game_hour_24: f32,
-    ) {
+    pub fn sync_static_sounds(&mut self, static_sounds: &LevelStaticSounds, game_hour_24: f32) {
         let level_time_ms = (game_hour_24.rem_euclid(24.0) * 3_600_000.0) as u32;
         let mut still_active = BTreeSet::new();
         for (idx, ss) in static_sounds.sounds.iter().enumerate() {
             let is_active = ss.is_active_at(level_time_ms);
             if is_active {
                 still_active.insert(idx);
-                let already_playing = self
-                    .static_voices
-                    .get(&idx)
-                    .and_then(|&vid| {
-                        self.mixer
-                            .lock()
-                            .ok()
-                            .and_then(|m| m.get_voice(vid).map(|_| vid))
-                    });
+                let already_playing = self.static_voices.get(&idx).and_then(|&vid| {
+                    self.mixer
+                        .lock()
+                        .ok()
+                        .and_then(|m| m.get_voice(vid).map(|_| vid))
+                });
                 if already_playing.is_none() {
                     let clip = self.resolve_or_synthesize(
                         &[ss.wav_name.as_str()],
                         &format!("static_{idx}"),
                         || synthesize_ambient_hum(&ss.wav_name),
                     );
-                    let mut emitter = AudioEmitter3D::from_xray_params(ss.position, &clip.xray_params);
+                    let mut emitter =
+                        AudioEmitter3D::from_xray_params(ss.position, &clip.xray_params);
                     emitter.gain = ss.volume.clamp(0.0, 2.0);
                     emitter.pitch = ss.frequency.clamp(0.25, 4.0);
                     let vid = self.play_clip_internal(clip, AudioCategory::Ambient, emitter, true);
@@ -901,9 +940,9 @@ impl AudioManager {
         surface: SurfaceMaterialCategory,
         hit_pos: [f32; 3],
     ) -> Option<VoiceId> {
-        let Some((library, projectile_id)) = materials.and_then(|library| {
-            Some((library, library.material_by_name(bullet_material)?.id))
-        }) else {
+        let Some((library, projectile_id)) = materials
+            .and_then(|library| Some((library, library.material_by_name(bullet_material)?.id)))
+        else {
             return Some(self.play_bullet_impact_3d(surface, hit_pos, [0.0; 3]));
         };
 
@@ -911,9 +950,14 @@ impl AudioManager {
         let mut paths = Vec::new();
         for name in pair.collide_sounds() {
             if name.contains('*') {
-                let matches = self.impact_sound_patterns.entry(name.to_owned()).or_insert_with(|| {
-                    self.vfs.as_deref().map_or_else(Vec::new, |vfs| expand_impact_sound_pattern(vfs, name))
-                });
+                let matches = self
+                    .impact_sound_patterns
+                    .entry(name.to_owned())
+                    .or_insert_with(|| {
+                        self.vfs
+                            .as_deref()
+                            .map_or_else(Vec::new, |vfs| expand_impact_sound_pattern(vfs, name))
+                    });
                 paths.extend(matches.iter().cloned());
             } else {
                 paths.push(name.to_owned());
@@ -926,7 +970,9 @@ impl AudioManager {
         // Vary the starting entry and try the rest of the configured group if a clip fails to load.
         let start = (self.bullet_impacts_triggered % paths.len() as u64) as usize;
         paths.rotate_left(start);
-        let clip = paths.iter().find_map(|path| self.load_clip_from_vfs(path))?;
+        let clip = paths
+            .iter()
+            .find_map(|path| self.load_clip_from_vfs(path))?;
         let emitter = AudioEmitter3D::from_xray_params(hit_pos, &clip.xray_params);
         self.bullet_impacts_triggered = self.bullet_impacts_triggered.saturating_add(1);
         Some(self.play_clip_internal(clip, AudioCategory::Sfx, emitter, false))
@@ -935,7 +981,11 @@ impl AudioManager {
     /// Play interface open sound (inventory, PDA, or dialogue screen).
     pub fn play_ui_open(&mut self) -> VoiceId {
         let clip = self.resolve_or_synthesize(
-            &["interface\\inv_open", "interface\\pda_open", "interface\\screen_open"],
+            &[
+                "interface\\inv_open",
+                "interface\\pda_open",
+                "interface\\screen_open",
+            ],
             "ui_open",
             || synthesize_ui_tone(true),
         );
@@ -953,7 +1003,11 @@ impl AudioManager {
     /// Play interface close sound.
     pub fn play_ui_close(&mut self) -> VoiceId {
         let clip = self.resolve_or_synthesize(
-            &["interface\\inv_close", "interface\\pda_close", "interface\\screen_close"],
+            &[
+                "interface\\inv_close",
+                "interface\\pda_close",
+                "interface\\screen_close",
+            ],
             "ui_close",
             || synthesize_ui_tone(false),
         );
@@ -989,7 +1043,11 @@ impl AudioManager {
     /// Play inventory / world item pickup sound.
     pub fn play_item_pickup(&mut self) -> VoiceId {
         let clip = self.resolve_or_synthesize(
-            &["interface\\inv_slot", "interface\\take_item", "interface\\inv_take"],
+            &[
+                "interface\\inv_slot",
+                "interface\\take_item",
+                "interface\\inv_take",
+            ],
             "item_pickup",
             || synthesize_item_sfx("pickup"),
         );
@@ -1007,22 +1065,34 @@ impl AudioManager {
     /// Play consumable / gear use sound matching X-Ray section (`medkit`, `bandage`, `drink`, `equip`).
     pub fn play_item_use(&mut self, section: &str) -> VoiceId {
         let lower = section.to_ascii_lowercase();
-        let candidates: &[&str] = if lower.contains("medkit") || lower.contains("stim") || lower.contains("antirad") {
-            &["interface\\inv_medkit", "interface\\inv_pills", "interface\\inv_slot"]
-        } else if lower.contains("bandage") {
-            &["interface\\inv_bandage", "interface\\inv_slot"]
-        } else if lower.contains("drink") || lower.contains("water") || lower.contains("vodka") {
-            &["interface\\inv_softdrink", "interface\\inv_drink", "interface\\inv_slot"]
-        } else if lower.contains("wpn_") || lower.contains("outfit") || lower.contains("helm") || lower.contains("ammo") {
-            &["interface\\inv_attach_addon", "interface\\inv_slot"]
-        } else {
-            &["interface\\inv_slot"]
-        };
-        let clip = self.resolve_or_synthesize(
-            candidates,
-            &format!("item_use_{lower}"),
-            || synthesize_item_sfx(&lower),
-        );
+        let candidates: &[&str] =
+            if lower.contains("medkit") || lower.contains("stim") || lower.contains("antirad") {
+                &[
+                    "interface\\inv_medkit",
+                    "interface\\inv_pills",
+                    "interface\\inv_slot",
+                ]
+            } else if lower.contains("bandage") {
+                &["interface\\inv_bandage", "interface\\inv_slot"]
+            } else if lower.contains("drink") || lower.contains("water") || lower.contains("vodka")
+            {
+                &[
+                    "interface\\inv_softdrink",
+                    "interface\\inv_drink",
+                    "interface\\inv_slot",
+                ]
+            } else if lower.contains("wpn_")
+                || lower.contains("outfit")
+                || lower.contains("helm")
+                || lower.contains("ammo")
+            {
+                &["interface\\inv_attach_addon", "interface\\inv_slot"]
+            } else {
+                &["interface\\inv_slot"]
+            };
+        let clip = self.resolve_or_synthesize(candidates, &format!("item_use_{lower}"), || {
+            synthesize_item_sfx(&lower)
+        });
         let emitter = AudioEmitter3D {
             gain: 0.85,
             spatialized: false,
@@ -1039,14 +1109,21 @@ fn expand_impact_sound_pattern(vfs: &VirtualFileSystem, reference: &str) -> Vec<
     let Ok(path) = normalize_virtual_path(reference) else {
         return Vec::new();
     };
-    let mut pattern = if path.starts_with("sounds\\") { path } else { format!("sounds\\{path}") };
+    let mut pattern = if path.starts_with("sounds\\") {
+        path
+    } else {
+        format!("sounds\\{path}")
+    };
     if !pattern.ends_with(".ogg") {
         pattern.push_str(".ogg");
     }
     let prefix = pattern.split('*').next().unwrap_or_default();
     let directory = prefix.rsplit_once('\\').map_or("sounds", |(dir, _)| dir);
-    vfs.list_files(directory).unwrap_or_default().into_iter()
-        .filter(|path| glob_matches_ascii(&pattern, path)).collect()
+    vfs.list_files(directory)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|path| glob_matches_ascii(&pattern, path))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1208,11 +1285,11 @@ fn synthesize_bullet_impact(surface: SurfaceMaterialCategory) -> SoundClip {
             SurfaceMaterialCategory::Metal => {
                 (t * 2150.0 * TAU).sin() * (-t * 14.0).exp() * 0.55 + n * 0.3
             }
-            SurfaceMaterialCategory::Concrete => {
-                (t * 920.0 * TAU).sin() * 0.35 + n * 0.55
-            }
+            SurfaceMaterialCategory::Concrete => (t * 920.0 * TAU).sin() * 0.35 + n * 0.55,
             SurfaceMaterialCategory::Wood => (t * 290.0 * TAU).sin() * 0.5 + n * 0.4,
-            SurfaceMaterialCategory::Water => n * 0.45 * (t * 440.0 * TAU).cos() + (-t * 16.0).exp() * 0.25,
+            SurfaceMaterialCategory::Water => {
+                n * 0.45 * (t * 440.0 * TAU).cos() + (-t * 16.0).exp() * 0.25
+            }
             _ => (t * 170.0 * TAU).sin() * 0.35 + n * 0.5,
         };
         samples.push((sig * env).clamp(-1.0, 1.0));
@@ -1270,7 +1347,11 @@ fn synthesize_generic_sfx(name: &str) -> SoundClip {
 fn synthesize_ui_tone(opening: bool) -> SoundClip {
     let sr = 24_000u32;
     let len = 3_600usize;
-    let (f0, f1) = if opening { (540.0f32, 820.0f32) } else { (680.0f32, 410.0f32) };
+    let (f0, f1) = if opening {
+        (540.0f32, 820.0f32)
+    } else {
+        (680.0f32, 410.0f32)
+    };
     let samples: Vec<f32> = (0..len)
         .map(|i| {
             let t = i as f32 / sr as f32;
@@ -1280,7 +1361,12 @@ fn synthesize_ui_tone(opening: bool) -> SoundClip {
         })
         .collect();
     SoundClip {
-        name: if opening { "synth_ui_open" } else { "synth_ui_close" }.to_string(),
+        name: if opening {
+            "synth_ui_open"
+        } else {
+            "synth_ui_close"
+        }
+        .to_string(),
         sample_rate: sr,
         channels: 1,
         samples,
@@ -1291,7 +1377,11 @@ fn synthesize_ui_tone(opening: bool) -> SoundClip {
 fn synthesize_ui_click(label: &str) -> SoundClip {
     let sr = 24_000u32;
     let len = 1_800usize;
-    let base_freq = if label.contains("task") { 1120.0f32 } else { 880.0f32 };
+    let base_freq = if label.contains("task") {
+        1120.0f32
+    } else {
+        880.0f32
+    };
     let samples: Vec<f32> = (0..len)
         .map(|i| {
             let t = i as f32 / sr as f32;
@@ -1345,16 +1435,42 @@ mod tests {
 
     #[test]
     fn test_material_classification_and_footstep_cadence() {
-        assert_eq!(classify_material_name("materials\\earth"), SurfaceMaterialCategory::Dirt);
-        assert_eq!(classify_material_name("materials\\grass_tall"), SurfaceMaterialCategory::Grass);
-        assert_eq!(classify_material_name("materials\\gravel"), SurfaceMaterialCategory::Gravel);
-        assert_eq!(classify_material_name("materials\\wood_solid"), SurfaceMaterialCategory::Wood);
-        assert_eq!(classify_material_name("materials\\tin"), SurfaceMaterialCategory::Metal);
-        assert_eq!(classify_material_name("materials\\water"), SurfaceMaterialCategory::Water);
-        assert_eq!(classify_material_name("materials\\concrete"), SurfaceMaterialCategory::Concrete);
+        assert_eq!(
+            classify_material_name("materials\\earth"),
+            SurfaceMaterialCategory::Dirt
+        );
+        assert_eq!(
+            classify_material_name("materials\\grass_tall"),
+            SurfaceMaterialCategory::Grass
+        );
+        assert_eq!(
+            classify_material_name("materials\\gravel"),
+            SurfaceMaterialCategory::Gravel
+        );
+        assert_eq!(
+            classify_material_name("materials\\wood_solid"),
+            SurfaceMaterialCategory::Wood
+        );
+        assert_eq!(
+            classify_material_name("materials\\tin"),
+            SurfaceMaterialCategory::Metal
+        );
+        assert_eq!(
+            classify_material_name("materials\\water"),
+            SurfaceMaterialCategory::Water
+        );
+        assert_eq!(
+            classify_material_name("materials\\concrete"),
+            SurfaceMaterialCategory::Concrete
+        );
 
         let mut audio = AudioManager::new_headless();
-        audio.update_listener(AudioListener::from_yaw_pitch([0.0, 1.65, 0.0], 0.0, 0.0, [0.0; 3]));
+        audio.update_listener(AudioListener::from_yaw_pitch(
+            [0.0, 1.65, 0.0],
+            0.0,
+            0.0,
+            [0.0; 3],
+        ));
 
         // Simulate 2 seconds of walking at 3.8 m/s on Wood (stride 1.8m => ~4 footsteps)
         let mut gm = GameMaterialLibrary {
@@ -1379,20 +1495,44 @@ mod tests {
         }
         let stats = audio.stats();
         assert!(stats.footsteps_triggered >= 3);
-        assert_eq!(stats.last_footstep_surface, Some(SurfaceMaterialCategory::Wood));
+        assert_eq!(
+            stats.last_footstep_surface,
+            Some(SurfaceMaterialCategory::Wood)
+        );
 
         // Simulate jump airborne + landing thud
         for _ in 0..15 {
-            audio.step_footsteps(1.0 / 60.0, [0.0, 1.0, 0.0], 2.0, false, false, Some(0), Some(&gm));
+            audio.step_footsteps(
+                1.0 / 60.0,
+                [0.0, 1.0, 0.0],
+                2.0,
+                false,
+                false,
+                Some(0),
+                Some(&gm),
+            );
         }
-        audio.step_footsteps(1.0 / 60.0, [0.0, 0.0, 0.0], 2.0, true, false, Some(0), Some(&gm));
+        audio.step_footsteps(
+            1.0 / 60.0,
+            [0.0, 0.0, 0.0],
+            2.0,
+            true,
+            false,
+            Some(0),
+            Some(&gm),
+        );
         assert_eq!(audio.stats().landings_triggered, 1);
     }
 
     #[test]
     fn test_weather_audio_rain_scaling_and_3d_thunder_panning() {
         let mut audio = AudioManager::new_headless();
-        audio.update_listener(AudioListener::from_yaw_pitch([0.0, 1.65, 0.0], 0.0, 0.0, [0.0; 3]));
+        audio.update_listener(AudioListener::from_yaw_pitch(
+            [0.0, 1.65, 0.0],
+            0.0,
+            0.0,
+            [0.0; 3],
+        ));
 
         // Dry windy frame -> no rain loop active
         audio.update_weather(5.0, 0.0, 0.0, [0.0, 1.65, 0.0], None);
@@ -1424,46 +1564,62 @@ mod tests {
         manager.trigger_weapon_sound("weapons\\ak74_shoot", [0.0; 3], [0.0; 3]);
         assert_eq!(manager.stats().weapon_sounds_triggered, u64::MAX);
 
-        manager.step_parity = u64::MAX;
-        manager.trigger_footstep_on_surface(
-            SurfaceMaterialCategory::Dirt,
-            &[],
-            [0.0; 3],
-            1.0,
-            1.0,
-        );
-        assert_eq!(manager.step_parity, 0);
+        manager.footsteps_triggered = u64::MAX;
+        manager.trigger_footstep_on_surface(SurfaceMaterialCategory::Dirt, &[], [0.0; 3], 1.0, 1.0);
+        assert_eq!(manager.stats().footsteps_triggered, u64::MAX);
     }
 
     #[test]
     fn silent_weapon_alias_does_not_create_a_voice() {
         let mut manager = AudioManager::new_headless();
         for alias in ["$no_sound", "sounds\\$NO_SOUND.ogg"] {
-            assert_eq!(manager.trigger_weapon_sound(alias, [0.0; 3], [0.0; 3]), VoiceId(0));
+            assert_eq!(
+                manager.trigger_weapon_sound(alias, [0.0; 3], [0.0; 3]),
+                VoiceId(0)
+            );
         }
         assert_eq!(manager.stats().weapon_sounds_triggered, 0);
     }
 
     #[test]
     fn bullet_impact_uses_the_cform_material_id_and_preserves_silent_pairs() {
-        use xray_formats::gamemtl::{GameMaterial, GameMaterialPair, GAMEMTL_CURRENT_VERSION};
+        use xray_formats::gamemtl::{GAMEMTL_CURRENT_VERSION, GameMaterial, GameMaterialPair};
 
         let library = GameMaterialLibrary {
             version: GAMEMTL_CURRENT_VERSION,
             material_index: 43,
             material_pair_index: 2,
             materials: vec![
-                GameMaterial { id: 38, name: "objects\\bullet".into(), ..Default::default() },
-                GameMaterial { id: 42, name: "materials\\grass".into(), ..Default::default() },
-                GameMaterial { id: 1, name: "materials\\silent".into(), ..Default::default() },
+                GameMaterial {
+                    id: 38,
+                    name: "objects\\bullet".into(),
+                    ..Default::default()
+                },
+                GameMaterial {
+                    id: 42,
+                    name: "materials\\grass".into(),
+                    ..Default::default()
+                },
+                GameMaterial {
+                    id: 1,
+                    name: "materials\\silent".into(),
+                    ..Default::default()
+                },
             ],
             material_pairs: vec![
                 GameMaterialPair {
-                    mtl0: 42, mtl1: 38, id: 0,
+                    mtl0: 42,
+                    mtl1: 38,
+                    id: 0,
                     collide_sounds_raw: "missing_clip, configured_impact".into(),
                     ..Default::default()
                 },
-                GameMaterialPair { mtl0: 1, mtl1: 38, id: 1, ..Default::default() },
+                GameMaterialPair {
+                    mtl0: 1,
+                    mtl1: 38,
+                    id: 1,
+                    ..Default::default()
+                },
             ],
         };
         let mut audio = AudioManager::new_headless();
@@ -1471,11 +1627,18 @@ mod tests {
         audio.register_clip("configured_impact", Arc::clone(&expected));
         let play = |audio: &mut AudioManager, target_id| {
             audio.play_bullet_impact_on_surface(
-                Some(&library), "objects\\bullet", target_id, SurfaceMaterialCategory::Grass, [1.0; 3],
+                Some(&library),
+                "objects\\bullet",
+                target_id,
+                SurfaceMaterialCategory::Grass,
+                [1.0; 3],
             )
         };
         let voice = play(&mut audio, 42).unwrap();
-        assert!(Arc::ptr_eq(&audio.mixer.lock().unwrap().get_voice(voice).unwrap().clip, &expected));
+        assert!(Arc::ptr_eq(
+            &audio.mixer.lock().unwrap().get_voice(voice).unwrap().clip,
+            &expected
+        ));
         assert!(play(&mut audio, 1).is_none());
         assert!(play(&mut audio, 99).is_none());
         assert_eq!(audio.stats().bullet_impacts_triggered, 1);
@@ -1484,7 +1647,12 @@ mod tests {
     #[test]
     fn test_alife_and_weapon_3d_panning() {
         let mut audio = AudioManager::new_headless();
-        audio.update_listener(AudioListener::from_yaw_pitch([0.0, 1.65, 0.0], 0.0, 0.0, [0.0; 3]));
+        audio.update_listener(AudioListener::from_yaw_pitch(
+            [0.0, 1.65, 0.0],
+            0.0,
+            0.0,
+            [0.0; 3],
+        ));
 
         // Fire weapon to the LEFT (-X = -10m) and trigger a bullet impact to the RIGHT (+X = 12m)
         audio.play_weapon_fire_3d("weapons\\ak74_shoot", [-10.0, 1.5, 0.0], [0.0; 3]);
@@ -1493,7 +1661,10 @@ mod tests {
         let pcm = audio.mix_headless_frames(1024);
         let l_energy: f32 = pcm.iter().step_by(2).map(|x| x * x).sum();
         let r_energy: f32 = pcm.iter().skip(1).step_by(2).map(|x| x * x).sum();
-        assert!(l_energy > r_energy * 8.0, "left gunshot must dominate L channel");
+        assert!(
+            l_energy > r_energy * 8.0,
+            "left gunshot must dominate L channel"
+        );
 
         audio.play_bullet_impact_3d(SurfaceMaterialCategory::Metal, [12.0, 1.6, 0.0], [0.0; 3]);
         assert_eq!(audio.stats().bullet_impacts_triggered, 1);

@@ -5,10 +5,10 @@
 //! real-time sunlight shadow evaluation across terrain and skeletal meshes.
 
 use std::mem::ManuallyDrop;
-use windows::core::{Result as WinResult, Error, HRESULT};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Foundation::RECT;
+use windows::core::{Error, HRESULT, Result as WinResult};
 
 use crate::bindless::{BindlessIndexAllocator, DescriptorIndex};
 use xray_formats::sun::{CsmAtlasPacking, CsmAtlasPlan};
@@ -23,6 +23,110 @@ fn invalid_argument() -> Error {
 
 const MAX_TEXTURE_DIMENSION: u32 = 16_384;
 
+fn valid_atlas_plan(
+    plan: &CsmAtlasPlan,
+    atlas_width: u32,
+    atlas_height: u32,
+    tile_size: u32,
+    packing: CsmAtlasPacking,
+) -> bool {
+    if plan.atlas_width != atlas_width
+        || plan.atlas_height != atlas_height
+        || plan.tile_size != tile_size
+        || plan.packing != packing
+        || atlas_dimensions(tile_size, packing) != Some((atlas_width, atlas_height))
+        || !plan.blend_band_fraction.is_finite()
+        || !(0.0..=0.5).contains(&plan.blend_band_fraction)
+        || plan
+            .split_distances
+            .iter()
+            .any(|distance| !distance.is_finite() || *distance <= 0.0)
+        || !(plan.split_distances[0] < plan.split_distances[1]
+            && plan.split_distances[1] < plan.split_distances[2])
+    {
+        return false;
+    }
+
+    plan.slots.iter().enumerate().all(|(index, slot)| {
+        let expected_origin = match packing {
+            CsmAtlasPacking::Row3x1 => [tile_size * index as u32, 0],
+            CsmAtlasPacking::Column1x3 => [0, tile_size * index as u32],
+            CsmAtlasPacking::Quad2x2 => match index {
+                0 => [0, 0],
+                1 => [tile_size, 0],
+                _ => [0, tile_size],
+            },
+        };
+        let [x, y, width, height] = slot.viewport_px;
+        let [scale_u, scale_v, offset_u, offset_v] = slot.atlas_uv_scale_offset;
+        let [min_u, min_v, max_u, max_v] = slot.texel_clamp_uv_bounds;
+        let uv_finite = slot
+            .atlas_uv_scale_offset
+            .iter()
+            .all(|value| value.is_finite())
+            && slot
+                .texel_clamp_uv_bounds
+                .iter()
+                .all(|value| value.is_finite());
+        let matrix_finite = slot
+            .col_major_view_proj
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+            && slot
+                .view_proj
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite());
+        let matrix_transpose_matches = (0..4).all(|row| {
+            (0..4).all(|column| {
+                (slot.col_major_view_proj[row][column] - slot.view_proj[column][row]).abs() <= 1e-5
+            })
+        });
+        let frustum_finite = slot
+            .cull_frustum
+            .planes
+            .iter()
+            .all(|plane| plane.n.iter().all(|value| value.is_finite()) && plane.d.is_finite());
+        let expected_scale_u = tile_size as f32 / atlas_width as f32;
+        let expected_scale_v = tile_size as f32 / atlas_height as f32;
+        let expected_offset_u = x as f32 / atlas_width as f32;
+        let expected_offset_v = y as f32 / atlas_height as f32;
+        let uv_matches_viewport = (scale_u - expected_scale_u).abs() <= 1e-6
+            && (scale_v - expected_scale_v).abs() <= 1e-6
+            && (offset_u - expected_offset_u).abs() <= 1e-6
+            && (offset_v - expected_offset_v).abs() <= 1e-6;
+        slot.cascade_index == index as u32
+            && [x, y] == expected_origin
+            && width == tile_size
+            && height == tile_size
+            && width > 0
+            && height > 0
+            && x.checked_add(width)
+                .is_some_and(|right| right <= atlas_width)
+            && y.checked_add(height)
+                .is_some_and(|bottom| bottom <= atlas_height)
+            && slot.split_distance.is_finite()
+            && slot.split_distance > 0.0
+            && (slot.split_distance - plan.split_distances[index]).abs()
+                <= plan.split_distances[index].abs().max(1.0) * 1e-5
+            && slot.depth_bias.is_finite()
+            && slot.texel_world_size.is_finite()
+            && slot.texel_world_size > 0.0
+            && uv_finite
+            && uv_matches_viewport
+            && min_u < max_u
+            && min_v < max_v
+            && min_u >= offset_u
+            && min_v >= offset_v
+            && max_u <= offset_u + scale_u
+            && max_v <= offset_v + scale_v
+            && matrix_finite
+            && matrix_transpose_matches
+            && frustum_finite
+    })
+}
+
 fn atlas_dimensions(tile_size: u32, packing: CsmAtlasPacking) -> Option<(u32, u32)> {
     if tile_size == 0 {
         return None;
@@ -34,8 +138,7 @@ fn atlas_dimensions(tile_size: u32, packing: CsmAtlasPacking) -> Option<(u32, u3
     };
     let width = tile_size.checked_mul(columns)?;
     let height = tile_size.checked_mul(rows)?;
-    (width <= MAX_TEXTURE_DIMENSION && height <= MAX_TEXTURE_DIMENSION)
-        .then_some((width, height))
+    (width <= MAX_TEXTURE_DIMENSION && height <= MAX_TEXTURE_DIMENSION).then_some((width, height))
 }
 
 /// Manages a high-resolution directional shadow depth map and its bindless descriptor
@@ -59,10 +162,7 @@ impl DirectionalShadowMap {
         srv_descriptor_size: u32,
         _fence_value: u64,
     ) -> WinResult<Self> {
-        if resolution == 0
-            || resolution > MAX_TEXTURE_DIMENSION
-            || srv_descriptor_size == 0
-        {
+        if resolution == 0 || resolution > MAX_TEXTURE_DIMENSION || srv_descriptor_size == 0 {
             return Err(invalid_argument());
         }
         let heap_props = D3D12_HEAP_PROPERTIES {
@@ -118,7 +218,8 @@ impl DirectionalShadowMap {
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
             NodeMask: 0,
         };
-        let dsv_heap: ID3D12DescriptorHeap = unsafe { device.CreateDescriptorHeap(&dsv_heap_desc)? };
+        let dsv_heap: ID3D12DescriptorHeap =
+            unsafe { device.CreateDescriptorHeap(&dsv_heap_desc)? };
 
         let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
             Format: DXGI_FORMAT_D32_FLOAT,
@@ -339,7 +440,8 @@ impl CascadedShadowAtlas {
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_NONE,
             NodeMask: 0,
         };
-        let dsv_heap: ID3D12DescriptorHeap = unsafe { device.CreateDescriptorHeap(&dsv_heap_desc)? };
+        let dsv_heap: ID3D12DescriptorHeap =
+            unsafe { device.CreateDescriptorHeap(&dsv_heap_desc)? };
 
         let dsv_desc = D3D12_DEPTH_STENCIL_VIEW_DESC {
             Format: DXGI_FORMAT_D32_FLOAT,
@@ -400,6 +502,15 @@ impl CascadedShadowAtlas {
     }
 
     pub fn update_plan(&mut self, plan: CsmAtlasPlan) -> WinResult<()> {
+        if !valid_atlas_plan(
+            &plan,
+            self.atlas_width,
+            self.atlas_height,
+            self.tile_size,
+            self.packing,
+        ) {
+            return Err(invalid_argument());
+        }
         // Deferred lighting uploads a snapshot with the commands that sample the atlas.
         self.plan = Some(plan);
         Ok(())
@@ -482,17 +593,165 @@ impl CascadedShadowAtlas {
     }
 }
 
-
 #[cfg(test)]
 mod dimension_tests {
     use super::*;
 
     #[test]
+    fn shadow_atlas_plan_rejects_mismatched_and_out_of_bounds_viewports() {
+        let slot = xray_formats::sun::CsmCascadeAtlasSlot {
+            cascade_index: 0,
+            split_distance: 1.0,
+            depth_bias: 0.0,
+            texel_world_size: 1.0,
+            viewport_px: [0, 0, 64, 64],
+            atlas_uv_scale_offset: [1.0 / 3.0, 1.0, 0.0, 0.0],
+            texel_clamp_uv_bounds: [0.001, 0.001, 1.0 / 3.0 - 0.001, 0.999],
+            view_proj: xray_formats::ogf::XRAY_IDENTITY_MATRIX,
+            col_major_view_proj: xray_formats::ogf::XRAY_IDENTITY_MATRIX,
+            cull_frustum: xray_formats::hom::ClipFrustum { planes: Vec::new() },
+        };
+        let plan = CsmAtlasPlan {
+            atlas_width: 192,
+            atlas_height: 64,
+            tile_size: 64,
+            packing: CsmAtlasPacking::Row3x1,
+            split_distances: [1.0, 2.0, 3.0],
+            blend_band_fraction: 0.1,
+            slots: [
+                slot.clone(),
+                xray_formats::sun::CsmCascadeAtlasSlot {
+                    cascade_index: 1,
+                    split_distance: 2.0,
+                    viewport_px: [64, 0, 64, 64],
+                    atlas_uv_scale_offset: [1.0 / 3.0, 1.0, 1.0 / 3.0, 0.0],
+                    texel_clamp_uv_bounds: [1.0 / 3.0 + 0.001, 0.001, 2.0 / 3.0 - 0.001, 0.999],
+                    ..slot.clone()
+                },
+                xray_formats::sun::CsmCascadeAtlasSlot {
+                    cascade_index: 2,
+                    split_distance: 3.0,
+                    viewport_px: [128, 0, 64, 64],
+                    atlas_uv_scale_offset: [1.0 / 3.0, 1.0, 2.0 / 3.0, 0.0],
+                    texel_clamp_uv_bounds: [2.0 / 3.0 + 0.001, 0.001, 1.0 - 0.001, 0.999],
+                    ..slot
+                },
+            ],
+        };
+        assert!(valid_atlas_plan(
+            &plan,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+        assert!(!valid_atlas_plan(
+            &plan,
+            64,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+        assert!(!valid_atlas_plan(
+            &plan,
+            192,
+            64,
+            32,
+            CsmAtlasPacking::Row3x1
+        ));
+
+        let mut invalid = plan.clone();
+        invalid.slots[2].viewport_px = [u32::MAX, 0, 64, 64];
+        assert!(!valid_atlas_plan(
+            &invalid,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+        let mut overlapping = plan.clone();
+        overlapping.slots[2].viewport_px = [64, 0, 64, 64];
+        assert!(!valid_atlas_plan(
+            &overlapping,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+
+        let mut invalid_split = plan.clone();
+        invalid_split.split_distances[1] = f32::NAN;
+        assert!(!valid_atlas_plan(
+            &invalid_split,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+
+        let mut invalid_matrix = plan.clone();
+        invalid_matrix.slots[0].col_major_view_proj[0][0] = f32::INFINITY;
+        assert!(!valid_atlas_plan(
+            &invalid_matrix,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+
+        let mut mismatched_matrix = plan.clone();
+        mismatched_matrix.slots[0].col_major_view_proj[0][1] = 4.0;
+        assert!(!valid_atlas_plan(
+            &mismatched_matrix,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+
+        let mut mismatched_split = plan.clone();
+        mismatched_split.slots[1].split_distance = 1.0;
+        assert!(!valid_atlas_plan(
+            &mismatched_split,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+
+        let mut invalid_uv = plan.clone();
+        invalid_uv.slots[1].atlas_uv_scale_offset[2] = 0.0;
+        assert!(!valid_atlas_plan(
+            &invalid_uv,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+
+        let mut invalid_blend = plan.clone();
+        invalid_blend.blend_band_fraction = f32::NAN;
+        assert!(!valid_atlas_plan(
+            &invalid_blend,
+            192,
+            64,
+            64,
+            CsmAtlasPacking::Row3x1
+        ));
+    }
+
+    #[test]
     fn shadow_atlas_dimensions_reject_zero_and_overflowing_tiles() {
         assert_eq!(atlas_dimensions(0, CsmAtlasPacking::Row3x1), None);
-        assert_eq!(atlas_dimensions(5_461, CsmAtlasPacking::Row3x1), Some((16_383, 5_461)));
+        assert_eq!(
+            atlas_dimensions(5_461, CsmAtlasPacking::Row3x1),
+            Some((16_383, 5_461))
+        );
         assert_eq!(atlas_dimensions(5_462, CsmAtlasPacking::Row3x1), None);
-        assert_eq!(atlas_dimensions(8_192, CsmAtlasPacking::Quad2x2), Some((16_384, 16_384)));
+        assert_eq!(
+            atlas_dimensions(8_192, CsmAtlasPacking::Quad2x2),
+            Some((16_384, 16_384))
+        );
         assert_eq!(atlas_dimensions(8_193, CsmAtlasPacking::Quad2x2), None);
         assert_eq!(atlas_dimensions(16_384, CsmAtlasPacking::Column1x3), None);
     }

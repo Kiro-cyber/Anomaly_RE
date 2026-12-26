@@ -18,12 +18,15 @@ use xray_formats::cform::{CformModel, RaycastHit};
 use xray_formats::chunk::FormatError;
 use xray_formats::details::LevelDetails;
 use xray_formats::gamemtl::GameMaterialLibrary;
-use xray_formats::hom::{frustum_planes, ClipFrustum, OccRasterizer, HomMesh};
+use xray_formats::hom::{ClipFrustum, HomMesh, OccRasterizer, frustum_planes};
 use xray_formats::level::{
     LevelData, LevelGeometry, LevelShaderRef, PortalTraversalOptions, PortalTraversalResult,
     ResolvedLevelMesh, d3d_decl_type, d3d_decl_usage,
 };
-use xray_formats::ogf::{matrix_invert_43, matrix_mul_44, matrix_transform_point, OgfBBox, OgfBSphere, OgfModel, OgfTextureLink, OgfVisualType, XRayMatrix};
+use xray_formats::ogf::{
+    OgfBBox, OgfBSphere, OgfModel, OgfTextureLink, OgfVisualType, XRayMatrix, matrix_invert_43,
+    matrix_mul_44, matrix_transform_point,
+};
 use xray_formats::scop::ScopWeatherState;
 use xray_formats::shaders_xr::{LevelEnvModifiers, LevelFogVolumes, LevelStaticParticles};
 use xray_formats::skinning::matrix_transform_dir;
@@ -31,27 +34,35 @@ use xray_formats::sound_env::{LevelStaticSounds, SoundOcclusionMesh};
 use xray_formats::spawns::{LevelGameData, LevelSpawnData, RPointType};
 use xray_formats::thm::ResolvedTextureLinks;
 use xray_formats::vfs_bridge::{
-    load_cform_from_vfs, load_details_from_vfs, load_env_mods_from_vfs, load_fog_volumes_from_vfs,
-    load_gamemtl_from_vfs, load_hom_from_vfs, load_level_ai_from_vfs, load_level_from_vfs,
-    load_level_game_from_vfs, load_level_gct_from_vfs, load_level_geometry_from_vfs,
-    load_level_spawn_from_vfs, load_ogf_from_vfs, load_ps_static_from_vfs, load_som_from_vfs,
-    load_static_sounds_from_vfs, load_weather_library_from_vfs, resolve_ogf_texture_links,
-    AssetLoadError,
+    AssetLoadError, load_cform_from_vfs, load_details_from_vfs, load_env_mods_from_vfs,
+    load_fog_volumes_from_vfs, load_gamemtl_from_vfs, load_hom_from_vfs, load_level_ai_from_vfs,
+    load_level_from_vfs, load_level_game_from_vfs, load_level_gct_from_vfs,
+    load_level_geometry_from_vfs, load_level_spawn_from_vfs, load_ogf_from_vfs,
+    load_ps_static_from_vfs, load_som_from_vfs, load_static_sounds_from_vfs,
+    load_weather_library_from_vfs, resolve_ogf_texture_links,
 };
 use xray_formats::weather::{
-    normalize_time, EnvBoost, EnvGlobalParams, MixedEnvironment, RainEffectState, RainFrameOutput,
-    ThunderboltEffectState, ThunderboltFrameOutput, WeatherLibrary, WetnessState, WindAnimState,
-    DEFAULT_WETNESS_MULTIPLIERS,
+    DEFAULT_WETNESS_MULTIPLIERS, EnvBoost, EnvGlobalParams, MixedEnvironment, RainEffectState,
+    RainFrameOutput, ThunderboltEffectState, ThunderboltFrameOutput, WeatherLibrary, WetnessState,
+    WindAnimState, normalize_time,
 };
-use xray_vfs::{normalize_virtual_path, VfsError, VirtualFileSystem};
+use xray_vfs::{VfsError, VirtualFileSystem, normalize_virtual_path};
 
 /// Error produced while streaming level geometry, visuals, or environment assets from VFS.
 #[derive(Debug)]
 pub enum WorldLoadError {
     Asset(AssetLoadError),
-    MissingRequiredFile { level_dir: String, file: &'static str },
-    InvalidMesh { visual_index: usize, reason: FormatError },
-    DynamicModelCacheInvariant { vpath: String },
+    MissingRequiredFile {
+        level_dir: String,
+        file: &'static str,
+    },
+    InvalidMesh {
+        visual_index: usize,
+        reason: FormatError,
+    },
+    DynamicModelCacheInvariant {
+        vpath: String,
+    },
 }
 
 impl fmt::Display for WorldLoadError {
@@ -61,11 +72,20 @@ impl fmt::Display for WorldLoadError {
             Self::MissingRequiredFile { level_dir, file } => {
                 write!(f, "missing required level file '{file}' in '{level_dir}'")
             }
-            Self::InvalidMesh { visual_index, reason } => {
-                write!(f, "failed to resolve level visual {visual_index}: {reason:?}")
+            Self::InvalidMesh {
+                visual_index,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "failed to resolve level visual {visual_index}: {reason:?}"
+                )
             }
             Self::DynamicModelCacheInvariant { vpath } => {
-                write!(f, "dynamic model cache insertion was not observable for '{vpath}'")
+                write!(
+                    f,
+                    "dynamic model cache insertion was not observable for '{vpath}'"
+                )
             }
         }
     }
@@ -300,7 +320,10 @@ impl WorldWeatherState {
                 camera_dir,
                 None,
                 mixed.hemi_color[1].max(0.0),
-                |orig, dir, max_dist| bvh.raycast_nearest(orig, dir, max_dist, true).map(|h| h.range),
+                |orig, dir, max_dist| {
+                    bvh.raycast_nearest(orig, dir, max_dist, true)
+                        .map(|h| h.range)
+                },
             );
             let tb_frame = self.thunderbolt.step_with_raycast(
                 dt,
@@ -311,7 +334,10 @@ impl WorldWeatherState {
                 camera_pos,
                 [1.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0],
-                |orig, dir, max_dist| bvh.raycast_nearest(orig, dir, max_dist, true).map(|h| h.range),
+                |orig, dir, max_dist| {
+                    bvh.raycast_nearest(orig, dir, max_dist, true)
+                        .map(|h| h.range)
+                },
             );
             (rain_frame, tb_frame)
         } else {
@@ -398,9 +424,7 @@ impl LoadedWorld {
         if !self.dynamic_models.contains_key(&canonical_key) {
             let model = load_ogf_from_vfs(vfs, &canonical_key)?;
             let mut texture_links = Vec::new();
-            if resolve_textures
-                && let Some(link) = extract_ogf_texture_link(&model)
-            {
+            if resolve_textures && let Some(link) = extract_ogf_texture_link(&model) {
                 texture_links.push(resolve_ogf_texture_links(vfs, &link)?);
             }
             self.dynamic_models.insert(
@@ -412,11 +436,11 @@ impl LoadedWorld {
                 },
             );
         }
-        self.dynamic_models
-            .get(&canonical_key)
-            .ok_or_else(|| WorldLoadError::DynamicModelCacheInvariant {
+        self.dynamic_models.get(&canonical_key).ok_or_else(|| {
+            WorldLoadError::DynamicModelCacheInvariant {
                 vpath: canonical_key,
-            })
+            }
+        })
     }
 
     /// Discard heavy CPU-side vertex and index buffers after uploading to GPU,
@@ -460,11 +484,18 @@ impl LoadedWorld {
                 p.section.eq_ignore_ascii_case("actor")
                     || p.name_replace.to_ascii_lowercase().starts_with("actor")
             }) {
-                return Some((actor_pkt.position, [actor_pkt.angle[0], actor_pkt.angle[1], actor_pkt.angle[2]]));
+                return Some((
+                    actor_pkt.position,
+                    [actor_pkt.angle[0], actor_pkt.angle[1], actor_pkt.angle[2]],
+                ));
             }
         }
         if let Some(game) = &self.level_game {
-            if let Some(rp) = game.rpoints.iter().find(|r| matches!(r.point_type, RPointType::ActorSpawn)) {
+            if let Some(rp) = game
+                .rpoints
+                .iter()
+                .find(|r| matches!(r.point_type, RPointType::ActorSpawn))
+            {
                 return Some((rp.pos, [rp.rot[0], rp.rot[1], rp.rot[2]]));
             }
         }
@@ -497,7 +528,14 @@ impl LoadedWorld {
             ([0.0, 1.8, 0.0], [0.0, 0.0, 0.0])
         } else if let Some(cf) = &self.cform {
             let aabb = &cf.header.aabb;
-            ([(aabb.min[0] + aabb.max[0]) * 0.5, 1.8, (aabb.min[2] + aabb.max[2]) * 0.5], [0.0, 0.0, 0.0])
+            (
+                [
+                    (aabb.min[0] + aabb.max[0]) * 0.5,
+                    1.8,
+                    (aabb.min[2] + aabb.max[2]) * 0.5,
+                ],
+                [0.0, 0.0, 0.0],
+            )
         } else {
             ([0.0, 1.8, 0.0], [0.0, 0.0, 0.0])
         };
@@ -632,7 +670,8 @@ impl WorldLoader {
                 return Err(WorldLoadError::MissingRequiredFile {
                     level_dir: config.level_dir.clone(),
                     file: "level",
-                }.into());
+                }
+                .into());
             }
             Err(e) => return Err(WorldLoadError::Asset(e).into()),
         };
@@ -690,7 +729,9 @@ impl WorldLoader {
                 load_optional(|| load_static_sounds_from_vfs(vfs, &config.level_dir))?,
             )
         } else {
-            (None, None, None, None, None, None, None, None, None, None, None, None)
+            (
+                None, None, None, None, None, None, None, None, None, None, None, None,
+            )
         };
 
         stage(LoadStage::Visuals)?;
@@ -771,14 +812,6 @@ fn resolve_level_visuals(
     let mut out = Vec::new();
     let mut shader_textures: BTreeMap<u16, Vec<ResolvedTextureLinks>> = BTreeMap::new();
     for (visual_index, visual) in level_data.visuals.iter().enumerate() {
-        if visual.tree_def.is_some() {
-    eprintln!(
-        "[tree-found] visual={} type={:?} sphere={:?}",
-        visual_index,
-        visual.header.visual_type,
-        visual.header.bsphere
-    );
-}
         let has_geometry =
             visual.gcontainer.is_some() || visual.vcontainer.is_some() || visual.vertices.is_some();
         if !has_geometry {
@@ -801,127 +834,16 @@ fn resolve_level_visuals(
                 })?,
             None => None,
         };
-        if matches!(visual_index, 4665 | 4667) {
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
-
-    for vertex in &mesh.vertices {
-        for axis in 0..3 {
-            min[axis] = min[axis].min(vertex.position[axis]);
-            max[axis] = max[axis].max(vertex.position[axis]);
-        }
-    }
-
-    eprintln!(
-        "[tree-before-transform] id={} min={:?} max={:?}",
-        visual_index, min, max
-    );
-}
         if let Some(tree) = &visual.tree_def {
-            let buffer_id = visual.gcontainer.map(|gc| gc.vb_id)
+            let buffer_id = visual
+                .gcontainer
+                .map(|gc| gc.vb_id)
                 .or_else(|| visual.vcontainer.map(|vc| vc.id));
             place_tree_mesh(&mut mesh, &tree.xform, geom, buffer_id);
-            if matches!(visual_index, 4665 | 4667 | 4669 | 4671 | 4673) {
-    let sphere = visual.header.bsphere;
-    let transformed_center =
-        matrix_transform_point(&tree.xform, sphere.center);
-
-    let mut radius_from_source = 0.0_f32;
-    let mut radius_from_transformed = 0.0_f32;
-
-    let mut bounds_min = [f32::INFINITY; 3];
-    let mut bounds_max = [f32::NEG_INFINITY; 3];
-
-    for vertex in &mesh.vertices {
-        let p = vertex.position;
-
-        for axis in 0..3 {
-            bounds_min[axis] = bounds_min[axis].min(p[axis]);
-            bounds_max[axis] = bounds_max[axis].max(p[axis]);
-        }
-
-        let distance_sq = |center: [f32; 3]| {
-            (0..3)
-                .map(|i| (p[i] - center[i]).powi(2))
-                .sum::<f32>()
-        };
-
-        radius_from_source =
-            radius_from_source.max(distance_sq(sphere.center).sqrt());
-
-        radius_from_transformed =
-            radius_from_transformed.max(distance_sq(transformed_center).sqrt());
-    }
-
-    eprintln!(
-    "[tree-sphere] id={} src_r={:.3} src_req={:.3} dst_req={:.3} src=({:.2},{:.2},{:.2}) dst=({:.2},{:.2},{:.2})",
-    visual_index,
-    sphere.radius,
-    radius_from_source,
-    radius_from_transformed,
-    sphere.center[0],
-    sphere.center[1],
-    sphere.center[2],
-    transformed_center[0],
-    transformed_center[1],
-    transformed_center[2],
-);
-
-eprintln!(
-    "[tree-transform] id={} row0={:?}",
-    visual_index, tree.xform[0]
-);
-eprintln!(
-    "[tree-transform] id={} row1={:?}",
-    visual_index, tree.xform[1]
-);
-eprintln!(
-    "[tree-transform] id={} row2={:?}",
-    visual_index, tree.xform[2]
-);
-eprintln!(
-    "[tree-transform] id={} row3={:?}",
-    visual_index, tree.xform[3]
-);
-}
-            if let (Some(fp), Some(gx), Some(gc)) = (&mut fastpath, level_geomx, visual.fastpath_gcontainer) {
+            if let (Some(fp), Some(gx), Some(gc)) =
+                (&mut fastpath, level_geomx, visual.fastpath_gcontainer)
+            {
                 place_tree_mesh(fp, &tree.xform, gx, Some(gc.vb_id));
-                            let source_sphere = visual.header.bsphere;
-            let transformed_center =
-                matrix_transform_point(&tree.xform, source_sphere.center);
-
-            let mut required_radius = 0.0_f32;
-            let mut bounds_min = [f32::INFINITY; 3];
-            let mut bounds_max = [f32::NEG_INFINITY; 3];
-
-            for vertex in &mesh.vertices {
-                for axis in 0..3 {
-                    bounds_min[axis] =
-                        bounds_min[axis].min(vertex.position[axis]);
-                    bounds_max[axis] =
-                        bounds_max[axis].max(vertex.position[axis]);
-                }
-
-                let dx = vertex.position[0] - transformed_center[0];
-                let dy = vertex.position[1] - transformed_center[1];
-                let dz = vertex.position[2] - transformed_center[2];
-
-                required_radius =
-                    required_radius.max((dx * dx + dy * dy + dz * dz).sqrt());
-            }
-
-            if !mesh.vertices.is_empty() {
-                eprintln!(
-                    "[tree-sphere] visual={} source_center={:?} source_radius={:.3} transformed_center={:?} required_radius={:.3} bounds_min={:?} bounds_max={:?}",
-                    visual_index,
-                    source_sphere.center,
-                    source_sphere.radius,
-                    transformed_center,
-                    required_radius,
-                    bounds_min,
-                    bounds_max,
-                );
-            }
             }
         }
 
@@ -932,11 +854,16 @@ eprintln!(
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     let mut links = Vec::with_capacity(shader_ref.textures.len());
                     for texture in &shader_ref.textures {
-                        let mut resolved = resolve_ogf_texture_links(vfs, &OgfTextureLink {
-                            shader: shader_ref.shader.clone(),
-                            texture: texture.clone(),
-                        })?;
-                        if let Some(path) = resolve_level_texture_vpath(vfs, level_dir, &resolved.diffuse_name) {
+                        let mut resolved = resolve_ogf_texture_links(
+                            vfs,
+                            &OgfTextureLink {
+                                shader: shader_ref.shader.clone(),
+                                texture: texture.clone(),
+                            },
+                        )?;
+                        if let Some(path) =
+                            resolve_level_texture_vpath(vfs, level_dir, &resolved.diffuse_name)
+                        {
                             resolved.diffuse_dds = path;
                         }
                         links.push(resolved);
@@ -948,11 +875,19 @@ eprintln!(
             Vec::new()
         };
 
+        // Tree visuals are transformed into world space above. Their source OGF bounds
+        // are still in model space, so retaining them would make frustum/SSA/shadow culling
+        // test the wrong location. Rebuild conservative bounds from the transformed vertices.
+        let (bbox, bsphere) = if visual.tree_def.is_some() {
+            mesh_bounds(&mesh).unwrap_or((visual.header.bbox, visual.header.bsphere))
+        } else {
+            (visual.header.bbox, visual.header.bsphere)
+        };
         out.push(LoadedVisualMesh {
             visual_index,
             visual_type: visual.header.visual_type,
-            bbox: visual.header.bbox,
-            bsphere: visual.header.bsphere,
+            bbox,
+            bsphere,
             shader: mesh.shader.clone(),
             mesh,
             fastpath,
@@ -963,17 +898,64 @@ eprintln!(
     Ok(out)
 }
 
+/// Derive a conservative world-space AABB and sphere from an already transformed mesh.
+fn mesh_bounds(mesh: &ResolvedLevelMesh) -> Option<(OgfBBox, OgfBSphere)> {
+    let first = mesh.vertices.first()?.position;
+    if first.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let mut min = first;
+    let mut max = first;
+    for vertex in &mesh.vertices[1..] {
+        let p = vertex.position;
+        if p.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        for axis in 0..3 {
+            min[axis] = min[axis].min(p[axis]);
+            max[axis] = max[axis].max(p[axis]);
+        }
+    }
+
+    // Use f64 for the midpoint and radius so widely separated finite f32 vertices
+    // cannot overflow during bounds construction.
+    let center =
+        std::array::from_fn(|axis| ((f64::from(min[axis]) + f64::from(max[axis])) * 0.5) as f32);
+    let radius_sq = mesh
+        .vertices
+        .iter()
+        .map(|vertex| {
+            (0..3)
+                .map(|axis| {
+                    let delta = f64::from(vertex.position[axis]) - f64::from(center[axis]);
+                    delta * delta
+                })
+                .sum::<f64>()
+        })
+        .fold(0.0_f64, f64::max);
+    let radius = radius_sq.sqrt().min(f64::from(f32::MAX)) as f32;
+
+    Some((OgfBBox { min, max }, OgfBSphere { center, radius }))
+}
+
 fn place_tree_mesh(
     mesh: &mut ResolvedLevelMesh,
     xform: &XRayMatrix,
     geometry: &LevelGeometry,
     buffer_id: Option<u32>,
 ) {
-    let packed_uv = buffer_id.and_then(|id| geometry.vertex_buffers.get(id as usize))
-        .is_some_and(|buffer| buffer.declarator.elements.iter().any(|element| {
-            element.usage == d3d_decl_usage::TEXCOORD && element.usage_index == 0
-                && matches!(element.decl_type, d3d_decl_type::SHORT2 | d3d_decl_type::SHORT4)
-        }));
+    let packed_uv = buffer_id
+        .and_then(|id| geometry.vertex_buffers.get(id as usize))
+        .is_some_and(|buffer| {
+            buffer.declarator.elements.iter().any(|element| {
+                element.usage == d3d_decl_usage::TEXCOORD
+                    && element.usage_index == 0
+                    && matches!(
+                        element.decl_type,
+                        d3d_decl_type::SHORT2 | d3d_decl_type::SHORT4
+                    )
+            })
+        });
     let normals = matrix_invert_43(xform).map(|inv| matrix_transpose_44(&inv));
     for vertex in &mut mesh.vertices {
         vertex.position = matrix_transform_point(xform, vertex.position);
@@ -1038,4 +1020,58 @@ fn extract_ogf_texture_link(model: &OgfModel) -> Option<OgfTextureLink> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tree_bounds_tests {
+    use super::mesh_bounds;
+    use xray_formats::level::ResolvedLevelMesh;
+    use xray_formats::ogf::StaticVertex;
+
+    #[test]
+    fn tree_culling_bounds_follow_transformed_world_vertices() {
+        let mesh = ResolvedLevelMesh {
+            shader: None,
+            vertices: vec![
+                StaticVertex {
+                    position: [98.0, 19.0, -4.0],
+                    ..Default::default()
+                },
+                StaticVertex {
+                    position: [102.0, 19.0, -4.0],
+                    ..Default::default()
+                },
+                StaticVertex {
+                    position: [100.0, 23.0, 0.0],
+                    ..Default::default()
+                },
+            ],
+            indices: vec![0, 1, 2],
+        };
+
+        let (bbox, sphere) = mesh_bounds(&mesh).expect("transformed mesh has finite vertices");
+        assert_eq!(bbox.min, [98.0, 19.0, -4.0]);
+        assert_eq!(bbox.max, [102.0, 23.0, 0.0]);
+        assert_eq!(sphere.center, [100.0, 21.0, -2.0]);
+        assert!((sphere.radius - 3.0_f32.sqrt() * 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn tree_culling_bounds_reject_non_finite_transformed_vertices() {
+        let mesh = ResolvedLevelMesh {
+            shader: None,
+            vertices: vec![
+                StaticVertex {
+                    position: [0.0, 0.0, 0.0],
+                    ..Default::default()
+                },
+                StaticVertex {
+                    position: [f32::INFINITY, 1.0, 1.0],
+                    ..Default::default()
+                },
+            ],
+            indices: vec![],
+        };
+        assert!(mesh_bounds(&mesh).is_none());
+    }
 }

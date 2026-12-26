@@ -11,13 +11,15 @@ use crate::alife_manager::{AlifeManager, EntityRole};
 use crate::camera::FirstPersonCamera;
 use crate::hud_weapon::{HudWeaponController, WeaponState};
 use crate::input::{Action, EngineInput};
-use crate::level_transition::{canonical_level_name, resolve_level_vfs_dir, LevelTransitionManager};
+use crate::level_transition::{
+    LevelTransitionManager, canonical_level_name, resolve_level_vfs_dir,
+};
 use crate::physics::StalkerController;
 use crate::render_bridge::{HudOverlayState, RenderBridge, RenderBridgeConfig};
 use crate::timer::EngineTimer;
 use crate::ui_inventory::{InventoryManager, ItemGridIndex};
-use crate::ui_pda::PdaManager;
 use crate::ui_pause::{Extras, LiveOptions, MenuOutcome, MenuSettings, PauseMenu};
+use crate::ui_pda::{PdaManager, PdaTab};
 use crate::window::{CursorMode, EngineWindow, WindowConfig};
 use crate::world_loader::{LevelLoadConfig, LoadedWorld, WorldLoader};
 use xray_audio::{AudioListener, AudioManager, AudioManagerConfig};
@@ -25,6 +27,52 @@ use xray_formats::scoc::ScocFile;
 use xray_net::{ClientSession, ClientState, EntityDelta, HostSession, LevelChangeNotice};
 use xray_render_dx12::backend::Dx12Backend;
 use xray_vfs::VirtualFileSystem;
+
+fn finish_render_frame<T>(
+    render_result: windows::core::Result<T>,
+    present: impl FnOnce() -> windows::core::Result<()>,
+) -> windows::core::Result<()> {
+    // Always close and submit the active command list, even if a scene/UI pass
+    // failed midway. Otherwise Dx12Renderer remains permanently in_frame.
+    let present_result = present();
+    render_result?;
+    present_result
+}
+
+fn finite_unit_interval(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else if fallback.is_finite() {
+        fallback.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn finite_actor_spawn_state(
+    position: [f32; 3],
+    angles: [f32; 2],
+    fallback_position: [f32; 3],
+    fallback_angles: [f32; 2],
+) -> ([f32; 3], [f32; 2]) {
+    let position = if position.iter().all(|value| value.is_finite()) {
+        position
+    } else if fallback_position.iter().all(|value| value.is_finite()) {
+        fallback_position
+    } else {
+        [0.0; 3]
+    };
+    let angles = std::array::from_fn(|index| {
+        if angles[index].is_finite() {
+            angles[index]
+        } else if fallback_angles[index].is_finite() {
+            fallback_angles[index]
+        } else {
+            0.0
+        }
+    });
+    (position, angles)
+}
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
@@ -122,7 +170,7 @@ pub struct EngineRuntime {
     pub alife: Option<AlifeManager>,
     pub vfs: Option<Arc<VirtualFileSystem>>,
     /// Persistent LuaJIT state and scripts discovered from the mounted game data.
-    /// Full X-Ray/Anomaly global bindings are still being integrated.
+    /// The `xr_engine` runtime snapshot is live; legacy X-Ray object bindings remain in progress.
     pub script_host: Option<xray_scripting::ScriptHost>,
     pub item_grid_index: Option<Arc<ItemGridIndex>>,
     pub elapsed_sec: f32,
@@ -167,7 +215,11 @@ impl EngineRuntime {
         if startup.resolution != [0, 0] {
             [window_config.width, window_config.height] = startup.resolution;
         }
-        let window = EngineWindow::new_with_screen_mode(&window_config, startup.borderless, startup.monitor)?;
+        let window = EngineWindow::new_with_screen_mode(
+            &window_config,
+            startup.borderless,
+            startup.monitor,
+        )?;
         let timer = EngineTimer::new();
         let input = EngineInput::new();
         let camera = FirstPersonCamera::new(window.width(), window.height());
@@ -177,7 +229,12 @@ impl EngineRuntime {
 
         let (renderer, render_bridge) = if init_renderer {
             let mut r = Dx12Backend::new(1)?;
-            r.attach_window_with_frame_latency(window.hwnd(), window.width(), window.height(), config.window.visible)?;
+            r.attach_window_with_frame_latency(
+                window.hwnd(),
+                window.width(),
+                window.height(),
+                config.window.visible,
+            )?;
             let rb = RenderBridge::new(&mut r, RenderBridgeConfig::default())?;
             (Some(r), Some(rb))
         } else {
@@ -232,23 +289,134 @@ impl EngineRuntime {
         Ok(())
     }
 
+    /// Refresh the namespaced Lua view of live engine state before running script chunks.
+    ///
+    /// The snapshot is intentionally explicit about the currently supported API surface;
+    /// legacy X-Ray globals are added only when their backing services are implemented.
+    fn refresh_script_runtime_snapshot(&mut self) -> Result<(), xray_scripting::ScriptError> {
+        let level_name = self.world.as_ref().map(|world| world.level_dir.clone());
+        let world_loaded = self.world.is_some();
+        let alife_entity_count = self.alife.as_ref().map_or(0, |alife| alife.entities.len());
+        let online_entity_count = self
+            .alife
+            .as_ref()
+            .map_or(0, |alife| alife.online_entity_count());
+        let stats = self
+            .alife
+            .as_ref()
+            .map(|alife| &alife.actor_stats)
+            .unwrap_or(&self.inventory.actor_stats);
+        let weapon = self.hud_weapon.active_weapon();
+        let snapshot = xray_scripting::RuntimeSnapshot {
+            level_name,
+            world_loaded,
+            alife_entity_count,
+            online_entity_count,
+            actor_position: self.physics.feet_position,
+            actor_health: stats.health,
+            actor_stamina: stats.stamina,
+            actor_radiation: stats.radiation,
+            actor_bleeding: stats.bleeding,
+            camera_yaw: self.camera.yaw,
+            camera_pitch: self.camera.pitch,
+            active_weapon: weapon.section.clone(),
+            ammo_in_clip: weapon.ammo_in_clip,
+            reserve_ammo: weapon.reserve_ammo,
+            inventory_item_count: self.inventory.items.len(),
+            inventory_weight_kg: self.inventory.total_weight_kg(),
+            selected_inventory_uid: self.inventory.selected_uid,
+            inventory_open: self.inventory.open,
+            pda_open: self.pda.open,
+            pda_active_tab: match self.pda.active_tab {
+                PdaTab::Map => "map",
+                PdaTab::Quests => "quests",
+                PdaTab::Contacts => "contacts",
+            }
+            .to_string(),
+            pda_quest_count: self.pda.quests.len(),
+            pda_blip_count: self.pda.blips.len(),
+            elapsed_seconds: self.elapsed_sec,
+        };
+        let host = self.script_host.as_mut().ok_or_else(|| {
+            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+        })?;
+        host.register_runtime_snapshot(snapshot)
+    }
+
     /// Execute a previously discovered Anomaly script in the runtime's persistent LuaJIT state.
     ///
     /// Script sources are staged during VFS attachment; execution is explicit so bootstrap
     /// chunks are not run before their engine-facing X-Ray globals and subsystems are ready.
     pub fn execute_script(&mut self, vfs_path: &str) -> Result<(), xray_scripting::ScriptError> {
-        let host = self.script_host.as_mut().ok_or_else(|| {
-            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
-        })?;
-        host.do_file(vfs_path)
+        self.refresh_script_runtime_snapshot()?;
+        {
+            let host = self.script_host.as_mut().ok_or_else(|| {
+                xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+            })?;
+            if let Err(error) = host.do_file(vfs_path) {
+                // A failed Lua chunk must not leak queued UI actions into a later script.
+                let _ = host.drain_runtime_commands();
+                return Err(error);
+            }
+        }
+        self.apply_script_runtime_commands()?;
+        Ok(())
     }
 
     /// Execute the available core Anomaly bootstrap scripts after native globals are registered.
     pub fn execute_bootstrap_scripts(&mut self) -> Result<usize, xray_scripting::ScriptError> {
-        let host = self.script_host.as_mut().ok_or_else(|| {
-            xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
-        })?;
-        host.execute_bootstrap()
+        self.refresh_script_runtime_snapshot()?;
+        let executed = {
+            let host = self.script_host.as_mut().ok_or_else(|| {
+                xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+            })?;
+            match host.execute_bootstrap() {
+                Ok(executed) => executed,
+                Err(error) => {
+                    // Bootstrap is one logical operation: discard partial queued commands.
+                    let _ = host.drain_runtime_commands();
+                    return Err(error);
+                }
+            }
+        };
+        self.apply_script_runtime_commands()?;
+        Ok(executed)
+    }
+
+    /// Apply queued Lua UI requests on the engine thread, outside the Lua VM callback.
+    fn apply_script_runtime_commands(&mut self) -> Result<(), xray_scripting::ScriptError> {
+        let commands = self
+            .script_host
+            .as_mut()
+            .ok_or_else(|| {
+                xray_scripting::ScriptError::Missing("script host is not initialized".to_string())
+            })?
+            .drain_runtime_commands()?;
+        for command in commands {
+            match command {
+                xray_scripting::RuntimeCommand::ToggleInventory => {
+                    self.inventory.toggle(Some(&mut self.audio));
+                }
+                xray_scripting::RuntimeCommand::TogglePda => {
+                    self.pda.toggle(Some(&mut self.audio));
+                }
+                xray_scripting::RuntimeCommand::CloseInventory => {
+                    self.inventory.set_open(false, Some(&mut self.audio));
+                }
+                xray_scripting::RuntimeCommand::ClosePda => {
+                    self.pda.set_open(false, Some(&mut self.audio));
+                }
+                xray_scripting::RuntimeCommand::SelectPdaTab(tab) => {
+                    self.pda.active_tab = match tab.as_str() {
+                        "map" => PdaTab::Map,
+                        "quests" => PdaTab::Quests,
+                        "contacts" => PdaTab::Contacts,
+                        _ => continue,
+                    };
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Expose an engine service/value to Lua before executing scripts that depend on it.
@@ -273,7 +441,11 @@ impl EngineRuntime {
     ) -> Result<(), xray_scripting::ScriptError> {
         // Fail startup rather than silently running with a partially preloaded script tree.
         let script_host = crate::script_bootstrap::try_bootstrap_scripts(&vfs)?;
-        if self.vfs.as_ref().is_none_or(|mounted| !Arc::ptr_eq(mounted, &vfs)) {
+        if self
+            .vfs
+            .as_ref()
+            .is_none_or(|mounted| !Arc::ptr_eq(mounted, &vfs))
+        {
             self.hud_weapon.reset_backpack_assets();
         }
         if let Ok(profile) = vfs.read_to_string_lossy("user.ltx") {
@@ -283,12 +455,13 @@ impl EngineRuntime {
             self.profile_options = LiveOptions::default();
             for line in profile.lines() {
                 let mut args = line.split_whitespace();
-                let (Some(command), Some(value)) = (args.next(), args.next())
-                else {
+                let (Some(command), Some(value)) = (args.next(), args.next()) else {
                     continue;
                 };
                 self.profile_options.read(command, value);
-                let Ok(value) = value.parse::<f32>() else { continue };
+                let Ok(value) = value.parse::<f32>() else {
+                    continue;
+                };
                 match command {
                     "fov" if (5.0..180.0).contains(&value) => {
                         self.camera.fov_deg = value;
@@ -329,7 +502,8 @@ impl EngineRuntime {
         self.inventory.resolve_inventory_icons(&mut grid_index);
         let grid_index = Arc::new(grid_index);
         self.inventory.set_grid_index(Arc::clone(&grid_index));
-        self.inventory.fit_bag_to_viewport(self.window.width(), self.window.height());
+        self.inventory
+            .fit_bag_to_viewport(self.window.width(), self.window.height());
         self.item_grid_index = Some(grid_index);
         self.pda.ensure_world_maps_loaded(vfs);
         self.level_transition.ensure_game_levels_loaded(vfs);
@@ -348,18 +522,25 @@ impl EngineRuntime {
             hud_fov: self.hud_weapon.base_hud_fov_factor,
             visibility_scale: self.visibility_scale,
             vsync: self.config.vsync,
-            scene: self.render_bridge.as_ref().map(RenderBridge::scene_settings).unwrap_or_default(),
+            scene: self
+                .render_bridge
+                .as_ref()
+                .map(RenderBridge::scene_settings)
+                .unwrap_or_default(),
             live: self.profile_options,
             ..Default::default()
         };
         let settings = self.pause_menu.configure(defaults, Some(path));
-        if self.world.is_none() && let Some(bridge) = &mut self.render_bridge {
+        if self.world.is_none()
+            && let Some(bridge) = &mut self.render_bridge
+        {
             bridge.configure_texture_lod(settings.live.texture_lod);
         }
         if let Err(error) = self.apply_menu_settings(settings) {
             eprintln!("[options] Could not apply saved settings: {error}");
             let _ = self.apply_menu_settings(defaults);
-            self.pause_menu.sync_screen_mode(self.window.is_borderless());
+            self.pause_menu
+                .sync_screen_mode(self.window.is_borderless());
         }
     }
 
@@ -372,38 +553,54 @@ impl EngineRuntime {
                 } else {
                     settings.resolution
                 };
-                self.window.apply_display(settings.borderless, settings.monitor, size)?;
+                self.window
+                    .apply_display(settings.borderless, settings.monitor, size)?;
                 self.display_selection = selection;
-                self.inventory.fit_bag_to_viewport(self.window.width(), self.window.height());
+                self.inventory
+                    .fit_bag_to_viewport(self.window.width(), self.window.height());
             } else if self.window.is_borderless() != settings.borderless {
                 self.window.toggle_fullscreen()?;
-                self.inventory.fit_bag_to_viewport(self.window.width(), self.window.height());
+                self.inventory
+                    .fit_bag_to_viewport(self.window.width(), self.window.height());
             }
         }
         self.backpack_animations = settings.extras.backpack_animations;
-        self.inventory.set_item_picker_enabled(settings.extras.item_picker);
+        self.inventory
+            .set_item_picker_enabled(settings.extras.item_picker);
         self.camera.fov_deg = settings.fov;
         self.hud_weapon.base_world_fov_deg = settings.fov;
         self.hud_weapon.base_hud_fov_factor = settings.hud_fov;
         self.visibility_scale = settings.visibility_scale;
         self.config.vsync = settings.vsync;
         self.live_options = settings.live;
-        self.input.set_sensitivity(settings.live.mouse_sensitivity / 50.0);
+        self.input
+            .set_sensitivity(settings.live.mouse_sensitivity / 50.0);
         self.inventory.set_hud_visible(settings.live.draw_hud);
-        self.hud_weapon.set_head_bob_factor(settings.live.head_bob.unwrap_or(1.0));
+        self.hud_weapon
+            .set_head_bob_factor(settings.live.head_bob.unwrap_or(1.0));
         if let Some(bridge) = &mut self.render_bridge {
             bridge.set_scene_settings(settings.scene);
             bridge.set_hud_visibility(settings.live.draw_hud, settings.live.draw_weapon);
-            bridge.set_geometry_optimization(settings.live.static_optimization, settings.live.dynamic_optimization, settings.live.optimize_shadows);
+            bridge.set_geometry_optimization(
+                settings.live.static_optimization,
+                settings.live.dynamic_optimization,
+                settings.live.optimize_shadows,
+            );
         }
-        self.audio.set_category_volume(xray_audio::AudioCategory::Ambient, settings.live.ambient_volume);
+        self.audio.set_category_volume(
+            xray_audio::AudioCategory::Ambient,
+            settings.live.ambient_volume,
+        );
         self.audio.set_wind_enabled(settings.live.wind_sound);
         self.audio.set_master_volume(settings.master_volume);
         Ok(())
     }
 
     fn sync_cursor(&mut self) {
-        let drawn = self.render_bridge.as_ref().is_some_and(|bridge| bridge.ui_cursor_drawn);
+        let drawn = self
+            .render_bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.ui_cursor_drawn);
         let mode = if self.level_transition.is_loading() {
             CursorMode::Hidden
         } else if self.pause_menu.is_open() {
@@ -412,9 +609,15 @@ impl EngineRuntime {
                 acceleration: self.pause_menu.settings().extras.menu_mouse_acceleration,
             }
         } else if !self.hud_weapon.backpack_blocks_input()
-            && (self.inventory.is_modal_open() || self.pda.open || self.level_transition.is_modal_open())
+            && (self.inventory.is_modal_open()
+                || self.pda.open
+                || self.level_transition.is_modal_open())
         {
-            if drawn { CursorMode::Drawn } else { CursorMode::System }
+            if drawn {
+                CursorMode::Drawn
+            } else {
+                CursorMode::System
+            }
         } else {
             CursorMode::Captured
         };
@@ -424,11 +627,17 @@ impl EngineRuntime {
     fn render_pause_menu(&mut self) -> windows::core::Result<()> {
         if let (Some(renderer), Some(bridge)) = (&mut self.renderer, &mut self.render_bridge) {
             renderer.begin_frame()?;
-            let cursor = self.pause_menu.pointer_position(self.input.mouse_position());
-            bridge.render_pause_menu(
-                renderer, &self.pause_menu, self.vfs.as_deref(), self.network.is_none(), cursor,
-            )?;
-            renderer.end_frame(self.config.vsync)?;
+            let cursor = self
+                .pause_menu
+                .pointer_position(self.input.mouse_position());
+            let render_result = bridge.render_pause_menu(
+                renderer,
+                &self.pause_menu,
+                self.vfs.as_deref(),
+                self.network.is_none(),
+                cursor,
+            );
+            finish_render_frame(render_result, || renderer.end_frame(self.config.vsync))?;
         }
         self.sync_cursor();
         Ok(())
@@ -449,7 +658,8 @@ impl EngineRuntime {
         level: Option<String>,
         save: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        self.window.set_cursor_mode(CursorMode::Hidden, &mut self.input);
+        self.window
+            .set_cursor_mode(CursorMode::Hidden, &mut self.input);
         let result = self.start_game_with_loading_screen(vfs, level, save);
         self.sync_cursor();
         self.timer.skip_frame();
@@ -462,11 +672,14 @@ impl EngineRuntime {
         level: Option<String>,
         save: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        use crate::loading_screen::{LoadingScreen, LoadStage};
+        use crate::loading_screen::{LoadStage, LoadingScreen};
 
         let mut loading = self.renderer.is_some().then(LoadingScreen::default);
         self.present_loading(vfs, loading.as_mut(), LoadStage::ReadSave)?;
-        let mut alife = save.map(|path| AlifeManager::load_from_vfs(vfs, path)).transpose()?.unwrap_or_default();
+        let mut alife = save
+            .map(|path| AlifeManager::load_from_vfs(vfs, path))
+            .transpose()?
+            .unwrap_or_default();
         self.present_loading(vfs, loading.as_mut(), LoadStage::ResolveLevel)?;
         if save.is_some() {
             alife.restore_game_graph(vfs);
@@ -474,7 +687,10 @@ impl EngineRuntime {
         let level_dir = level.unwrap_or_else(|| {
             let level = alife.level_name.as_str();
             let level = if level.is_empty() {
-                alife.graph_and_quests.graph_mappings.iter()
+                alife
+                    .graph_and_quests
+                    .graph_mappings
+                    .iter()
                     .find(|mapping| !mapping.level_name.is_empty())
                     .map_or("l01_escape", |mapping| mapping.level_name.as_str())
             } else {
@@ -485,7 +701,10 @@ impl EngineRuntime {
         if let Some(screen) = &mut loading {
             screen.set_level(vfs, &level_dir, self.inventory.ui_language());
         }
-        let config = LevelLoadConfig { level_dir, ..Default::default() };
+        let config = LevelLoadConfig {
+            level_dir,
+            ..Default::default()
+        };
         eprintln!("[engine] Loading level from VFS: {}", config.level_dir);
         self.load_world(vfs, &config, save, alife, loading.as_mut())?;
         self.present_loading(vfs, loading.as_mut(), LoadStage::Ready)?;
@@ -515,8 +734,8 @@ impl EngineRuntime {
             self.inventory.fit_bag_to_viewport(width, height);
         }
         renderer.begin_frame()?;
-        screen.draw(renderer, vfs, stage)?;
-        renderer.end_frame(self.config.vsync)?;
+        let render_result = screen.draw(renderer, vfs, stage);
+        finish_render_frame(render_result, || renderer.end_frame(self.config.vsync))?;
         Ok(())
     }
 
@@ -575,7 +794,10 @@ impl EngineRuntime {
             }
             if let Some(alife) = self.alife.as_mut() {
                 alife.set_host_camera_transform(
-                    self.physics.eye_position(), self.camera.yaw, self.camera.pitch, [0.0; 3],
+                    self.physics.eye_position(),
+                    self.camera.yaw,
+                    self.camera.pitch,
+                    [0.0; 3],
                 );
             }
         }
@@ -583,13 +805,17 @@ impl EngineRuntime {
 
     fn render_world_frame(&mut self, dt: f32) -> Result<(), Box<dyn std::error::Error>> {
         if let (Some(r), Some(rb)) = (&mut self.renderer, &mut self.render_bridge) {
-            let animated_camera = self.hud_weapon.backpack_camera_offset()
+            let animated_camera = self
+                .hud_weapon
+                .backpack_camera_offset()
                 .map(|offset| self.camera.with_render_offset(&offset))
                 .or_else(|| self.hud_weapon.movement_camera(&self.camera));
-            rb.queue_ui_cursor((!self.input.is_cursor_locked() && !self.level_transition.is_loading())
-                .then(|| self.input.mouse_position()));
+            rb.queue_ui_cursor(
+                (!self.input.is_cursor_locked() && !self.level_transition.is_loading())
+                    .then(|| self.input.mouse_position()),
+            );
             r.begin_frame()?;
-            rb.render_frame_with_transition(
+            let render_result = rb.render_frame_with_transition(
                 r,
                 animated_camera.as_ref().unwrap_or(&self.camera),
                 self.world.as_ref(),
@@ -602,44 +828,81 @@ impl EngineRuntime {
                 Some(&self.level_transition),
                 dt,
                 self.elapsed_sec,
-            )?;
-            r.end_frame(self.config.vsync)?;
+            );
+            finish_render_frame(render_result, || r.end_frame(self.config.vsync))?;
         }
         self.sync_cursor();
         Ok(())
     }
 
     /// Attach an ALife simulation manager and synchronize camera, physics, inventory & weather initial state.
-    pub fn attach_alife(&mut self, alife: AlifeManager) {
-        // Hydrate inventory from ALife entities
-        self.inventory
-            .hydrate_from_alife(&alife, self.item_grid_index.as_deref());
+    pub fn attach_alife(&mut self, mut alife: AlifeManager) {
+        // Hydrate inventory from ALife entities. Only replace the runtime inventory
+        // when the ALife world actually owns a host actor (or actor-owned items);
+        // attaching an NPC-only / empty ALife must not wipe the starter kit.
+        let actor_id = alife.host_actor_id.unwrap_or(0);
+        let has_actor_inventory = alife.host_actor().is_some()
+            || alife.entities.values().any(|entity| {
+                entity.parent_id == actor_id || (actor_id == 0 && entity.parent_id == 0)
+            });
+        if has_actor_inventory {
+            self.inventory
+                .hydrate_from_alife(&alife, self.item_grid_index.as_deref());
+        }
         self.inventory.sync_hud_weapon(&mut self.hud_weapon);
         if let Some(native) = &self.inventory.native_inventory {
             self.hud_weapon.active_slot = native.active_slot;
         }
 
+        // Sanitize the authoritative ALife copy before cloning it into inventory:
+        // both systems consume actor vitals before the first simulation tick.
+        alife.actor_stats.health = finite_unit_interval(alife.actor_stats.health, 1.0);
+        alife.actor_stats.stamina = finite_unit_interval(alife.actor_stats.stamina, 1.0);
+        alife.actor_stats.bleeding = finite_unit_interval(alife.actor_stats.bleeding, 0.0);
+        alife.actor_stats.radiation = finite_unit_interval(alife.actor_stats.radiation, 0.0);
         self.inventory.actor_stats = alife.actor_stats.clone();
-        if self.backpack_animations && let Some(vfs) = &self.vfs {
+        if self.backpack_animations
+            && let Some(vfs) = &self.vfs
+        {
             self.hud_weapon.preload_backpack_sounds(
-                vfs, self.inventory.actor_stats.community_index, &mut self.audio,
+                vfs,
+                self.inventory.actor_stats.community_index,
+                &mut self.audio,
             );
         }
-        if let (Some(vfs), Some(renderer), Some(bridge)) = (&self.vfs, &mut self.renderer, &mut self.render_bridge)
+        if let (Some(vfs), Some(renderer), Some(bridge)) =
+            (&self.vfs, &mut self.renderer, &mut self.render_bridge)
             && let Err(error) = bridge.preload_inventory_art(renderer, &self.inventory, vfs)
         {
             eprintln!("[inventory] Could not preload panel textures: {error}");
         }
-        let (mut pos, mut angles, hp) = if let Some(actor) = alife.host_actor()
+        let (pos, angles, hp) = if let Some(actor) = alife.host_actor()
             && actor.position != [0.0, 0.0, 0.0]
         {
-            (actor.position, [actor.angle[0], actor.angle[1]], actor.health)
+            (
+                actor.position,
+                [actor.angle[0], actor.angle[1]],
+                actor.health,
+            )
         } else {
             (
                 alife.actor_stats.position,
                 [alife.actor_stats.angles[0], alife.actor_stats.angles[1]],
                 alife.actor_stats.health,
             )
+        };
+        let (mut pos, mut angles) = finite_actor_spawn_state(
+            pos,
+            angles,
+            alife.actor_stats.position,
+            [alife.actor_stats.angles[0], alife.actor_stats.angles[1]],
+        );
+        let hp = if hp.is_finite() {
+            hp.clamp(0.0, 1.0)
+        } else if alife.actor_stats.health.is_finite() {
+            alife.actor_stats.health.clamp(0.0, 1.0)
+        } else {
+            1.0
         };
 
         if let Some(world) = &self.world {
@@ -660,18 +923,28 @@ impl EngineRuntime {
             if let Some(cform) = &world.cform {
                 let bvh = cform.build_bvh();
                 let aabb = bvh.aabb();
-                let in_bounds = pos[0] >= aabb.min[0] && pos[0] <= aabb.max[0] && pos[2] >= aabb.min[2] && pos[2] <= aabb.max[2];
+                let in_bounds = pos[0] >= aabb.min[0]
+                    && pos[0] <= aabb.max[0]
+                    && pos[2] >= aabb.min[2]
+                    && pos[2] <= aabb.max[2];
                 if !in_bounds {
-                    eprintln!("[engine] Actor position {:?} outside level bounds; relocating to level spawn", pos);
+                    eprintln!(
+                        "[engine] Actor position {:?} outside level bounds; relocating to level spawn",
+                        pos
+                    );
                     if let Some((spawn_pos, spawn_ang)) = world.default_actor_spawn() {
                         pos = spawn_pos;
                         angles = [spawn_ang[0], spawn_ang[1]];
                     }
                 }
-                let sky_y = (pos[1] + 50.0).max(aabb.max[1] + 5.0).min(aabb.max[1] + 200.0);
+                let sky_y = (pos[1] + 50.0)
+                    .max(aabb.max[1] + 5.0)
+                    .min(aabb.max[1] + 200.0);
                 let ray_origin = [pos[0], sky_y, pos[2]];
                 let ray_dist = (sky_y - aabb.min[1] + 10.0).max(50.0);
-                if let Some(hit) = bvh.raycast_nearest(ray_origin, [0.0, -1.0, 0.0], ray_dist, false) {
+                if let Some(hit) =
+                    bvh.raycast_nearest(ray_origin, [0.0, -1.0, 0.0], ray_dist, false)
+                {
                     let ground_y = hit.point[1];
                     if pos[1] < ground_y || pos[1] > ground_y + 30.0 {
                         pos[1] = ground_y + 1.8;
@@ -695,14 +968,21 @@ impl EngineRuntime {
             }
         }
 
-        self.inventory.actor_stats.health = hp.clamp(0.0, 1.0);
-        self.hud.health = self.inventory.actor_stats.health.clamp(0.0, 1.0);
-        self.hud.stamina = self.inventory.actor_stats.stamina.clamp(0.0, 1.0);
+        self.inventory.actor_stats.health = hp;
+        self.hud.health = hp;
+        self.hud.stamina = if self.inventory.actor_stats.stamina.is_finite() {
+            self.inventory.actor_stats.stamina.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         if let Some(world) = &mut self.world {
             world.weather.apply_scop_weather(&alife.weather_snapshot);
             world.weather.time_factor = alife.time_factor;
         }
-        let lvl = self.world.as_ref().map_or(alife.level_name.as_str(), |world| &world.level_dir);
+        let lvl = self
+            .world
+            .as_ref()
+            .map_or(alife.level_name.as_str(), |world| &world.level_dir);
         let lvl = canonical_level_name(lvl);
         self.alife = Some(alife);
         self.level_transition.discover_changers_with_vfs(
@@ -817,19 +1097,33 @@ impl EngineRuntime {
             xray_formats::vfs_bridge::load_scoc_from_vfs(vfs, &path).ok()
         });
         if alife.weather_snapshot.current_weather.is_empty()
-            && let Some(weather) = companion.as_ref().and_then(|save| save.root.get_str("weather_manager"))
+            && let Some(weather) = companion
+                .as_ref()
+                .and_then(|save| save.root.get_str("weather_manager"))
                 .and_then(|value| value.as_table())
         {
             let cycle = |key| {
                 weather.get_str(key)?.as_xray_string().filter(|name| {
-                    !name.is_empty() && world.weather.weather_lib.as_ref().is_none_or(|lib| lib.cycles.contains_key(name))
+                    !name.is_empty()
+                        && world
+                            .weather
+                            .weather_lib
+                            .as_ref()
+                            .is_none_or(|lib| lib.cycles.contains_key(name))
                 })
             };
             // Anomaly's WeatherManager keeps the active preset in script-side m_data.
-            if let Some(current) = ["curr_weather", "weather_file", "preset"].into_iter().find_map(cycle) {
-                alife.weather_snapshot.next_weather = cycle("next_weather").unwrap_or_else(|| current.clone());
+            if let Some(current) = ["curr_weather", "weather_file", "preset"]
+                .into_iter()
+                .find_map(cycle)
+            {
+                alife.weather_snapshot.next_weather =
+                    cycle("next_weather").unwrap_or_else(|| current.clone());
                 alife.weather_snapshot.current_weather = current;
-                eprintln!("[engine] Restored weather cycle from companion save: {}", alife.weather_snapshot.current_weather);
+                eprintln!(
+                    "[engine] Restored weather cycle from companion save: {}",
+                    alife.weather_snapshot.current_weather
+                );
             }
         }
         self.set_world(world);
@@ -876,7 +1170,8 @@ impl EngineRuntime {
         }
 
         if let Some(renderer) = &mut self.renderer {
-            renderer.prepare_menu_frame(self.pause_menu.is_open() && self.window.is_foreground())?;
+            renderer
+                .prepare_menu_frame(self.pause_menu.is_open() && self.window.is_foreground())?;
         }
 
         // 1. Process OS window messages
@@ -887,12 +1182,16 @@ impl EngineRuntime {
             return Ok(false);
         }
 
-        if self.config.window.visible && self.level_transition.active_prompt.is_none()
+        if self.config.window.visible
+            && self.level_transition.active_prompt.is_none()
             && self.input.is_key_just_pressed(EngineInput::VK_F11)
         {
             match self.window.toggle_fullscreen() {
                 Ok(()) => {
-                    if let Err(err) = self.pause_menu.save_screen_mode(self.window.is_borderless()) {
+                    if let Err(err) = self
+                        .pause_menu
+                        .save_screen_mode(self.window.is_borderless())
+                    {
                         eprintln!("[options] Could not save screen mode: {err}");
                     }
                 }
@@ -912,7 +1211,9 @@ impl EngineRuntime {
             self.inventory.fit_bag_to_viewport(width, height);
         }
         self.camera.resize(width, height);
-        if let Some(r) = &mut self.renderer && (r.stats().width, r.stats().height) != (width, height) {
+        if let Some(r) = &mut self.renderer
+            && (r.stats().width, r.stats().height) != (width, height)
+        {
             r.resize(width, height)?;
         }
 
@@ -927,14 +1228,25 @@ impl EngineRuntime {
             && !self.hud_weapon.backpack_blocks_input();
         if open_pause_menu || self.pause_menu.is_open() {
             self.pause_menu.sync_layouts(
-                self.vfs.as_deref(), [width, height], self.network.is_none(), self.inventory.ui_language(),
+                self.vfs.as_deref(),
+                [width, height],
+                self.network.is_none(),
+                self.inventory.ui_language(),
             );
         }
         if self.pause_menu.is_open() {
-            let drawn_cursor = render_active && self.render_bridge.as_ref().is_some_and(|bridge| bridge.ui_cursor_drawn);
-            match self.pause_menu.handle_input(&self.input, width, height, drawn_cursor) {
+            let drawn_cursor = render_active
+                && self
+                    .render_bridge
+                    .as_ref()
+                    .is_some_and(|bridge| bridge.ui_cursor_drawn);
+            match self
+                .pause_menu
+                .handle_input(&self.input, width, height, drawn_cursor)
+            {
                 MenuOutcome::Quit => {
-                    self.window.set_cursor_mode(CursorMode::System, &mut self.input);
+                    self.window
+                        .set_cursor_mode(CursorMode::System, &mut self.input);
                     self.running = false;
                     return Ok(false);
                 }
@@ -946,7 +1258,8 @@ impl EngineRuntime {
                 }
                 MenuOutcome::Apply(settings) => {
                     let previous = self.pause_menu.settings();
-                    let result = self.apply_menu_settings(settings)
+                    let result = self
+                        .apply_menu_settings(settings)
                         .map_err(|error| -> Box<dyn std::error::Error> { error.into() })
                         .and_then(|()| Ok(self.pause_menu.save_settings()?));
                     if let Err(error) = result {
@@ -964,7 +1277,8 @@ impl EngineRuntime {
                         && let Err(error) = self.start_game_from_vfs(&vfs, None, save.as_deref())
                     {
                         eprintln!("[engine] Could not start game: {error}");
-                        self.pause_menu.load_failed("Could not load the game. See the engine log.".to_owned());
+                        self.pause_menu
+                            .load_failed("Could not load the game. See the engine log.".to_owned());
                     }
                     return Ok(true);
                 }
@@ -995,9 +1309,18 @@ impl EngineRuntime {
         if self.network.is_none() && self.level_transition.active_prompt.is_some() {
             self.sync_cursor();
             self.level_transition.prepare_travel_dialog(
-                self.vfs.as_deref(), [width, height], self.inventory.ui_language(),
+                self.vfs.as_deref(),
+                [width, height],
+                self.inventory.ui_language(),
             );
-            self.level_transition.handle_input(&self.input, width, height, 0, false, Some(&mut self.audio));
+            self.level_transition.handle_input(
+                &self.input,
+                width,
+                height,
+                0,
+                false,
+                Some(&mut self.audio),
+            );
             self.apply_travel_rejection();
             self.timer.skip_frame();
             if self.level_transition.active_prompt.is_none() {
@@ -1013,7 +1336,8 @@ impl EngineRuntime {
         // 3. Update timer
         let dt = self.timer.tick();
         self.elapsed_sec += dt;
-        self.level_transition.advance_invitation_clock(self.timer.raw_delta_time());
+        self.level_transition
+            .advance_invitation_clock(self.timer.raw_delta_time());
 
         // If a multi-stage level transition is active, pump network sync + advance loader + render loading screen
         if self.level_transition.is_loading() {
@@ -1028,14 +1352,12 @@ impl EngineRuntime {
                     }
                 }
                 for notice in session.drain_level_change_notices() {
-                    self.level_transition.handle_network_notice(&notice, local_slot);
+                    self.level_transition
+                        .handle_network_notice(&notice, local_slot);
                 }
             }
 
-            let is_host = self
-                .network
-                .as_ref()
-                .is_none_or(NetworkSession::is_host);
+            let is_host = self.network.as_ref().is_none_or(NetworkSession::is_host);
             let has_connected_peer = self
                 .network
                 .as_ref()
@@ -1064,15 +1386,23 @@ impl EngineRuntime {
             if step_out.completed {
                 self.camera_eye_height = self.physics.active_eye_height();
                 if let Some(mgr) = self.alife.as_ref() {
-                    self.hud.health = mgr.actor_stats.health.clamp(0.0, 1.0);
-                    self.hud.stamina = mgr.actor_stats.stamina.clamp(0.0, 1.0);
+                    self.hud.health = finite_unit_interval(
+                        mgr.actor_stats.health,
+                        self.inventory.actor_stats.health,
+                    );
+                    self.hud.stamina = finite_unit_interval(
+                        mgr.actor_stats.stamina,
+                        self.inventory.actor_stats.stamina,
+                    );
                 }
                 self.sync_cursor();
             }
 
-            if render_active && let (Some(r), Some(rb)) = (&mut self.renderer, &mut self.render_bridge) {
+            if render_active
+                && let (Some(r), Some(rb)) = (&mut self.renderer, &mut self.render_bridge)
+            {
                 r.begin_frame()?;
-                rb.render_frame_with_transition(
+                let render_result = rb.render_frame_with_transition(
                     r,
                     &self.camera,
                     self.world.as_ref(),
@@ -1085,29 +1415,42 @@ impl EngineRuntime {
                     Some(&self.level_transition),
                     dt,
                     self.elapsed_sec,
-                )?;
-                r.end_frame(self.config.vsync)?;
+                );
+                finish_render_frame(render_result, || r.end_frame(self.config.vsync))?;
             }
             return Ok(true);
         }
 
         // Ignore modal and gameplay bindings until the backpack transition is complete.
         let inventory_was_transitioning = self.hud_weapon.backpack_blocks_input();
-        if self.hud_weapon.advance_backpack(self.timer.raw_delta_time(), &mut self.audio) {
+        if self
+            .hud_weapon
+            .advance_backpack(self.timer.raw_delta_time(), &mut self.audio)
+        {
             self.inventory.set_open(true, None);
         }
         let travel_prompt_open = self.level_transition.active_prompt.is_some();
-        if !menu_open && !travel_prompt_open && !inventory_was_transitioning && self.input.is_action_just_pressed(Action::Menu) {
+        if !menu_open
+            && !travel_prompt_open
+            && !inventory_was_transitioning
+            && self.input.is_action_just_pressed(Action::Menu)
+        {
             if self.inventory.dialogue.is_some() {
                 self.inventory.dialogue = None;
                 self.audio.play_ui_close();
             } else if self.inventory.open {
-                let animated = self.backpack_animations && self.hud_weapon.close_backpack(&mut self.audio);
-                self.inventory.set_open(false, (!animated).then_some(&mut self.audio));
+                let animated =
+                    self.backpack_animations && self.hud_weapon.close_backpack(&mut self.audio);
+                self.inventory
+                    .set_open(false, (!animated).then_some(&mut self.audio));
             } else if self.pda.open {
                 self.pda.set_open(false, Some(&mut self.audio));
             }
-        } else if !menu_open && !travel_prompt_open && !inventory_was_transitioning && self.input.is_action_just_pressed(Action::Inventory) {
+        } else if !menu_open
+            && !travel_prompt_open
+            && !inventory_was_transitioning
+            && self.input.is_action_just_pressed(Action::Inventory)
+        {
             if self.inventory.dialogue.is_some() {
                 self.inventory.dialogue = None;
             }
@@ -1115,21 +1458,32 @@ impl EngineRuntime {
                 self.pda.open = false;
             }
             if self.inventory.open {
-                let animated = self.backpack_animations && self.hud_weapon.close_backpack(&mut self.audio);
-                self.inventory.set_open(false, (!animated).then_some(&mut self.audio));
-            } else if !self.backpack_animations || !self.vfs.as_deref().is_some_and(|vfs| {
-                self.hud_weapon.start_backpack(
-                    vfs,
-                    self.inventory.actor_stats.community_index,
-                    self.physics.crouching || self.input.is_action_down(Action::Crouch),
-                    &mut self.audio,
-                )
-            }) {
+                let animated =
+                    self.backpack_animations && self.hud_weapon.close_backpack(&mut self.audio);
+                self.inventory
+                    .set_open(false, (!animated).then_some(&mut self.audio));
+            } else if !self.backpack_animations
+                || !self.vfs.as_deref().is_some_and(|vfs| {
+                    self.hud_weapon.start_backpack(
+                        vfs,
+                        self.inventory.actor_stats.community_index,
+                        self.physics.crouching || self.input.is_action_down(Action::Crouch),
+                        &mut self.audio,
+                    )
+                })
+            {
                 self.inventory.set_open(true, Some(&mut self.audio));
             }
-        } else if !menu_open && !travel_prompt_open && !inventory_was_transitioning && self.input.is_action_just_pressed(Action::Pda) {
+        } else if !menu_open
+            && !travel_prompt_open
+            && !inventory_was_transitioning
+            && self.input.is_action_just_pressed(Action::Pda)
+        {
             if !self.pda.open && (self.inventory.open || self.inventory.dialogue.is_some()) {
-                if self.backpack_animations && self.inventory.open && self.hud_weapon.close_backpack(&mut self.audio) {
+                if self.backpack_animations
+                    && self.inventory.open
+                    && self.hud_weapon.close_backpack(&mut self.audio)
+                {
                     self.inventory.set_open(false, None);
                 } else {
                     self.inventory.set_open(false, None);
@@ -1141,16 +1495,23 @@ impl EngineRuntime {
             }
         }
 
-        let inventory_input_locked = inventory_was_transitioning || self.hud_weapon.backpack_blocks_input();
+        let inventory_input_locked =
+            inventory_was_transitioning || self.hud_weapon.backpack_blocks_input();
         let modal_open = self.inventory.is_modal_open()
             || self.pda.open
             || self.level_transition.is_modal_open()
-            || inventory_input_locked || menu_open;
+            || inventory_input_locked
+            || menu_open;
         self.sync_cursor();
         if !modal_open {
             for slot in 0..crate::ui_inventory::QUICK_SLOT_COUNT {
                 if self.input.is_key_just_pressed(EngineInput::VK_F1 + slot) {
-                    self.inventory.use_quick_slot(slot, None, self.alife.as_mut(), Some(&mut self.audio));
+                    self.inventory.use_quick_slot(
+                        slot,
+                        None,
+                        self.alife.as_mut(),
+                        Some(&mut self.audio),
+                    );
                 }
             }
         }
@@ -1161,9 +1522,21 @@ impl EngineRuntime {
             if dx != 0.0 || dy != 0.0 {
                 let aiming = self.hud_weapon.state == WeaponState::Aiming;
                 let fov_scale = self.camera.fov_deg / self.hud_weapon.base_world_fov_deg;
-                let aim_scale = if aiming { self.live_options.aim_sensitivity } else { 1.0 };
-                let vertical = if self.live_options.invert_mouse { -0.75 } else { 0.75 };
-                self.camera.rotate(dx, dy * vertical, self.input.sensitivity() * fov_scale * aim_scale);
+                let aim_scale = if aiming {
+                    self.live_options.aim_sensitivity
+                } else {
+                    1.0
+                };
+                let vertical = if self.live_options.invert_mouse {
+                    -0.75
+                } else {
+                    0.75
+                };
+                self.camera.rotate(
+                    dx,
+                    dy * vertical,
+                    self.input.sensitivity() * fov_scale * aim_scale,
+                );
             }
         }
 
@@ -1172,9 +1545,21 @@ impl EngineRuntime {
         } else {
             self.input.movement_intent()
         };
-        let crouch_held = self.hud_weapon.backpack_crouch()
-            .unwrap_or((!modal_open || inventory_was_transitioning) && self.input.is_action_down(Action::Crouch));
+        let crouch_held = self.hud_weapon.backpack_crouch().unwrap_or(
+            (!modal_open || inventory_was_transitioning)
+                && self.input.is_action_down(Action::Crouch),
+        );
         let moving_intent = intent[0].abs() > 0.01 || intent[1].abs() > 0.01;
+        // Save/network/script state can be externally mutated; normalize actor vitals before
+        // they participate in movement, damage, HUD, or ALife synchronization.
+        self.inventory.actor_stats.health =
+            finite_unit_interval(self.inventory.actor_stats.health, 1.0);
+        self.inventory.actor_stats.stamina =
+            finite_unit_interval(self.inventory.actor_stats.stamina, 1.0);
+        self.inventory.actor_stats.bleeding =
+            finite_unit_interval(self.inventory.actor_stats.bleeding, 0.0);
+        self.inventory.actor_stats.radiation =
+            finite_unit_interval(self.inventory.actor_stats.radiation, 0.0);
         let sprinting = !modal_open
             && self.input.is_action_down(Action::Sprint)
             && !crouch_held
@@ -1267,7 +1652,8 @@ impl EngineRuntime {
                     physics.velocity,
                 );
                 if let Some(actor) = mgr.host_actor() {
-                    hud.health = actor.health.clamp(0.0, 1.0);
+                    hud.health =
+                        finite_unit_interval(actor.health, self.inventory.actor_stats.health);
                 }
                 mgr.step(f_dt);
                 if let Some(session) = net.as_mut() {
@@ -1308,18 +1694,29 @@ impl EngineRuntime {
         );
         self.inventory
             .sync_weapon_ammo_from_hud(&self.hud_weapon, self.alife.as_mut());
-        let moving_on_ground = moving_intent && self.physics.grounded
+        let moving_on_ground = moving_intent
+            && self.physics.grounded
             && self.physics.velocity[0].hypot(self.physics.velocity[2]) > 0.01;
         self.hud_weapon.step_locomotion(
-            dt, moving_on_ground, self.physics.crouching, sprinting,
-            [self.inventory.actor_stats.health, self.inventory.actor_stats.stamina],
+            dt,
+            moving_on_ground,
+            self.physics.crouching,
+            sprinting,
+            [
+                self.inventory.actor_stats.health,
+                self.inventory.actor_stats.stamina,
+            ],
         );
 
         let vw = self.window.width();
         let vh = self.window.height();
 
         // Check level changer trigger volumes & travel confirmation prompt when no Inventory/PDA is open
-        if !menu_open && !inventory_input_locked && !self.inventory.is_modal_open() && !self.pda.open && !self.level_transition.is_loading()
+        if !menu_open
+            && !inventory_input_locked
+            && !self.inventory.is_modal_open()
+            && !self.pda.open
+            && !self.level_transition.is_loading()
         {
             let local_slot = self.network.as_ref().map_or(0, NetworkSession::local_slot);
             let networked = self
@@ -1334,15 +1731,17 @@ impl EngineRuntime {
             let prompt_was_open = self.level_transition.active_prompt.is_some();
             if self.inventory.actor_stats.health > 0.0
                 && let Some(notice) =
-                self.level_transition
-                    .scan_player_triggers(actor_center, local_slot, networked)
+                    self.level_transition
+                        .scan_player_triggers(actor_center, local_slot, networked)
                 && let Some(session) = self.network.as_mut()
             {
                 let _ = session.send_level_change_notice(&notice);
             }
             if self.level_transition.active_prompt.is_some() {
                 self.level_transition.prepare_travel_dialog(
-                    self.vfs.as_deref(), [vw, vh], self.inventory.ui_language(),
+                    self.vfs.as_deref(),
+                    [vw, vh],
+                    self.inventory.ui_language(),
                 );
                 self.sync_cursor();
                 if self.network.is_none() {
@@ -1366,7 +1765,9 @@ impl EngineRuntime {
         }
 
         // Proximity `'E'` (`Action::Use`) NPC/Trader dialogue & ground item pickup, plus modal UI input
-        if !menu_open && !inventory_input_locked && !self.inventory.is_modal_open()
+        if !menu_open
+            && !inventory_input_locked
+            && !self.inventory.is_modal_open()
             && !self.pda.open
             && !self.level_transition.is_modal_open()
         {
@@ -1376,7 +1777,9 @@ impl EngineRuntime {
                 self.alife.as_ref(),
             );
         }
-        if !menu_open && !inventory_input_locked && self.input.is_action_just_pressed(Action::Use)
+        if !menu_open
+            && !inventory_input_locked
+            && self.input.is_action_just_pressed(Action::Use)
             && !self.inventory.open
             && !self.pda.open
             && !self.level_transition.is_modal_open()
@@ -1443,9 +1846,10 @@ impl EngineRuntime {
             || menu_open;
         let backpack_transition = self.hud_weapon.backpack_blocks_input();
         self.sync_cursor();
-        self.hud.show_crosshair =
-            self.live_options.draw_crosshair && !ui_open_after && !backpack_transition
-                && self.hud_weapon.state != WeaponState::Aiming;
+        self.hud.show_crosshair = self.live_options.draw_crosshair
+            && !ui_open_after
+            && !backpack_transition
+            && self.hud_weapon.state != WeaponState::Aiming;
 
         // Keep actor state and the 3D listener synced to their respective positions.
         if let Some(mgr) = &mut self.alife {
@@ -1470,7 +1874,9 @@ impl EngineRuntime {
                 self.camera.position,
                 self.camera.forward(),
                 self.visibility_scale,
-            ) && env.far_plane.is_finite() && env.far_plane > self.camera.near_z {
+            ) && env.far_plane.is_finite()
+                && env.far_plane > self.camera.near_z
+            {
                 self.camera.far_z = env.far_plane;
             }
 
@@ -1481,9 +1887,13 @@ impl EngineRuntime {
                 .map(|e| (e.wind_velocity, e.rain_density))
                 .unwrap_or((1.5, 0.0));
             let thunder_trigger = world.weather.last_thunderbolt.as_ref().and_then(|tb| {
-                tb.triggered_sound
-                    .as_deref()
-                    .map(|snd| (snd, tb.triggered_sound_pos, tb.triggered_distance.max(450.0)))
+                tb.triggered_sound.as_deref().map(|snd| {
+                    (
+                        snd,
+                        tb.triggered_sound_pos,
+                        tb.triggered_distance.max(450.0),
+                    )
+                })
             });
             self.audio.update_weather(
                 wind_vel,
@@ -1553,5 +1963,164 @@ impl EngineRuntime {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod actor_spawn_sanitization_tests {
+    use super::finite_actor_spawn_state;
+
+    #[test]
+    fn invalid_save_transform_falls_back_to_finite_actor_stats() {
+        let (position, angles) = finite_actor_spawn_state(
+            [f32::NAN, 4.0, f32::INFINITY],
+            [f32::NEG_INFINITY, 1.25],
+            [10.0, 20.0, 30.0],
+            [0.5, 0.75],
+        );
+        assert_eq!(position, [10.0, 20.0, 30.0]);
+        assert_eq!(angles, [0.5, 1.25]);
+    }
+
+    #[test]
+    fn invalid_save_and_fallback_transforms_use_safe_origin() {
+        let (position, angles) = finite_actor_spawn_state(
+            [f32::NAN; 3],
+            [f32::INFINITY; 2],
+            [f32::NEG_INFINITY; 3],
+            [f32::NAN; 2],
+        );
+        assert_eq!(position, [0.0; 3]);
+        assert_eq!(angles, [0.0; 2]);
+    }
+}
+
+#[cfg(test)]
+mod actor_vital_sanitization_tests {
+    use super::finite_unit_interval;
+
+    #[test]
+    fn invalid_actor_vitals_use_safe_fallbacks() {
+        assert_eq!(finite_unit_interval(f32::NAN, 0.75), 0.75);
+        assert_eq!(finite_unit_interval(f32::INFINITY, f32::NAN), 0.0);
+        assert_eq!(finite_unit_interval(-1.0, 0.5), 0.0);
+        assert_eq!(finite_unit_interval(2.0, 0.5), 1.0);
+    }
+
+    #[test]
+    fn attach_alife_sanitizes_authoritative_and_inventory_actor_vitals() {
+        let mut runtime = super::EngineRuntime::new(super::EngineConfig::default(), false).unwrap();
+        let mut alife = super::AlifeManager::default();
+        alife.actor_stats.health = f32::NAN;
+        alife.actor_stats.stamina = f32::INFINITY;
+        alife.actor_stats.bleeding = -1.0;
+        alife.actor_stats.radiation = 2.0;
+
+        runtime.attach_alife(alife);
+
+        let expected = (1.0, 1.0, 0.0, 1.0);
+        let inventory = &runtime.inventory.actor_stats;
+        let authoritative = &runtime.alife.as_ref().unwrap().actor_stats;
+        for stats in [inventory, authoritative] {
+            assert_eq!(stats.health, expected.0);
+            assert_eq!(stats.stamina, expected.1);
+            assert_eq!(stats.bleeding, expected.2);
+            assert_eq!(stats.radiation, expected.3);
+        }
+    }
+}
+
+#[cfg(test)]
+mod render_frame_recovery_tests {
+    use super::finish_render_frame;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn present_runs_even_when_render_pass_fails() {
+        let presented = AtomicBool::new(false);
+        let result = finish_render_frame(
+            Err::<(), windows::core::Error>(windows::core::Error::from_hresult(
+                windows::core::HRESULT(0x80004005u32 as i32),
+            )),
+            || {
+                presented.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert!(presented.load(Ordering::SeqCst));
+    }
+}
+
+#[cfg(test)]
+mod scripting_integration_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn failed_script_does_not_leak_queued_runtime_commands() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let failed_path = std::env::temp_dir().join(format!("xr_engine_failed_{nonce}.script"));
+        let next_path = std::env::temp_dir().join(format!("xr_engine_next_{nonce}.script"));
+        std::fs::write(
+            &failed_path,
+            "xr_engine.commands.toggle_inventory(); error('intentional script failure')",
+        )
+        .unwrap();
+        std::fs::write(&next_path, "local ok = true").unwrap();
+
+        let mut runtime = EngineRuntime::new(EngineConfig::default(), false).unwrap();
+        let mut host = xray_scripting::ScriptHost::new(xray_scripting::ScriptHostConfig::default());
+        host.load_file(&failed_path).unwrap();
+        host.load_file(&next_path).unwrap();
+        let failed_key = failed_path.to_string_lossy().into_owned();
+        let next_key = next_path.to_string_lossy().into_owned();
+        runtime.script_host = Some(host);
+
+        assert!(runtime.execute_script(&failed_key).is_err());
+        assert!(!runtime.inventory.open);
+        runtime.execute_script(&next_key).unwrap();
+        assert!(!runtime.inventory.open);
+
+        let _ = std::fs::remove_file(failed_path);
+        let _ = std::fs::remove_file(next_path);
+    }
+
+    #[test]
+    fn execute_script_receives_refreshed_runtime_snapshot() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let script_path = std::env::temp_dir().join(format!("xr_engine_snapshot_{nonce}.script"));
+        std::fs::write(
+            &script_path,
+            "assert(xr_engine.api_version == 1); assert(xr_engine.world_loaded == false); assert(xr_engine.level_name == nil); assert(xr_engine.alife_entity_count == 0); assert(xr_engine.online_entity_count == 0); assert(xr_engine.actor.x == 11); assert(math.abs(xr_engine.actor.health - 0.6) < 1e-6); assert(xr_engine.camera.yaw == 1.5); assert(xr_engine.weapon.section == 'wpn_ak74'); assert(xr_engine.weapon.ammo_in_clip == 20); assert(xr_engine.ui.inventory_open == true); assert(xr_engine.ui.pda_open == true); assert(xr_engine.elapsed_seconds == 12.5); xr_engine.commands.close_inventory(); xr_engine.commands.close_pda(); xr_engine.commands.select_pda_tab('contacts')",
+        )
+        .unwrap();
+
+        let mut runtime = EngineRuntime::new(EngineConfig::default(), false).unwrap();
+        runtime.physics.feet_position = [11.0, 22.0, 33.0];
+        runtime.inventory.actor_stats.health = 0.6;
+        runtime.inventory.actor_stats.stamina = 0.8;
+        runtime.camera.yaw = 1.5;
+        runtime.hud_weapon.active_weapon_mut().section = "wpn_ak74".into();
+        runtime.hud_weapon.active_weapon_mut().ammo_in_clip = 20;
+        runtime.inventory.open = true;
+        runtime.pda.open = true;
+        runtime.elapsed_sec = 12.5;
+        let mut host = xray_scripting::ScriptHost::new(xray_scripting::ScriptHostConfig::default());
+        host.load_file(&script_path).unwrap();
+        let key = script_path.to_string_lossy().into_owned();
+        runtime.script_host = Some(host);
+
+        runtime.execute_script(&key).unwrap();
+        assert!(!runtime.inventory.open);
+        assert!(!runtime.pda.open);
+        assert_eq!(runtime.pda.active_tab, PdaTab::Contacts);
+        let _ = std::fs::remove_file(script_path);
     }
 }

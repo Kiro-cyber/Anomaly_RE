@@ -15,18 +15,20 @@ use xray_engine::window::WindowConfig;
 use xray_engine::world_loader::LevelLoadConfig;
 use xray_formats::cform::{CformModel, CformTriangle};
 use xray_formats::chunk::ChunkWriter;
-use xray_formats::level::{d3d_decl_type, d3d_decl_usage, d3d_light_type, level_chunks, VertexElement9};
-use xray_formats::ogf::{fvf_flags, ogf_chunks, OgfVisualType};
+use xray_formats::level::{
+    VertexElement9, d3d_decl_type, d3d_decl_usage, d3d_light_type, level_chunks,
+};
+use xray_formats::ogf::{OgfVisualType, fvf_flags, ogf_chunks};
 use xray_formats::scoc::{ScocFile, ScocInventoryItem, ScocPeerState, ScocTable, ScocValue};
 use xray_formats::scop::{
     ScopActorStats, ScopAlifeEntity, ScopAlifePayload, ScopGraphAndQuests, ScopHeader,
     ScopSaveFile, ScopWeatherState,
 };
 use xray_formats::spawns::{
-    alife_object_flags, ph_skeleton_flags, AlifeCreatureAbstractState, AlifeCreatureActorState,
-    AlifeDynamicVisualState, AlifeHumanAbstractState, AlifeHumanStalkerState,
-    AlifeMonsterAbstractState, AlifeObjectState, AlifeTraderAbstractState, ServerPhSkeletonState,
-    ServerVisualState, INVALID_OBJECT_ID, INVALID_SPAWN_STORY_ID,
+    AlifeCreatureAbstractState, AlifeCreatureActorState, AlifeDynamicVisualState,
+    AlifeHumanAbstractState, AlifeHumanStalkerState, AlifeMonsterAbstractState, AlifeObjectState,
+    AlifeTraderAbstractState, INVALID_OBJECT_ID, INVALID_SPAWN_STORY_ID, ServerPhSkeletonState,
+    ServerVisualState, alife_object_flags, ph_skeleton_flags,
 };
 use xray_render_dx12::particle::GpuParticleInstance;
 use xray_render_dx12::wallmarks::GpuWallmarkVertex;
@@ -140,9 +142,7 @@ fn build_gpu_test_level_bytes() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut hdr = vec![4u8, OgfVisualType::Normal as u8];
     hdr.extend_from_slice(&1u16.to_le_bytes()); // shader_id = 1
     // bbox min (-20, 0, -20), bbox max (20, 0.1, 20), bsphere center (0, 0, 0), radius 30
-    for f in [
-        -20.0f32, 0.0, -20.0, 20.0, 0.1, 20.0, 0.0, 0.0, 0.0, 30.0,
-    ] {
+    for f in [-20.0f32, 0.0, -20.0, 20.0, 0.1, 20.0, 0.0, 0.0, 0.0, 30.0] {
         hdr.extend_from_slice(&f.to_le_bytes());
     }
     vis0.write_chunk(ogf_chunks::OGF_HEADER, &hdr);
@@ -267,7 +267,9 @@ fn native_save_restores_equipped_items_and_quick_slot_references() {
 
     let (mut save, _) = build_test_save_and_scoc();
     let actor = &mut save.entities[0];
-    let ScopAlifePayload::Actor(actor_state) = &actor.payload else { unreachable!() };
+    let ScopAlifePayload::Actor(actor_state) = &actor.payload else {
+        unreachable!()
+    };
     let base_item = AlifeInventoryItemState {
         base: actor_state.creature.base.clone(),
         condition: 1.0,
@@ -286,7 +288,12 @@ fn native_save_restores_equipped_items_and_quick_slot_references() {
 
     let held_item = |id, section: &str, place: u16| {
         let mut item = ScopAlifeEntity::new(
-            id, section, "", [0.0; 3], [0.0; 3], ScopAlifePayload::InventoryItem(base_item.clone()),
+            id,
+            section,
+            "",
+            [0.0; 3],
+            [0.0; 3],
+            ScopAlifePayload::InventoryItem(base_item.clone()),
         );
         item.spawn.parent_id = 0;
         item.spawn.client_data.push(2);
@@ -300,17 +307,36 @@ fn native_save_restores_equipped_items_and_quick_slot_references() {
     let bandage = held_item(4, "bandage", 3);
     let mut ammo = held_item(5, "ammo_5.45x39_fmj", 3);
     ammo.spawn.state_payload = AlifeItemAmmoState {
-        item: base_item.clone(), ammo_left: 17, trailing: Vec::new(),
-    }.to_bytes();
+        item: base_item.clone(),
+        ammo_left: 17,
+        trailing: Vec::new(),
+    }
+    .to_bytes();
     save.entities.extend([rifle, pistol, bandage, ammo]);
 
     let mut inventory = InventoryManager::new_starter();
     inventory.load_from_scop(&save);
     assert_eq!(inventory.items.len(), 4);
-    assert_eq!(inventory.item_in_slot(EquipmentSlot::PrimaryWeapon).unwrap().section, "wpn_ak74");
+    assert_eq!(
+        inventory
+            .item_in_slot(EquipmentSlot::PrimaryWeapon)
+            .unwrap()
+            .section,
+        "wpn_ak74"
+    );
     assert!(inventory.item_in_slot(EquipmentSlot::Pistol).is_none());
-    assert!(inventory.items.iter().any(|item| item.condition == 0.75 && item.ammo_elapsed == Some(17)));
-    assert!(inventory.items.iter().any(|item| item.section == "bandage" && item.grid_pos.is_some()));
+    assert!(
+        inventory
+            .items
+            .iter()
+            .any(|item| item.condition == 0.75 && item.ammo_elapsed == Some(17))
+    );
+    assert!(
+        inventory
+            .items
+            .iter()
+            .any(|item| item.section == "bandage" && item.grid_pos.is_some())
+    );
     assert!(inventory.use_quick_slot(0, None, None, None).is_some());
     assert!(inventory.use_quick_slot(0, None, None, None).is_none());
 }
@@ -495,9 +521,19 @@ fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
     let mut weather = ScocTable::default();
     weather.set_str("curr_weather", ScocValue::string("w_storm"));
     let mut companion = ScocFile::default();
-    companion.root.set_str("weather_manager", ScocValue::Table(weather));
-    fs::write(save_dir.join("honey_host.scoc"), companion.to_bytes().unwrap()).unwrap();
-    fs::write(temp.0.join("user.ltx"), "fov 91.\nhud_fov 0.45\nrs_vis_distance 0.7\n").unwrap();
+    companion
+        .root
+        .set_str("weather_manager", ScocValue::Table(weather));
+    fs::write(
+        save_dir.join("honey_host.scoc"),
+        companion.to_bytes().unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        temp.0.join("user.ltx"),
+        "fov 91.\nhud_fov 0.45\nrs_vis_distance 0.7\n",
+    )
+    .unwrap();
     let scoc_bytes = scoc.to_bytes().unwrap();
 
     let mut vfs = VirtualFileSystem::new();
@@ -519,7 +555,7 @@ fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
     .expect("create DX12 runtime on RTX 4060");
 
     let vfs = Arc::new(vfs);
-    runtime.attach_vfs(Arc::clone(&vfs));
+    runtime.attach_vfs(Arc::clone(&vfs)).expect("attach vfs");
     runtime
         .load_world_and_save_from_vfs(
             &vfs,
@@ -534,7 +570,10 @@ fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
             Some("savedgames/honey_host.scop"),
         )
         .expect("stream world and .scop onto DX12 runtime");
-    assert_eq!(runtime.world.as_ref().unwrap().weather.active_cycle, "w_storm");
+    assert_eq!(
+        runtime.world.as_ref().unwrap().weather.active_cycle,
+        "w_storm"
+    );
     assert_eq!(runtime.camera.fov_deg, 91.0);
     assert_eq!(runtime.hud_weapon.base_world_fov_deg, 91.0);
 
@@ -544,7 +583,13 @@ fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
         .unwrap()
         .attach_peer_scoc_bytes(1, "Falcon", 0xFA1C_0001, &scoc_bytes)
         .expect("attach peer avatar");
-    if let Some(peer) = runtime.alife.as_mut().unwrap().remote_peers.get_mut(&peer_id) {
+    if let Some(peer) = runtime
+        .alife
+        .as_mut()
+        .unwrap()
+        .remote_peers
+        .get_mut(&peer_id)
+    {
         peer.position = [1.5, 0.0, 5.0];
     }
 
@@ -595,8 +640,7 @@ fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
     assert!(
         settled_on_floor,
         "capsule controller should fall onto y=0 floor via gravity: feet={:?}, grounded={}",
-        runtime.physics.feet_position,
-        runtime.physics.grounded
+        runtime.physics.feet_position, runtime.physics.grounded
     );
     assert!(
         (runtime.camera.position[1] - 1.65).abs() < 0.05,
@@ -610,9 +654,18 @@ fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
         .expect("render bridge present")
         .last_stats;
 
-    assert!(stats.scene_depth_copied, "expected opaque scene depth to be reused by forward effects");
-    assert_eq!(stats.early_z_draws, 0, "expected one geometry pass to fill scene depth");
-    assert!(stats.gbuffer_static_draws >= 1, "expected G-Buffer static draw");
+    assert!(
+        stats.scene_depth_copied,
+        "expected opaque scene depth to be reused by forward effects"
+    );
+    assert_eq!(
+        stats.early_z_draws, 0,
+        "expected one geometry pass to fill scene depth"
+    );
+    assert!(
+        stats.gbuffer_static_draws >= 1,
+        "expected G-Buffer static draw"
+    );
     assert!(
         stats.gbuffer_dynamic_draws >= 3,
         "expected two submeshes from the mounted NPC model and one co-op proxy, got {}",
@@ -624,9 +677,18 @@ fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
         "expected 3-split CSM shadow draws, got {:?}",
         stats.csm_cascade_draws
     );
-    assert!(stats.combine_csm_active, "expected CSM active in deferred combine");
-    assert!(stats.combine_light_count >= 1, "expected dynamic point light in combine");
-    assert!(stats.postprocess_executed, "expected filmic postprocess resolve");
+    assert!(
+        stats.combine_csm_active,
+        "expected CSM active in deferred combine"
+    );
+    assert!(
+        stats.combine_light_count >= 1,
+        "expected dynamic point light in combine"
+    );
+    assert!(
+        stats.postprocess_executed,
+        "expected filmic postprocess resolve"
+    );
     assert!(stats.sky_drawn, "expected sky dome draw");
     assert!(stats.clouds_drawn, "expected cloud dome draw");
     assert!(
@@ -634,7 +696,10 @@ fn test_full_dx12_7stage_render_graph_and_capsule_physics_loop() {
         "expected first-person HUD weapon + hand draws, got {}",
         stats.hud_weapon_draws
     );
-    assert!(stats.ui_elements_drawn >= 1, "expected UI HUD overlay draws");
+    assert!(
+        stats.ui_elements_drawn >= 1,
+        "expected UI HUD overlay draws"
+    );
 
     // Verify clean GPU fence sync
     runtime

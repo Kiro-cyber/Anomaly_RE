@@ -10,11 +10,11 @@
 
 use std::f32::consts::PI;
 
-use xray_core::ltx_loader::OwnedLtxDocument;
 use xray_core::LtxDocument;
+use xray_core::ltx_loader::OwnedLtxDocument;
 
 use crate::chunk::{ByteCursor, ChunkReader, FormatError};
-use crate::ogf::{matrix_invert_43, matrix_mul_43, XRayMatrix, XRAY_IDENTITY_MATRIX};
+use crate::ogf::{XRAY_IDENTITY_MATRIX, XRayMatrix, matrix_invert_43, matrix_mul_43};
 use crate::thm::TextureDescrTable;
 
 /// `CMatrix` evaluation mode (`src/Layers/xrRender/SH_Matrix.h:13`).
@@ -167,11 +167,7 @@ impl WaveForm {
             WaveFunction::Triangle => ((phase - 0.25) * PI * 2.0).sin().asin() / (PI * 0.5),
             WaveFunction::Square => {
                 let c = (phase * PI).cos();
-                if c < 0.0 {
-                    -1.0
-                } else {
-                    1.0
-                }
+                if c < 0.0 { -1.0 } else { 1.0 }
             }
             WaveFunction::Sawtooth => ((phase + 0.5) * PI).tan().atan() / (PI * 0.5),
             WaveFunction::InvSawtooth => -(((phase + 0.5) * PI).tan().atan() / (PI * 0.5)),
@@ -334,14 +330,31 @@ pub enum BlenderPropertyValue {
     Matrix(String),
     Constant(String),
     Texture(String),
-    Integer { value: i32, min: i32, max: i32 },
-    Float { value: f32, min: f32, max: f32 },
+    Integer {
+        value: i32,
+        min: i32,
+        max: i32,
+    },
+    Float {
+        value: f32,
+        min: f32,
+        max: f32,
+    },
     Bool(bool),
-    Token { selected: u32, items: Vec<(u32, String)> },
-    Clsid { selected: u64, choices: Vec<u64> },
+    Token {
+        selected: u32,
+        items: Vec<(u32, String)>,
+    },
+    Clsid {
+        selected: u64,
+        choices: Vec<u64>,
+    },
     Object(String),
     String(String),
-    MarkerTemplate { typ: u32, limit: u32 },
+    MarkerTemplate {
+        typ: u32,
+        limit: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -522,7 +535,7 @@ fn parse_blender_chunk(bytes: &[u8]) -> Result<BlenderShader, FormatError> {
                     ));
                 }
                 BlenderPropertyValue::Float { value, min, max }
-            },
+            }
             6 => {
                 let v = cur.read_u32()? != 0;
                 if pname.eq_ignore_ascii_case("Strict sorting") {
@@ -640,7 +653,10 @@ fn parse_env_mod_use_flags(raw: &str) -> Option<u16> {
     }
     let parsed = if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         u32::from_str_radix(hex.trim(), 16).ok()?
-    } else if s.starts_with('0') && s.len() > 1 && s.bytes().skip(1).all(|b| (b'0'..=b'7').contains(&b)) {
+    } else if s.starts_with('0')
+        && s.len() > 1
+        && s.bytes().skip(1).all(|b| (b'0'..=b'7').contains(&b))
+    {
         u32::from_str_radix(&s[1..], 8).ok()?
     } else {
         s.parse::<u32>().ok()?
@@ -678,10 +694,15 @@ impl LevelEnvModifiers {
             } else {
                 env_mod_flags::ALL
             };
-            if position.into_iter().chain(fog_color).chain(ambient)
-                .chain(sky_color).chain(hemi_color)
+            if position
+                .into_iter()
+                .chain(fog_color)
+                .chain(ambient)
+                .chain(sky_color)
+                .chain(hemi_color)
                 .chain([radius, power, far_plane, fog_density])
-                .any(|value| !value.is_finite()) || radius < 0.0
+                .any(|value| !value.is_finite())
+                || radius < 0.0
             {
                 return Err(FormatError::InvalidValue(
                     "environment modifier contains invalid numeric parameters",
@@ -723,8 +744,9 @@ impl LevelEnvModifiers {
             let sky_color = doc.read_vec3(section, "sky_color").unwrap_or([0.0; 3]);
             let hemi_color = doc.read_vec3(section, "hemi_color").unwrap_or([0.0; 3]);
 
-            let use_flags = if let Some(explicit) =
-                doc.read_str(section, "use_flags").and_then(parse_env_mod_use_flags)
+            let use_flags = if let Some(explicit) = doc
+                .read_str(section, "use_flags")
+                .and_then(parse_env_mod_use_flags)
             {
                 explicit
             } else {
@@ -777,9 +799,7 @@ impl LevelEnvModifiers {
     /// Parse merged/owned Anomaly `.ltx` environment modifier tree (`OwnedLtxDocument`).
     pub fn from_owned_ltx(doc: &OwnedLtxDocument) -> Self {
         fn parse_vec3(raw: Option<&str>) -> Option<[f32; 3]> {
-            let mut it = raw?
-                .split(',')
-                .map(|p| p.trim().parse::<f32>().ok());
+            let mut it = raw?.split(',').map(|p| p.trim().parse::<f32>().ok());
             Some([it.next()??, it.next()??, it.next()??])
         }
 
@@ -799,8 +819,9 @@ impl LevelEnvModifiers {
             let sky_color = parse_vec3(doc.read_str(section, "sky_color")).unwrap_or([0.0; 3]);
             let hemi_color = parse_vec3(doc.read_str(section, "hemi_color")).unwrap_or([0.0; 3]);
 
-            let use_flags = if let Some(explicit) =
-                doc.read_str(section, "use_flags").and_then(parse_env_mod_use_flags)
+            let use_flags = if let Some(explicit) = doc
+                .read_str(section, "use_flags")
+                .and_then(parse_env_mod_use_flags)
             {
                 explicit
             } else {
@@ -961,11 +982,7 @@ impl LevelStaticParticles {
                 continue;
             }
             let mut cur = ByteCursor::new(&payload);
-            let game_type_mask = if version > 0 {
-                cur.read_u16()?
-            } else {
-                0xFFFF
-            };
+            let game_type_mask = if version > 0 { cur.read_u16()? } else { 0xFFFF };
             let ref_name = cur.read_zstring()?;
             let transform = read_xray_matrix(&mut cur)?;
             particles.push(StaticParticle {
@@ -1453,7 +1470,11 @@ impl PassCompiler {
             lighting: false,
             z_test,
             z_write: z_w,
-            z_func: if z_test { CmpFunc::LessEqual } else { CmpFunc::Always },
+            z_func: if z_test {
+                CmpFunc::LessEqual
+            } else {
+                CmpFunc::Always
+            },
             cull_mode: CullMode::Ccw,
             wireframe: false,
             blend: BlendState {
@@ -1815,9 +1836,7 @@ pub struct UberShadowInput<'a> {
 
 #[inline]
 fn detect_lmap_slot2(l_textures: &[&str]) -> bool {
-    l_textures
-        .get(2)
-        .is_some_and(|tex| tex.starts_with("lmap"))
+    l_textures.get(2).is_some_and(|tex| tex.starts_with("lmap"))
 }
 
 fn build_tess_params_and_options(
@@ -1983,7 +2002,11 @@ pub fn plan_uber_deffer(
     let mut compiler = PassCompiler::new(1, false);
     compile_uber_deffer_into(&mut compiler, input, textures_descr);
     compiler.r_end();
-    compiler.plan.passes.pop().expect("uber_deffer always emits one pass")
+    compiler
+        .plan
+        .passes
+        .pop()
+        .expect("uber_deffer always emits one pass")
 }
 
 fn compile_uber_shadow_into(
@@ -2065,7 +2088,11 @@ pub fn plan_uber_shadow(
     let mut compiler = PassCompiler::new(1, false);
     compile_uber_shadow_into(&mut compiler, input, textures_descr);
     compiler.r_end();
-    compiler.plan.passes.pop().expect("uber_shadow always emits one pass")
+    compiler
+        .plan
+        .passes
+        .pop()
+        .expect("uber_shadow always emits one pass")
 }
 
 /// Engine render options affecting R4/Anomaly blender pass compilation.
@@ -2389,18 +2416,64 @@ impl R4BlenderSpec {
     #[inline]
     pub fn header(&self) -> (i32, bool) {
         match self {
-            Self::DefferFlat { priority, strict_sorting, .. }
-            | Self::DefferAref { priority, strict_sorting, .. }
-            | Self::DefferModel { priority, strict_sorting, .. }
-            | Self::ModelEbB { priority, strict_sorting, .. }
-            | Self::LmEbB { priority, strict_sorting, .. }
-            | Self::BmmD { priority, strict_sorting, .. }
-            | Self::DetailStill { priority, strict_sorting, .. }
-            | Self::Tree { priority, strict_sorting, .. }
-            | Self::ScreenSet { priority, strict_sorting, .. }
-            | Self::Particle { priority, strict_sorting, .. }
-            | Self::EditorWire { priority, strict_sorting }
-            | Self::EditorSel { priority, strict_sorting } => (*priority, *strict_sorting),
+            Self::DefferFlat {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::DefferAref {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::DefferModel {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::ModelEbB {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::LmEbB {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::BmmD {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::DetailStill {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::Tree {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::ScreenSet {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::Particle {
+                priority,
+                strict_sorting,
+                ..
+            }
+            | Self::EditorWire {
+                priority,
+                strict_sorting,
+            }
+            | Self::EditorSel {
+                priority,
+                strict_sorting,
+            } => (*priority, *strict_sorting),
         }
     }
 }
@@ -2842,7 +2915,13 @@ pub fn plan_r4_blender_compile(
                                 220,
                             );
                         } else {
-                            compiler.r_pass_default("shadow_direct_model", "dumb", false, true, true);
+                            compiler.r_pass_default(
+                                "shadow_direct_model",
+                                "dumb",
+                                false,
+                                true,
+                                true,
+                            );
                         }
                         compiler.r_dx10_texture("s_base", tex0);
                         compiler.r_dx10_sampler("smp_base");
@@ -3283,10 +3362,7 @@ pub fn plan_r4_blender_compile(
             not_an_tree,
             ..
         } => {
-            let (mut tvs, mut tps) = (
-                if *not_an_tree { "tree_s" } else { "tree" },
-                "base",
-            );
+            let (mut tvs, mut tps) = (if *not_an_tree { "tree_s" } else { "tree" }, "base");
             let tvs_s = match (*not_an_tree, *alpha_blend) {
                 (true, true) => "shadow_direct_tree_s_aref",
                 (true, false) => "shadow_direct_tree_s",
@@ -3475,7 +3551,13 @@ pub fn plan_r4_blender_compile(
                     true,
                     *alpha_ref,
                 ),
-                2 => compiler.pass_set_blend(true, BlendFactor::One, BlendFactor::One, false, *alpha_ref),
+                2 => compiler.pass_set_blend(
+                    true,
+                    BlendFactor::One,
+                    BlendFactor::One,
+                    false,
+                    *alpha_ref,
+                ),
                 3 => compiler.pass_set_blend(
                     true,
                     BlendFactor::DestColor,
@@ -3506,218 +3588,216 @@ pub fn plan_r4_blender_compile(
 
         R4BlenderSpec::Particle {
             blend_mode, clamp, ..
-        } => {
-            match config.element {
-                DefferElement::NormalHq | DefferElement::NormalLq => {
-                    let valid = match *blend_mode {
-                        0 => {
-                            compiler.r_pass_full(
-                                "deffer_particle",
-                                "null",
-                                "deffer_particle",
-                                false,
-                                true,
-                                true,
-                                false,
-                                BlendFactor::One,
-                                BlendFactor::Zero,
-                                false,
-                                200,
-                            );
-                            true
-                        }
-                        1 => {
-                            compiler.r_pass_full(
-                                "particle",
-                                "null",
-                                "particle",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::SrcAlpha,
-                                BlendFactor::InvSrcAlpha,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        2 => {
-                            compiler.r_pass_full(
-                                "particle",
-                                "null",
-                                "particle",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::One,
-                                BlendFactor::One,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        3 => {
-                            compiler.r_pass_full(
-                                "particle",
-                                "null",
-                                "particle",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::DestColor,
-                                BlendFactor::Zero,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        4 => {
-                            compiler.r_pass_full(
-                                "particle",
-                                "null",
-                                "particle",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::DestColor,
-                                BlendFactor::SrcColor,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        5 => {
-                            compiler.r_pass_full(
-                                "particle",
-                                "null",
-                                "particle",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::SrcAlpha,
-                                BlendFactor::One,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        _ => false,
-                    };
-                    if valid {
-                        compiler.r_dx10_texture("s_base", tex0);
-                        let smp = compiler.r_dx10_sampler("smp_base");
-                        if *clamp && smp != usize::MAX {
-                            compiler.i_dx10_address(smp, TexAddressMode::Clamp);
-                        }
-                        compiler.r_dx10_texture("s_position", "$user$position");
-                        compiler.r_dx10_sampler("smp_nofilter");
-                        compiler.r_end();
+        } => match config.element {
+            DefferElement::NormalHq | DefferElement::NormalLq => {
+                let valid = match *blend_mode {
+                    0 => {
+                        compiler.r_pass_full(
+                            "deffer_particle",
+                            "null",
+                            "deffer_particle",
+                            false,
+                            true,
+                            true,
+                            false,
+                            BlendFactor::One,
+                            BlendFactor::Zero,
+                            false,
+                            200,
+                        );
+                        true
                     }
-                }
-                DefferElement::Shadow => {
-                    let valid = match *blend_mode {
-                        0 => {
-                            compiler.r_pass_full(
-                                "particle",
-                                "null",
-                                "particle",
-                                false,
-                                true,
-                                true,
-                                false,
-                                BlendFactor::One,
-                                BlendFactor::Zero,
-                                true,
-                                200,
-                            );
-                            compiler.r_color_write_enable(false, false, false, false);
-                            true
-                        }
-                        1 => {
-                            compiler.r_pass_full(
-                                "particle-clip",
-                                "null",
-                                "particle_s-blend",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::DestColor,
-                                BlendFactor::Zero,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        2 => {
-                            compiler.r_pass_full(
-                                "particle-clip",
-                                "null",
-                                "particle_s-add",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::DestColor,
-                                BlendFactor::Zero,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        3 | 4 => {
-                            compiler.r_pass_full(
-                                "particle-clip",
-                                "null",
-                                "particle_s-mul",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::DestColor,
-                                BlendFactor::Zero,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        5 => {
-                            compiler.r_pass_full(
-                                "particle-clip",
-                                "null",
-                                "particle_s-aadd",
-                                false,
-                                true,
-                                false,
-                                true,
-                                BlendFactor::DestColor,
-                                BlendFactor::Zero,
-                                true,
-                                0,
-                            );
-                            true
-                        }
-                        _ => false,
-                    };
-                    if valid {
-                        compiler.r_dx10_texture("s_base", tex0);
-                        let smp = compiler.r_dx10_sampler("smp_base");
-                        if *clamp && smp != usize::MAX {
-                            compiler.i_dx10_address(smp, TexAddressMode::Clamp);
-                        }
-                        compiler.r_dx10_texture("s_position", "$user$position");
-                        compiler.r_dx10_sampler("smp_nofilter");
-                        compiler.r_end();
+                    1 => {
+                        compiler.r_pass_full(
+                            "particle",
+                            "null",
+                            "particle",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::SrcAlpha,
+                            BlendFactor::InvSrcAlpha,
+                            true,
+                            0,
+                        );
+                        true
                     }
+                    2 => {
+                        compiler.r_pass_full(
+                            "particle",
+                            "null",
+                            "particle",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::One,
+                            BlendFactor::One,
+                            true,
+                            0,
+                        );
+                        true
+                    }
+                    3 => {
+                        compiler.r_pass_full(
+                            "particle",
+                            "null",
+                            "particle",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::DestColor,
+                            BlendFactor::Zero,
+                            true,
+                            0,
+                        );
+                        true
+                    }
+                    4 => {
+                        compiler.r_pass_full(
+                            "particle",
+                            "null",
+                            "particle",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::DestColor,
+                            BlendFactor::SrcColor,
+                            true,
+                            0,
+                        );
+                        true
+                    }
+                    5 => {
+                        compiler.r_pass_full(
+                            "particle",
+                            "null",
+                            "particle",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::SrcAlpha,
+                            BlendFactor::One,
+                            true,
+                            0,
+                        );
+                        true
+                    }
+                    _ => false,
+                };
+                if valid {
+                    compiler.r_dx10_texture("s_base", tex0);
+                    let smp = compiler.r_dx10_sampler("smp_base");
+                    if *clamp && smp != usize::MAX {
+                        compiler.i_dx10_address(smp, TexAddressMode::Clamp);
+                    }
+                    compiler.r_dx10_texture("s_position", "$user$position");
+                    compiler.r_dx10_sampler("smp_nofilter");
+                    compiler.r_end();
                 }
-                DefferElement::SsfxTerrainLow => {}
             }
-        }
+            DefferElement::Shadow => {
+                let valid = match *blend_mode {
+                    0 => {
+                        compiler.r_pass_full(
+                            "particle",
+                            "null",
+                            "particle",
+                            false,
+                            true,
+                            true,
+                            false,
+                            BlendFactor::One,
+                            BlendFactor::Zero,
+                            true,
+                            200,
+                        );
+                        compiler.r_color_write_enable(false, false, false, false);
+                        true
+                    }
+                    1 => {
+                        compiler.r_pass_full(
+                            "particle-clip",
+                            "null",
+                            "particle_s-blend",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::DestColor,
+                            BlendFactor::Zero,
+                            true,
+                            0,
+                        );
+                        true
+                    }
+                    2 => {
+                        compiler.r_pass_full(
+                            "particle-clip",
+                            "null",
+                            "particle_s-add",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::DestColor,
+                            BlendFactor::Zero,
+                            true,
+                            0,
+                        );
+                        true
+                    }
+                    3 | 4 => {
+                        compiler.r_pass_full(
+                            "particle-clip",
+                            "null",
+                            "particle_s-mul",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::DestColor,
+                            BlendFactor::Zero,
+                            true,
+                            0,
+                        );
+                        true
+                    }
+                    5 => {
+                        compiler.r_pass_full(
+                            "particle-clip",
+                            "null",
+                            "particle_s-aadd",
+                            false,
+                            true,
+                            false,
+                            true,
+                            BlendFactor::DestColor,
+                            BlendFactor::Zero,
+                            true,
+                            0,
+                        );
+                        true
+                    }
+                    _ => false,
+                };
+                if valid {
+                    compiler.r_dx10_texture("s_base", tex0);
+                    let smp = compiler.r_dx10_sampler("smp_base");
+                    if *clamp && smp != usize::MAX {
+                        compiler.i_dx10_address(smp, TexAddressMode::Clamp);
+                    }
+                    compiler.r_dx10_texture("s_position", "$user$position");
+                    compiler.r_dx10_sampler("smp_nofilter");
+                    compiler.r_end();
+                }
+            }
+            DefferElement::SsfxTerrainLow => {}
+        },
 
         R4BlenderSpec::EditorWire { .. } => {
             compiler.r_pass_default("editor", "simple_color", false, false, false);
@@ -3922,7 +4002,11 @@ pub fn plan_r4_internal_blender(
                     c.r_pass_full(
                         "stub_notransform_t",
                         "null",
-                        if msaa { "accum_sun_mask_msaa" } else { "accum_sun_mask_nomsaa" },
+                        if msaa {
+                            "accum_sun_mask_msaa"
+                        } else {
+                            "accum_sun_mask_nomsaa"
+                        },
                         false,
                         false,
                         false,
@@ -4019,7 +4103,11 @@ pub fn plan_r4_internal_blender(
                     c.r_pass_full(
                         "accum_sun",
                         "null",
-                        if msaa { "accum_sun_far_msaa" } else { "accum_sun_far_nomsaa" },
+                        if msaa {
+                            "accum_sun_far_msaa"
+                        } else {
+                            "accum_sun_far_nomsaa"
+                        },
                         false,
                         true,
                         false,
@@ -4051,7 +4139,11 @@ pub fn plan_r4_internal_blender(
                 3 => {
                     c.r_pass_default(
                         "stub_notransform_aa_AA",
-                        if msaa { "accum_sun_msaa" } else { "accum_sun_nomsaa" },
+                        if msaa {
+                            "accum_sun_msaa"
+                        } else {
+                            "accum_sun_nomsaa"
+                        },
                         false,
                         false,
                         false,
@@ -4157,7 +4249,11 @@ pub fn plan_r4_internal_blender(
         R4InternalBlenderKind::AccumPoint | R4InternalBlenderKind::AccumPointMsaa => {
             let msaa = kind == R4InternalBlenderKind::AccumPointMsaa;
             let blend = options.fp16_blend;
-            let dst = if blend { BlendFactor::One } else { BlendFactor::Zero };
+            let dst = if blend {
+                BlendFactor::One
+            } else {
+                BlendFactor::Zero
+            };
             match elem {
                 0 => {
                     c.r_pass_default(
@@ -4240,7 +4336,11 @@ pub fn plan_r4_internal_blender(
         R4InternalBlenderKind::AccumSpot | R4InternalBlenderKind::AccumSpotMsaa => {
             let msaa = kind == R4InternalBlenderKind::AccumSpotMsaa;
             let blend = options.fp16_blend;
-            let dst = if blend { BlendFactor::One } else { BlendFactor::Zero };
+            let dst = if blend {
+                BlendFactor::One
+            } else {
+                BlendFactor::Zero
+            };
             match elem {
                 0 => {
                     c.r_pass_default(
@@ -4322,7 +4422,13 @@ pub fn plan_r4_internal_blender(
 
         R4InternalBlenderKind::AccumVolumetricMsaa => {
             if elem == 0 {
-                c.r_pass_default("accum_volumetric", "accum_volumetric_msaa", false, false, false);
+                c.r_pass_default(
+                    "accum_volumetric",
+                    "accum_volumetric_msaa",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("s_lmap", tex0);
                 c.r_dx10_texture("s_smap", "$user$smap_depth");
                 c.r_dx10_texture("s_noise", "fx\\fx_noise");
@@ -4336,11 +4442,19 @@ pub fn plan_r4_internal_blender(
         R4InternalBlenderKind::AccumReflected | R4InternalBlenderKind::AccumReflectedMsaa => {
             let msaa = kind == R4InternalBlenderKind::AccumReflectedMsaa;
             let blend = options.fp16_blend;
-            let dst = if blend { BlendFactor::One } else { BlendFactor::Zero };
+            let dst = if blend {
+                BlendFactor::One
+            } else {
+                BlendFactor::Zero
+            };
             c.r_pass_full(
                 "accum_volume",
                 "null",
-                if msaa { "accum_indirect_msaa" } else { "accum_indirect_nomsaa" },
+                if msaa {
+                    "accum_indirect_msaa"
+                } else {
+                    "accum_indirect_nomsaa"
+                },
                 false,
                 false,
                 false,
@@ -4366,7 +4480,11 @@ pub fn plan_r4_internal_blender(
                     c.r_pass_full(
                         "combine_1",
                         "null",
-                        if msaa { "combine_1_msaa" } else { "combine_1_nomsaa" },
+                        if msaa {
+                            "combine_1_msaa"
+                        } else {
+                            "combine_1_nomsaa"
+                        },
                         false,
                         false,
                         false,
@@ -4430,7 +4548,11 @@ pub fn plan_r4_internal_blender(
                     c.r_dx10_texture("s_bloom_new", "$user$pp_bloom");
                     c.r_dx10_texture(
                         "s_distort",
-                        if msaa { "$user$generic1_r" } else { "$user$generic1" },
+                        if msaa {
+                            "$user$generic1_r"
+                        } else {
+                            "$user$generic1"
+                        },
                     );
                     c.r_dx10_texture("s_blur_2", "$user$blur_2");
                     c.r_dx10_texture("s_blur_4", "$user$blur_4");
@@ -4755,65 +4877,75 @@ pub fn plan_r4_internal_blender(
             _ => {}
         },
 
-        R4InternalBlenderKind::BloomBuild | R4InternalBlenderKind::BloomBuildMsaa => {
-            match elem {
-                0 => {
-                    c.r_pass_full(
-                        "stub_notransform_build",
-                        "null",
-                        "bloom_build",
-                        false,
-                        false,
-                        false,
-                        false,
-                        BlendFactor::SrcAlpha,
-                        BlendFactor::InvSrcAlpha,
-                        false,
-                        0,
-                    );
-                    c.r_dx10_texture("s_image", "$user$generic1");
-                    c.r_dx10_sampler("smp_rtlinear");
-                    c.r_end();
-                }
-                1 => {
-                    c.r_pass_default("stub_notransform_filter", "bloom_filter", false, false, false);
-                    c.r_dx10_texture("s_bloom", "$user$bloom1");
-                    c.r_dx10_sampler("smp_rtlinear");
-                    c.r_end();
-                }
-                2 => {
-                    c.r_pass_default("stub_notransform_filter", "bloom_filter", false, false, false);
-                    c.r_dx10_texture("s_bloom", "$user$bloom2");
-                    c.r_dx10_sampler("smp_rtlinear");
-                    c.r_end();
-                }
-                3 => {
-                    c.r_pass_default(
-                        "stub_notransform_build",
-                        "bloom_filter_f",
-                        false,
-                        false,
-                        false,
-                    );
-                    c.r_dx10_texture("s_bloom", "$user$bloom1");
-                    c.r_dx10_sampler("smp_rtlinear");
-                    c.r_end();
-                }
-                4 => {
-                    c.r_pass_default(
-                        "stub_notransform_build",
-                        "bloom_filter_f",
-                        false,
-                        false,
-                        false,
-                    );
-                    c.r_dx10_texture("s_bloom", "$user$bloom2");
-                    c.r_dx10_sampler("smp_rtlinear");
-                    c.r_end();
-                }
-                _ => {}
+        R4InternalBlenderKind::BloomBuild | R4InternalBlenderKind::BloomBuildMsaa => match elem {
+            0 => {
+                c.r_pass_full(
+                    "stub_notransform_build",
+                    "null",
+                    "bloom_build",
+                    false,
+                    false,
+                    false,
+                    false,
+                    BlendFactor::SrcAlpha,
+                    BlendFactor::InvSrcAlpha,
+                    false,
+                    0,
+                );
+                c.r_dx10_texture("s_image", "$user$generic1");
+                c.r_dx10_sampler("smp_rtlinear");
+                c.r_end();
             }
-        }
+            1 => {
+                c.r_pass_default(
+                    "stub_notransform_filter",
+                    "bloom_filter",
+                    false,
+                    false,
+                    false,
+                );
+                c.r_dx10_texture("s_bloom", "$user$bloom1");
+                c.r_dx10_sampler("smp_rtlinear");
+                c.r_end();
+            }
+            2 => {
+                c.r_pass_default(
+                    "stub_notransform_filter",
+                    "bloom_filter",
+                    false,
+                    false,
+                    false,
+                );
+                c.r_dx10_texture("s_bloom", "$user$bloom2");
+                c.r_dx10_sampler("smp_rtlinear");
+                c.r_end();
+            }
+            3 => {
+                c.r_pass_default(
+                    "stub_notransform_build",
+                    "bloom_filter_f",
+                    false,
+                    false,
+                    false,
+                );
+                c.r_dx10_texture("s_bloom", "$user$bloom1");
+                c.r_dx10_sampler("smp_rtlinear");
+                c.r_end();
+            }
+            4 => {
+                c.r_pass_default(
+                    "stub_notransform_build",
+                    "bloom_filter_f",
+                    false,
+                    false,
+                    false,
+                );
+                c.r_dx10_texture("s_bloom", "$user$bloom2");
+                c.r_dx10_sampler("smp_rtlinear");
+                c.r_end();
+            }
+            _ => {}
+        },
 
         R4InternalBlenderKind::PostprocessMsaa => match elem {
             0 => {
@@ -4876,7 +5008,13 @@ pub fn plan_r4_internal_blender(
                 c.r_end();
             }
             1 => {
-                c.r_pass_default("stub_screen_space", "ssfx_bloom_combine", false, false, false);
+                c.r_pass_default(
+                    "stub_screen_space",
+                    "ssfx_bloom_combine",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("s_bloom", "$user$ssfx_bloom_tmp2");
                 c.r_dx10_texture("s_emissive", "$user$ssfx_bloom_emissive");
                 c.r_dx10_texture("s_ssfx_lensdirt", "fx\\lens_dirt");
@@ -4894,7 +5032,13 @@ pub fn plan_r4_internal_blender(
 
         R4InternalBlenderKind::SsfxBloomLens => match elem {
             0 => {
-                c.r_pass_default("stub_screen_space", "ssfx_bloom_flares", false, false, false);
+                c.r_pass_default(
+                    "stub_screen_space",
+                    "ssfx_bloom_flares",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("s_emissive", "$user$ssfx_bloom_emissive");
                 c.r_dx10_texture("s_lenscolors", "fx\\lens_colors");
                 c.r_dx10_sampler("smp_linear");
@@ -4908,7 +5052,13 @@ pub fn plan_r4_internal_blender(
                 } else {
                     "$user$ssfx_bloom_tmp4_2"
                 };
-                c.r_pass_default("stub_screen_space", "ssfx_bloom_upsample", false, false, false);
+                c.r_pass_default(
+                    "stub_screen_space",
+                    "ssfx_bloom_upsample",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("s_bloom", tex);
                 c.r_dx10_texture("s_downsample", tex);
                 c.r_dx10_sampler("smp_linear");
@@ -4957,7 +5107,13 @@ pub fn plan_r4_internal_blender(
                 _ => None,
             };
             if let Some((down_tex, bloom_tex)) = pair {
-                c.r_pass_default("stub_screen_space", "ssfx_bloom_upsample", false, false, false);
+                c.r_pass_default(
+                    "stub_screen_space",
+                    "ssfx_bloom_upsample",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("s_downsample", down_tex);
                 c.r_dx10_texture("s_bloom", bloom_tex);
                 c.r_dx10_sampler("smp_linear");
@@ -5004,7 +5160,11 @@ pub fn plan_r4_internal_blender(
                 c.r_pass_default("stub_screen_space", "ssfx_ssr_blur", false, false, false);
                 c.r_dx10_texture(
                     "ssr_image",
-                    if elem == 1 { "$user$ssfx" } else { "$user$ssfx_temp" },
+                    if elem == 1 {
+                        "$user$ssfx"
+                    } else {
+                        "$user$ssfx_temp"
+                    },
                 );
                 c.r_dx10_texture("s_diffuse", "$user$albedo");
                 c.r_dx10_sampler("smp_nofilter");
@@ -5049,7 +5209,13 @@ pub fn plan_r4_internal_blender(
                     2 => "$user$generic2",
                     _ => "$user$ssfx_accum",
                 };
-                c.r_pass_default("stub_screen_space", "ssfx_volumetric_blur", false, false, false);
+                c.r_pass_default(
+                    "stub_screen_space",
+                    "ssfx_volumetric_blur",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("vol_buffer", vol_buf);
                 c.r_dx10_sampler("smp_rtlinear");
                 c.r_dx10_sampler("smp_nofilter");
@@ -5092,7 +5258,11 @@ pub fn plan_r4_internal_blender(
                 c.r_pass_default("stub_screen_space", "ssfx_ao_blur", false, false, false);
                 c.r_dx10_texture(
                     "ao_image",
-                    if elem == 1 { "$user$ssfx_temp" } else { "$user$ssfx_temp3" },
+                    if elem == 1 {
+                        "$user$ssfx_temp"
+                    } else {
+                        "$user$ssfx_temp3"
+                    },
                 );
                 c.r_dx10_texture("s_motion_vectors", "$user$ssfx_motion_vectors");
                 c.r_dx10_texture("s_position", "$user$position");
@@ -5118,7 +5288,11 @@ pub fn plan_r4_internal_blender(
                 c.r_pass_default("stub_screen_space", "ssfx_il_blur", false, false, false);
                 c.r_dx10_texture(
                     "ao_image",
-                    if elem == 4 { "$user$ssfx_temp2" } else { "$user$ssfx_temp3" },
+                    if elem == 4 {
+                        "$user$ssfx_temp2"
+                    } else {
+                        "$user$ssfx_temp3"
+                    },
                 );
                 c.r_dx10_texture("s_motion_vectors", "$user$ssfx_motion_vectors");
                 c.r_dx10_sampler("smp_rtlinear");
@@ -5147,7 +5321,11 @@ pub fn plan_r4_internal_blender(
                 c.r_pass_default("stub_screen_space", "ssfx_sss_blur", false, false, false);
                 c.r_dx10_texture(
                     "sss_image",
-                    if elem == 1 { "$user$ssfx" } else { "$user$ssfx_temp" },
+                    if elem == 1 {
+                        "$user$ssfx"
+                    } else {
+                        "$user$ssfx_temp"
+                    },
                 );
                 c.r_dx10_sampler("smp_nofilter");
                 c.r_dx10_sampler("smp_linear");
@@ -5164,7 +5342,11 @@ pub fn plan_r4_internal_blender(
                 c.r_dx10_texture("s_motion_vectors", "$user$ssfx_motion_vectors");
                 c.r_dx10_texture(
                     "sss_image",
-                    if elem == 0 { "$user$ssfx_sss_ext" } else { "$user$ssfx_sss_ext2" },
+                    if elem == 0 {
+                        "$user$ssfx_sss_ext"
+                    } else {
+                        "$user$ssfx_sss_ext2"
+                    },
                 );
                 c.r_dx10_texture("s_prev_pos", "$user$ssfx_prev_p");
                 c.r_dx10_sampler("smp_nofilter");
@@ -5195,7 +5377,11 @@ pub fn plan_r4_internal_blender(
                 c.r_dx10_texture("s_position", "$user$position");
                 c.r_dx10_texture(
                     "ssfx_color_buffer",
-                    if elem == 0 { "$user$generic0" } else { "$user$generic0_r" },
+                    if elem == 0 {
+                        "$user$generic0"
+                    } else {
+                        "$user$generic0_r"
+                    },
                 );
                 c.r_dx10_texture("volumetric_buffer", "$user$ssfx_volumetric");
                 c.r_dx10_texture("bloom_buffer", "$user$ssfx_bloom1");
@@ -5276,7 +5462,11 @@ pub fn plan_r4_internal_blender(
                 );
                 c.r_dx10_texture(
                     "s_image",
-                    if elem == 2 { "$user$generic0" } else { "$user$blur_4" },
+                    if elem == 2 {
+                        "$user$generic0"
+                    } else {
+                        "$user$blur_4"
+                    },
                 );
                 c.r_dx10_sampler("smp_rtlinear");
                 c.r_end();
@@ -5362,7 +5552,13 @@ pub fn plan_r4_internal_blender(
         }
 
         R4InternalBlenderKind::Hdr10BloomUpsample => {
-            c.r_pass_default("stub_screen_space", "hdr10_bloom_upsample", false, false, false);
+            c.r_pass_default(
+                "stub_screen_space",
+                "hdr10_bloom_upsample",
+                false,
+                false,
+                false,
+            );
             match elem {
                 0 => c.r_dx10_texture("s_hdr10_halfres", "$user$hdr10_halfres0"),
                 1 => c.r_dx10_texture("s_hdr10_halfres", "$user$hdr10_halfres1"),
@@ -5442,19 +5638,37 @@ pub fn plan_r4_internal_blender(
 
         R4InternalBlenderKind::Luminance => match elem {
             0 => {
-                c.r_pass_default("stub_notransform_build", "bloom_luminance_1", false, false, false);
+                c.r_pass_default(
+                    "stub_notransform_build",
+                    "bloom_luminance_1",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("s_image", "$user$bloom1");
                 c.r_dx10_sampler("smp_rtlinear");
                 c.r_end();
             }
             1 => {
-                c.r_pass_default("stub_notransform_filter", "bloom_luminance_2", false, false, false);
+                c.r_pass_default(
+                    "stub_notransform_filter",
+                    "bloom_luminance_2",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("s_image", "$user$lum_t64");
                 c.r_dx10_sampler("smp_rtlinear");
                 c.r_end();
             }
             2 => {
-                c.r_pass_default("stub_notransform_filter", "bloom_luminance_3", false, false, false);
+                c.r_pass_default(
+                    "stub_notransform_filter",
+                    "bloom_luminance_3",
+                    false,
+                    false,
+                    false,
+                );
                 c.r_dx10_texture("s_image", "$user$lum_t8");
                 c.r_dx10_texture("s_tonemap", "$user$tonemap_src");
                 c.r_dx10_sampler("smp_rtlinear");
@@ -5619,7 +5833,11 @@ pub fn plan_r4_internal_blender(
                 );
                 c.r_dx10_texture(
                     "s_sun_shafts",
-                    if elem == 1 { "$user$sun_shafts0" } else { "$user$sun_shafts1" },
+                    if elem == 1 {
+                        "$user$sun_shafts0"
+                    } else {
+                        "$user$sun_shafts1"
+                    },
                 );
                 add_nvg_samplers(&mut c);
                 c.r_end();
@@ -5683,11 +5901,7 @@ pub enum UiPrimitiveType {
 /// companion exists (`dxUIRender::UpdateShaderName` in `dxUIRender.cpp:178-188`).
 #[inline]
 pub fn resolve_ui_shader_name(has_ogm_video: bool, sh_name: &str) -> &str {
-    if has_ogm_video {
-        "hud\\movie"
-    } else {
-        sh_name
-    }
+    if has_ogm_video { "hud\\movie" } else { sh_name }
 }
 
 /// Compute primitive count from pushed UI vertices matching `dxUIRender::FlushPrimitive`
@@ -5852,7 +6066,9 @@ mod tests {
         for f in [0.1f32, 0.1, 0.1, 0.2, 0.2, 0.2, 0.3, 0.3, 0.3] {
             em.extend_from_slice(&f.to_le_bytes());
         }
-        em.extend_from_slice(&(env_mod_flags::FOG_COLOR | env_mod_flags::FOG_DENSITY).to_le_bytes());
+        em.extend_from_slice(
+            &(env_mod_flags::FOG_COLOR | env_mod_flags::FOG_DENSITY).to_le_bytes(),
+        );
 
         let mut cw = ChunkWriter::new();
         cw.write_chunk(0, &0x0016u32.to_le_bytes());
@@ -5923,7 +6139,13 @@ mod tests {
             name: "rot90".to_string(),
             mode: matrix_mode::TCM,
             tcm: tcm_flags::ROTATE,
-            transforms: [wf(1.0), wf(1.0), wf(std::f32::consts::FRAC_PI_2), wf(0.0), wf(0.0)],
+            transforms: [
+                wf(1.0),
+                wf(1.0),
+                wf(std::f32::consts::FRAC_PI_2),
+                wf(0.0),
+                wf(0.0),
+            ],
         };
         let mr = mat_rot.evaluate(1.0, &XRAY_IDENTITY_MATRIX);
         let uvr = transform_uv(&mr, [1.0, 0.0]);
@@ -5982,7 +6204,10 @@ mod tests {
             tcm: 0,
             transforms: [wf(0.0); 5],
         };
-        assert_eq!(prog.evaluate_with_prev(custom, 3.0, &view_with_trans), custom);
+        assert_eq!(
+            prog.evaluate_with_prev(custom, 3.0, &view_with_trans),
+            custom
+        );
     }
 
     #[test]
@@ -6055,7 +6280,7 @@ use_flags = 5
 
     #[test]
     fn r4_uber_deffer_uber_shadow_and_blenders_match_cpp() {
-        use crate::thm::{texture_flags, TextureBumpMode, TextureParams, TextureType};
+        use crate::thm::{TextureBumpMode, TextureParams, TextureType, texture_flags};
 
         let mut thm_tbl = TextureDescrTable::new();
         let wall_thm = TextureParams {
@@ -6110,18 +6335,25 @@ use_flags = 5
         );
         assert_eq!(steep_pass.vs, "deffer_base_lmh_bump_d-hq");
         assert_eq!(steep_pass.ps, "deffer_base_lmh_steep_db-hq");
-        assert!(steep_pass
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_bumpX" && t.texture_name == "wall\\brick_bump#"));
-        assert!(steep_pass
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_detailBumpX" && t.texture_name == "detail\\detail_brick_bump#"));
-        assert!(steep_pass
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_hemi" && t.texture_name == "lmap#1_2"));
+        assert!(
+            steep_pass
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_bumpX" && t.texture_name == "wall\\brick_bump#")
+        );
+        assert!(
+            steep_pass
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_detailBumpX"
+                    && t.texture_name == "detail\\detail_brick_bump#")
+        );
+        assert!(
+            steep_pass
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_hemi" && t.texture_name == "lmap#1_2")
+        );
 
         // 3. DX11 Tessellation (PN + HM + LM_HEMI + TDETAIL + TDETAIL_BUMP)
         let tess_pass = plan_uber_deffer(
@@ -6143,19 +6375,26 @@ use_flags = 5
         );
         let expected_params = "(TESS_PN,TESS_HM,USE_LM_HEMI,USE_TDETAIL,USE_TDETAIL_BUMP,)";
         assert_eq!(tess_pass.vs, format!("deffer_base_bump{expected_params}"));
-        assert_eq!(tess_pass.ps, format!("deffer_base_aref_bump{expected_params}"));
+        assert_eq!(
+            tess_pass.ps,
+            format!("deffer_base_aref_bump{expected_params}")
+        );
         assert_eq!(tess_pass.hs, format!("DX11\\tess{expected_params}"));
         assert_eq!(tess_pass.ds, format!("DX11\\tess{expected_params}"));
         assert!(tess_pass.wireframe);
         assert_eq!(tess_pass.shader_options.len(), 5);
-        assert!(tess_pass
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_tdetailBumpX"));
-        assert!(tess_pass
-            .samplers
-            .iter()
-            .any(|s| s.resource_name == "smp_bump_ds" && s.anisotropic_override == Some(true)));
+        assert!(
+            tess_pass
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_tdetailBumpX")
+        );
+        assert!(
+            tess_pass
+                .samplers
+                .iter()
+                .any(|s| s.resource_name == "smp_bump_ds" && s.anisotropic_override == Some(true))
+        );
 
         let sh_tess = plan_uber_shadow(
             &UberShadowInput {
@@ -6236,10 +6475,13 @@ use_flags = 5
         assert_eq!(hq_terrain.passes[1].ps, "deffer_terrain_high_lmh_flat");
         assert_eq!(hq_terrain.passes[1].z_func, CmpFunc::Equal);
         assert!(!hq_terrain.passes[1].z_write);
-        assert!(hq_terrain.passes[1]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_height_r" && t.texture_name == "detail\\grnd_grass_height"));
+        assert!(
+            hq_terrain.passes[1]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_height_r"
+                    && t.texture_name == "detail\\grnd_grass_height")
+        );
 
         let lq_terrain = plan_r4_blender_compile(
             &bmmd,
@@ -6254,10 +6496,13 @@ use_flags = 5
             &thm_tbl,
         );
         assert_eq!(lq_terrain.passes[0].ps, "deffer_terrain_mid_flat");
-        assert!(lq_terrain.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_lod_texture" && t.texture_name == "terrain\\default_lod_textures"));
+        assert!(
+            lq_terrain.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_lod_texture"
+                    && t.texture_name == "terrain\\default_lod_textures")
+        );
 
         let sh_terrain = plan_r4_blender_compile(
             &bmmd,
@@ -6291,10 +6536,12 @@ use_flags = 5
         );
         assert_eq!(tree_plan.passes[0].vs, "deffer_tree_branch_flat");
         assert_eq!(tree_plan.passes[0].ps, "deffer_tree_branch_aref_flat");
-        assert!(tree_plan.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_waves" && t.texture_name == "fx\\wind_wave"));
+        assert!(
+            tree_plan.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_waves" && t.texture_name == "fx\\wind_wave")
+        );
 
         let glass_plan = plan_r4_blender_compile(
             &R4BlenderSpec::ModelEbB {
@@ -6314,10 +6561,12 @@ use_flags = 5
             &thm_tbl,
         );
         assert_eq!(glass_plan.passes[0].vs, "ssfx_glass");
-        assert!(glass_plan.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_glass" && t.texture_name == "fx\\glass_normal"));
+        assert!(
+            glass_plan.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_glass" && t.texture_name == "fx\\glass_normal")
+        );
 
         let hud_plan = plan_r4_blender_compile(
             &R4BlenderSpec::DefferModel {
@@ -6339,10 +6588,12 @@ use_flags = 5
         );
         assert_eq!(hud_plan.passes[0].vs, "deffer_model_hud_flat");
         assert_eq!(hud_plan.passes[0].ps, "deffer_base_hud_flat");
-        assert!(hud_plan.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_hud_rain" && t.texture_name == "fx\\hud_rain"));
+        assert!(
+            hud_plan.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_hud_rain" && t.texture_name == "fx\\hud_rain")
+        );
 
         // 7. Particle, ScreenSet & dxUIRender helpers
         let part_plan = plan_r4_blender_compile(
@@ -6358,7 +6609,10 @@ use_flags = 5
             &thm_tbl,
         );
         assert_eq!(part_plan.passes[0].ps, "particle");
-        assert_eq!(part_plan.passes[0].samplers[0].address_mode, TexAddressMode::Clamp);
+        assert_eq!(
+            part_plan.passes[0].samplers[0].address_mode,
+            TexAddressMode::Clamp
+        );
         assert!(part_plan.passes[0].blend.enable);
         assert!(!part_plan.passes[0].z_write);
 
@@ -6382,7 +6636,10 @@ use_flags = 5
         assert_eq!(screen_plan.passes[0].vs, "stub_notransform_t_m2");
         assert_eq!(screen_plan.passes[0].blend.alpha_ref, 16);
 
-        assert_eq!(BlenderClsid::from_u64(BlenderClsid::Default.to_u64()), Some(BlenderClsid::Default));
+        assert_eq!(
+            BlenderClsid::from_u64(BlenderClsid::Default.to_u64()),
+            Some(BlenderClsid::Default)
+        );
         let raw_bmmd = BlenderShader {
             desc: BlenderDesc {
                 clsid: BlenderClsid::BmmD.to_u64(),
@@ -6426,7 +6683,10 @@ use_flags = 5
             })
         );
         assert_eq!(resolve_ui_shader_name(true, "hud\\default"), "hud\\movie");
-        assert_eq!(resolve_ui_shader_name(false, "hud\\default"), "hud\\default");
+        assert_eq!(
+            resolve_ui_shader_name(false, "hud\\default"),
+            "hud\\default"
+        );
         assert_eq!(ui_primitive_count(UiPrimitiveType::TriStrip, 6), 4);
         assert_eq!(ui_primitive_count(UiPrimitiveType::TriList, 6), 2);
         assert_eq!(ui_primitive_count(UiPrimitiveType::LineStrip, 5), 4);
@@ -6461,16 +6721,20 @@ use_flags = 5
         let sun_near = base(R4InternalBlenderKind::AccumDirect, 0, false);
         assert_eq!(sun_near.passes[0].ps, "accum_sun_near_nomsaa_nominmax");
         assert_eq!(sun_near.passes[0].z_func, CmpFunc::Greater);
-        assert!(sun_near.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_smap_minmax"));
+        assert!(
+            sun_near.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_smap_minmax")
+        );
         let sun_near_msaa = base(R4InternalBlenderKind::AccumDirectMsaa, 0, true);
         assert_eq!(sun_near_msaa.passes[0].ps, "accum_sun_near_msaa_nominmax");
-        assert!(!sun_near_msaa.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_smap_minmax"));
+        assert!(
+            !sun_near_msaa.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_smap_minmax")
+        );
 
         let sun_far = base(R4InternalBlenderKind::AccumDirect, 2, false);
         assert_eq!(sun_far.passes[0].ps, "accum_sun_far_nomsaa");
@@ -6484,17 +6748,24 @@ use_flags = 5
 
         let sun_minmax_msaa = base(R4InternalBlenderKind::AccumDirectMsaa, 4, true);
         assert_eq!(sun_minmax_msaa.passes[0].ps, "accum_sun_near_msaa_minmax");
-        assert!(sun_minmax_msaa.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_smap_minmax"));
+        assert!(
+            sun_minmax_msaa.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_smap_minmax")
+        );
 
         // Volumetric sun MSAA vs non-sun MSAA
         let vol_sun = base(R4InternalBlenderKind::AccumDirectVolumetricSunMsaa, 0, true);
         assert!(!vol_sun.passes[0].z_test);
         assert!(vol_sun.passes[0].blend.enable);
         assert_eq!(vol_sun.passes[0].blend.dst, BlendFactor::One);
-        assert!(vol_sun.passes[0].textures.iter().any(|t| t.resource_name == "jitter0"));
+        assert!(
+            vol_sun.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "jitter0")
+        );
 
         // AccumPoint / AccumSpot / AccumReflected FP16 blend vs disabled
         let refl_no_fp16 = plan_r4_internal_blender(
@@ -6548,10 +6819,12 @@ use_flags = 5
         let comb2_msaa = base(R4InternalBlenderKind::CombineMsaa, 2, true);
         assert!(!comb2_no.passes[0].z_write);
         assert!(comb2_msaa.passes[0].z_write);
-        assert!(comb2_msaa.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_distort" && t.texture_name == "$user$generic1_r"));
+        assert!(
+            comb2_msaa.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_distort" && t.texture_name == "$user$generic1_r")
+        );
         let lut_pos_msaa2 = comb2_msaa.passes[0]
             .textures
             .iter()
@@ -6567,11 +6840,18 @@ use_flags = 5
         // Rain vs RainMsaa: s_hud_mask + blend factor override on gloss pass
         let rain1 = base(R4InternalBlenderKind::Rain, 1, false);
         let rain_msaa0 = base(R4InternalBlenderKind::RainMsaa, 0, true);
-        assert!(rain1.passes[0].textures.iter().any(|t| t.resource_name == "s_hud_mask"));
-        assert!(!rain_msaa0.passes[0]
-            .textures
-            .iter()
-            .any(|t| t.resource_name == "s_hud_mask"));
+        assert!(
+            rain1.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_hud_mask")
+        );
+        assert!(
+            !rain_msaa0.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "s_hud_mask")
+        );
         let rain3 = base(R4InternalBlenderKind::Rain, 3, false);
         assert_eq!(rain3.passes[0].blend.src, BlendFactor::Zero);
         assert_eq!(rain3.passes[0].blend.dst, BlendFactor::SrcColor);
@@ -6587,18 +6867,44 @@ use_flags = 5
             10
         );
         let sss_ext0 = base(R4InternalBlenderKind::SsfxSssExt, 0, false);
-        assert!(sss_ext0.passes[0].samplers.iter().any(|s| s.resource_name == "smp_jitter"));
-        assert!(!sss_ext0.passes[0].textures.iter().any(|t| t.resource_name == "jitter0"));
-        assert!(base(R4InternalBlenderKind::SsfxFogScattering, 1, false).passes.is_empty());
+        assert!(
+            sss_ext0.passes[0]
+                .samplers
+                .iter()
+                .any(|s| s.resource_name == "smp_jitter")
+        );
+        assert!(
+            !sss_ext0.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "jitter0")
+        );
+        assert!(
+            base(R4InternalBlenderKind::SsfxFogScattering, 1, false)
+                .passes
+                .is_empty()
+        );
         assert_eq!(
-            base(R4InternalBlenderKind::SsfxFogScattering, 3, false).passes[0].textures[0].texture_name,
+            base(R4InternalBlenderKind::SsfxFogScattering, 3, false).passes[0].textures[0]
+                .texture_name,
             "$user$blur_4"
         );
         let sunshafts4 = base(R4InternalBlenderKind::Sunshafts, 4, false);
         assert_eq!(sunshafts4.passes[0].ps, "ogse_sunshafts_final");
-        assert!(sunshafts4.passes[0].textures.iter().any(|t| t.resource_name == "jitter0"));
-        assert_eq!(base(R4InternalBlenderKind::Smaa, 1, false).passes[0].ps, "pp_smaa_bc");
-        assert_eq!(base(R4InternalBlenderKind::SsfxTaa, 2, false).passes[0].ps, "ssfx_taa_sharp");
+        assert!(
+            sunshafts4.passes[0]
+                .textures
+                .iter()
+                .any(|t| t.resource_name == "jitter0")
+        );
+        assert_eq!(
+            base(R4InternalBlenderKind::Smaa, 1, false).passes[0].ps,
+            "pp_smaa_bc"
+        );
+        assert_eq!(
+            base(R4InternalBlenderKind::SsfxTaa, 2, false).passes[0].ps,
+            "ssfx_taa_sharp"
+        );
         assert_eq!(
             base(R4InternalBlenderKind::Hdr10LensFlareFgen, 1, false).passes[0].textures[0]
                 .texture_name,
@@ -6610,7 +6916,6 @@ use_flags = 5
         );
     }
 }
-
 
 #[cfg(test)]
 mod parser_count_safety_tests {

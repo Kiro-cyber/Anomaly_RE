@@ -5,13 +5,13 @@
 //! Supports both legacy `DETAIL_VERSION_3` (16-byte slots, 6-bit IDs) and Anomaly
 //! `DETAIL_VERSION_4` (20-byte slots, 14-bit object IDs).
 
-use crate::cform::{ray_triangle_test, CformBvh, CformModel};
+use crate::cform::{CformBvh, CformModel, ray_triangle_test};
 use crate::chunk::{ByteCursor, ChunkReader, FormatError};
-use crate::gamemtl::{gamemtl_flags, GameMaterialLibrary};
+use crate::gamemtl::{GameMaterialLibrary, gamemtl_flags};
 use crate::hom::{ClipFrustum, OccRasterizer};
 use crate::ogf::{
-    matrix_mul_43, matrix_rotate_y, matrix_scale, matrix_transform_point,
-    vector_generate_orthonormal_basis, OgfBBox, XRayMatrix,
+    OgfBBox, XRayMatrix, matrix_mul_43, matrix_rotate_y, matrix_scale, matrix_transform_point,
+    vector_generate_orthonormal_basis,
 };
 use crate::particle_sim::ParticleRng;
 use crate::weather::PerlinNoise1D;
@@ -106,7 +106,10 @@ impl DetailMesh {
                 "detail mesh vertex count exceeds the u16 index space",
             ));
         }
-        if !min_scale.is_finite() || !max_scale.is_finite() || min_scale > max_scale {
+        // Original `CDetail::Load` stores both scales verbatim; real Anomaly
+        // levels contain meshes whose authored min exceeds max by rounding
+        // (e.g. 1.50 vs 1.49), so only reject non-finite values.
+        if !min_scale.is_finite() || !max_scale.is_finite() {
             return Err(FormatError::InvalidValue(
                 "detail mesh scale range is invalid",
             ));
@@ -139,10 +142,7 @@ impl DetailMesh {
             let position = vc.read_f32_3()?;
             let u = vc.read_f32()?;
             let v = vc.read_f32()?;
-            if position.iter().any(|value| !value.is_finite())
-                || !u.is_finite()
-                || !v.is_finite()
-            {
+            if position.iter().any(|value| !value.is_finite()) || !u.is_finite() || !v.is_finite() {
                 return Err(FormatError::InvalidValue(
                     "detail mesh vertex contains non-finite data",
                 ));
@@ -395,7 +395,13 @@ impl DetailSlot {
         let c_g = ((w1 >> 24) & 0xF) as u8;
         let c_b = ((w1 >> 28) & 0xF) as u8;
 
-        let remap = |v: u16| if v == DETAIL_ID_EMPTY_V3 { DETAIL_ID_EMPTY } else { v };
+        let remap = |v: u16| {
+            if v == DETAIL_ID_EMPTY_V3 {
+                DETAIL_ID_EMPTY
+            } else {
+                v
+            }
+        };
 
         let palette = [
             DetailPalette::from_u16(u16::from_le_bytes([bytes[8], bytes[9]])),
@@ -405,7 +411,12 @@ impl DetailSlot {
         ];
 
         Self {
-            ids: [remap(raw_id0), remap(raw_id1), remap(raw_id2), remap(raw_id3)],
+            ids: [
+                remap(raw_id0),
+                remap(raw_id1),
+                remap(raw_id2),
+                remap(raw_id3),
+            ],
             c_dir,
             c_hemi,
             y_base,
@@ -654,11 +665,17 @@ impl Default for DetailSwingConfig {
 impl DetailSwingConfig {
     pub fn from_ltx_str(ltx_text: &str) -> Self {
         let doc = LtxDocument::parse(ltx_text);
-        Self::from_ltx_lookup(|k| doc.read_str("details", k).and_then(|s| s.parse::<f32>().ok()))
+        Self::from_ltx_lookup(|k| {
+            doc.read_str("details", k)
+                .and_then(|s| s.parse::<f32>().ok())
+        })
     }
 
     pub fn from_ltx_doc(doc: &OwnedLtxDocument) -> Self {
-        Self::from_ltx_lookup(|k| doc.read_str("details", k).and_then(|s| s.parse::<f32>().ok()))
+        Self::from_ltx_lookup(|k| {
+            doc.read_str("details", k)
+                .and_then(|s| s.parse::<f32>().ok())
+        })
     }
 
     fn from_ltx_lookup(mut f: impl FnMut(&str) -> Option<f32>) -> Self {
@@ -723,8 +740,16 @@ impl DetailSwingState {
             dt_sec
         };
         let swing = cfg.normal.lerp(cfg.fast, wind_strength_factor);
-        let rot1 = if swing.rot1.abs() > 1e-5 { swing.rot1 } else { 1.0 };
-        let rot2 = if swing.rot2.abs() > 1e-5 { swing.rot2 } else { 1.0 };
+        let rot1 = if swing.rot1.abs() > 1e-5 {
+            swing.rot1
+        } else {
+            1.0
+        };
+        let rot2 = if swing.rot2.abs() > 1e-5 {
+            swing.rot2
+        } else {
+            1.0
+        };
 
         self.time_rot_1 += std::f32::consts::TAU * dt / rot1;
         self.time_rot_2 += std::f32::consts::TAU * dt / rot2;
@@ -780,12 +805,7 @@ impl DetailSwingState {
 
 /// Ordered 16x16 Bayer-style dither table (`bwdithermap` in `DetailManager.cpp:28-59`).
 pub fn detail_bwdithermap(levels: i32) -> [[i32; 16]; 16] {
-    const MAGIC_4X4: [[i32; 4]; 4] = [
-        [0, 14, 3, 13],
-        [11, 5, 8, 6],
-        [12, 2, 15, 1],
-        [7, 9, 4, 10],
-    ];
+    const MAGIC_4X4: [[i32; 4]; 4] = [[0, 14, 3, 13], [11, 5, 8, 6], [12, 2, 15, 1], [7, 9, 4, 10]];
     let denom = (levels.max(2) - 1) as f64;
     let n = 255.0_f64 / denom;
     let magicfact = (n - 1.0) / 16.0;
@@ -915,11 +935,7 @@ impl DetailMesh {
 
             let y_span = if let Some(bb) = obj.bbox() {
                 let d = bb.max[1] - bb.min[1];
-                if d.abs() > 1e-6 {
-                    d
-                } else {
-                    1.0
-                }
+                if d.abs() > 1e-6 { d } else { 1.0 }
             } else {
                 1.0
             };
@@ -978,20 +994,13 @@ impl DetailRandom {
 
     #[inline]
     pub fn rand_i(&mut self) -> i32 {
-        self.holdrand = self
-            .holdrand
-            .wrapping_mul(214_013)
-            .wrapping_add(2_531_011);
+        self.holdrand = self.holdrand.wrapping_mul(214_013).wrapping_add(2_531_011);
         (self.holdrand >> 16) & 0x7FFF
     }
 
     #[inline]
     pub fn rand_i_max(&mut self, max: i32) -> i32 {
-        if max <= 0 {
-            0
-        } else {
-            self.rand_i() % max
-        }
+        if max <= 0 { 0 } else { self.rand_i() % max }
     }
 
     #[inline]
@@ -1434,7 +1443,10 @@ impl DetailCacheGrid {
                     }
                 }
                 let bb = if bmin[0].is_finite() {
-                    OgfBBox { min: bmin, max: bmax }
+                    OgfBBox {
+                        min: bmin,
+                        max: bmax,
+                    }
                 } else {
                     OgfBBox::default()
                 };
@@ -1593,13 +1605,16 @@ impl DetailCacheGrid {
             |px, pz, slot_box| {
                 if last_box != Some(*slot_box) {
                     last_box = Some(*slot_box);
-                    let center = std::array::from_fn(|axis| (slot_box.min[axis] + slot_box.max[axis]) * 0.5);
-                    let half = std::array::from_fn(|axis| (slot_box.max[axis] - slot_box.min[axis]) * 0.5);
+                    let center =
+                        std::array::from_fn(|axis| (slot_box.min[axis] + slot_box.max[axis]) * 0.5);
+                    let half =
+                        std::array::from_fn(|axis| (slot_box.max[axis] - slot_box.min[axis]) * 0.5);
                     hits = bvh.box_query(center, half, true, false);
                     if let Some(lib) = mtl_lib {
                         hits.retain(|hit| {
                             let id = u32::from(model.triangles[hit.tri_index].material);
-                            !lib.material_by_id(id).is_some_and(|mtl| mtl.has_flag(gamemtl_flags::FL_PASSABLE))
+                            !lib.material_by_id(id)
+                                .is_some_and(|mtl| mtl.has_flag(gamemtl_flags::FL_PASSABLE))
                         });
                     }
                 }
@@ -1750,8 +1765,8 @@ impl DetailCacheGrid {
                     (rx + r_jitter.rand_fs(jitter), rz + r_jitter.rand_fs(jitter))
                 };
 
-                let slope_thresh =
-                    -(1.0 - r_scale.rand_f_range(cfg.terrain_grass_slope * 0.8, cfg.terrain_grass_slope));
+                let slope_thresh = -(1.0
+                    - r_scale.rand_f_range(cfg.terrain_grass_slope * 0.8, cfg.terrain_grass_slope));
                 let Some(hit) = sampler(px, pz, &slot_box) else {
                     continue;
                 };
@@ -1841,7 +1856,10 @@ impl DetailCacheGrid {
             slot.parts[i].items = items;
         }
         if any_bounds {
-            let real_bb = OgfBBox { min: bmin, max: bmax };
+            let real_bb = OgfBBox {
+                min: bmin,
+                max: bmax,
+            };
             let (sc, sr) = bbox_to_sphere(&real_bb);
             slot.bbox = real_bb;
             slot.sphere_center = sc;
@@ -2607,7 +2625,12 @@ mod tests {
             c_g: 12,
             c_b: 9,
             palette: [
-                DetailPalette { a0: 1, a1: 2, a2: 14, a3: 15 },
+                DetailPalette {
+                    a0: 1,
+                    a1: 2,
+                    a2: 14,
+                    a3: 15,
+                },
                 DetailPalette::default(),
                 DetailPalette::default(),
                 DetailPalette::default(),
@@ -2636,7 +2659,15 @@ mod tests {
         assert_eq!(found.c_dir, 15);
         assert_eq!(found.c_hemi, 6);
         assert_eq!((found.c_r, found.c_g, found.c_b), (3, 12, 9));
-        assert_eq!(found.palette[0], DetailPalette { a0: 1, a1: 2, a2: 14, a3: 15 });
+        assert_eq!(
+            found.palette[0],
+            DetailPalette {
+                a0: 1,
+                a1: 2,
+                a2: 14,
+                a3: 15
+            }
+        );
         assert!((found.y_base_meters() - 12.4).abs() < 0.25);
         assert!(found.y_height_meters() >= 3.0);
 
@@ -2682,8 +2713,19 @@ mod tests {
         assert_eq!(slot.ids, [5, DETAIL_ID_EMPTY, 17, DETAIL_ID_EMPTY]);
         assert!((slot.y_base_meters() - 10.0).abs() < 1e-4);
         assert!((slot.y_height_meters() - 2.5).abs() < 1e-4);
-        assert_eq!((slot.c_dir, slot.c_hemi, slot.c_r, slot.c_g, slot.c_b), (8, 4, 15, 7, 2));
-        assert_eq!(slot.palette[0], DetailPalette { a0: 1, a1: 4, a2: 8, a3: 15 });
+        assert_eq!(
+            (slot.c_dir, slot.c_hemi, slot.c_r, slot.c_g, slot.c_b),
+            (8, 4, 15, 7, 2)
+        );
+        assert_eq!(
+            slot.palette[0],
+            DetailPalette {
+                a0: 1,
+                a1: 4,
+                a2: 8,
+                a3: 15
+            }
+        );
     }
 
     #[test]
@@ -2763,12 +2805,26 @@ swing_fast_speed = 3.5
         let corners = [0.0_f32, 255.0, 255.0, 255.0];
         assert!((detail_interpolate(&corners, 0, 0, 4) - 0.0).abs() < 1e-6);
         assert!((detail_interpolate(&corners, 4, 4, 4) - 255.0).abs() < 1e-6);
-        assert!(!detail_interpolate_and_dither(&[0.0; 4], 1, 1, 2, 3, 4, &dither));
-        assert!(detail_interpolate_and_dither(&[255.0; 4], 1, 1, 2, 3, 4, &dither));
+        assert!(!detail_interpolate_and_dither(
+            &[0.0; 4], 1, 1, 2, 3, 4, &dither
+        ));
+        assert!(detail_interpolate_and_dither(
+            &[255.0; 4],
+            1,
+            1,
+            2,
+            3,
+            4,
+            &dither
+        ));
 
         let dm0 = DetailMesh::parse_dm(&build_dm_bytes("details\\blend", "detail\\g0", 0)).unwrap();
-        let dm1 = DetailMesh::parse_dm(&build_dm_bytes("details\\still", "detail\\g1", DO_NO_WAVING))
-            .unwrap();
+        let dm1 = DetailMesh::parse_dm(&build_dm_bytes(
+            "details\\still",
+            "detail\\g1",
+            DO_NO_WAVING,
+        ))
+        .unwrap();
         let hw = DetailMesh::build_hw_batches(&[dm0, dm1], 4).unwrap();
         assert_eq!(hw.batch_size, 4);
         assert_eq!(hw.vertices.len(), 24);
@@ -2810,8 +2866,8 @@ swing_fast_speed = 3.5
 
     #[test]
     fn test_detail_cache_grid_cform_alignment_shift_and_visibility() {
-        use crate::gamemtl::{gamemtl_chunks, gamemtl_root_chunks, GameMaterialLibrary};
-        use crate::hom::{frustum_planes, OccRasterizer};
+        use crate::gamemtl::{GameMaterialLibrary, gamemtl_chunks, gamemtl_root_chunks};
+        use crate::hom::{OccRasterizer, frustum_planes};
         use crate::ogf::matrix_mul_44;
 
         // Build LevelDetails covering slot (0,0) with an object mesh
@@ -2826,7 +2882,12 @@ swing_fast_speed = 3.5
             c_g: 8,
             c_b: 8,
             palette: [
-                DetailPalette { a0: 15, a1: 15, a2: 15, a3: 15 },
+                DetailPalette {
+                    a0: 15,
+                    a1: 15,
+                    a2: 15,
+                    a3: 15,
+                },
                 DetailPalette::default(),
                 DetailPalette::default(),
                 DetailPalette::default(),
@@ -2862,7 +2923,10 @@ swing_fast_speed = 3.5
         mtls.write_chunk(0, &make_mtl(7, "ground", gamemtl_flags::FL_SHOOTABLE));
         mtls.write_chunk(1, &make_mtl(321, "bush", gamemtl_flags::FL_PASSABLE));
         let mut root = ChunkWriter::new();
-        root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION, &1u16.to_le_bytes());
+        root.write_chunk(
+            gamemtl_root_chunks::GAMEMTLS_CHUNK_VERSION,
+            &1u16.to_le_bytes(),
+        );
         root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_AUTOINC, &[0u8; 8]);
         root.write_chunk(gamemtl_root_chunks::GAMEMTLS_CHUNK_MTLS, &mtls.into_bytes());
         let gmlib = GameMaterialLibrary::parse(&root.into_bytes()).unwrap();
@@ -2946,7 +3010,11 @@ swing_fast_speed = 3.5
         assert!(expected_items > 0);
         for item in &slot.parts[0].items {
             // Must land on sloped terrain (y ~ 0.5 + 0.5*x), NOT on y=4.0 passable roof
-            assert!(item.position[1] < 2.0, "expected terrain height, got {}", item.position[1]);
+            assert!(
+                item.position[1] < 2.0,
+                "expected terrain height, got {}",
+                item.position[1]
+            );
             let expected_y = 0.5 + 0.5 * item.position[0];
             assert!((item.position[1] - expected_y).abs() < 1e-4);
             // Aligned row 1 (m.j) must equal terrain normal (-1/sqrt(5), 2/sqrt(5), 0)
@@ -2961,16 +3029,26 @@ swing_fast_speed = 3.5
         // Collect visible from front camera -> should emit items
         let cam_pos = [1.0, 1.5, -3.0];
         let view = crate::camera::matrix_build_camera(cam_pos, [1.0, 1.0, 1.0], [0.0, 1.0, 0.0]);
-        let proj = crate::camera::matrix_build_projection(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 50.0);
+        let proj =
+            crate::camera::matrix_build_projection(std::f32::consts::FRAC_PI_2, 1.0, 0.1, 50.0);
         let full = matrix_mul_44(&proj, &view);
-        let frustum = ClipFrustum::from_view_proj(&full, frustum_planes::LRTB | frustum_planes::FAR);
+        let frustum =
+            ClipFrustum::from_view_proj(&full, frustum_planes::LRTB | frustum_planes::FAR);
 
-        let vis = grid.collect_visible(cam_pos, &frustum, None, &full, 1, &DetailVisibilityConfig::default());
+        let vis = grid.collect_visible(
+            cam_pos,
+            &frustum,
+            None,
+            &full,
+            1,
+            &DetailVisibilityConfig::default(),
+        );
         let total_vis = vis.still[0].len() + vis.wave1[0].len() + vis.wave2[0].len();
         assert_eq!(total_vis, expected_items);
 
         // Camera looking away -> frustum culls all
-        let back_view = crate::camera::matrix_build_camera(cam_pos, [1.0, 1.0, -10.0], [0.0, 1.0, 0.0]);
+        let back_view =
+            crate::camera::matrix_build_camera(cam_pos, [1.0, 1.0, -10.0], [0.0, 1.0, 0.0]);
         let back_full = matrix_mul_44(&proj, &back_view);
         let back_frustum =
             ClipFrustum::from_view_proj(&back_full, frustum_planes::LRTB | frustum_planes::FAR);
@@ -3008,7 +3086,17 @@ swing_fast_speed = 3.5
         );
 
         // Shift grid far away -> validate_coords still exact
-        grid.update_cache_with_cform(&details, 3, -2, [6.0, 1.0, -4.0], 4, &cfg, &bvh, &cform, Some(&gmlib));
+        grid.update_cache_with_cform(
+            &details,
+            3,
+            -2,
+            [6.0, 1.0, -4.0],
+            4,
+            &cfg,
+            &bvh,
+            &cform,
+            Some(&gmlib),
+        );
         assert!(grid.validate_coords());
         assert_eq!(grid.center(), (3, -2));
     }
@@ -3053,7 +3141,16 @@ swing_fast_speed = 3.5
         assert_eq!(pool.slots[1].radius_curr, 1.25);
 
         // Explosion scans `1..=limit` for first non-Explosion slot, overtaking Default slot 1
-        pool.add_explosion(10, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 2.0, 4.0, 0.9, 3.0, &cfg);
+        pool.add_explosion(
+            10,
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            2.0,
+            4.0,
+            0.9,
+            3.0,
+            &cfg,
+        );
         assert_eq!(pool.slots[1].id, 109);
         assert_eq!(pool.slots[1].anim, GrassBenderAnim::Explosion);
 
@@ -3089,9 +3186,29 @@ swing_fast_speed = 3.5
         assert_eq!(pool.slots[2].id, 42);
 
         // Add shot twice with same id -> claims slot 3 and accumulates target intensity
-        pool.add_shot(55, [2.0, 0.0, 0.0], cam_pos, [1.0, 0.0, 0.0], 1.5, 5.0, 0.4, 2.0, &cfg);
+        pool.add_shot(
+            55,
+            [2.0, 0.0, 0.0],
+            cam_pos,
+            [1.0, 0.0, 0.0],
+            1.5,
+            5.0,
+            0.4,
+            2.0,
+            &cfg,
+        );
         assert_eq!(pool.slots[3].id, 55);
-        pool.add_shot(55, [2.0, 0.0, 0.0], cam_pos, [1.0, 0.0, 0.0], 1.5, 5.0, 0.3, 2.0, &cfg);
+        pool.add_shot(
+            55,
+            [2.0, 0.0, 0.0],
+            cam_pos,
+            [1.0, 0.0, 0.0],
+            1.5,
+            5.0,
+            0.3,
+            2.0,
+            &cfg,
+        );
         assert!((pool.slots[3].str_target - 0.7).abs() < 1e-6);
 
         // Perlin Suck animation in slot 4 remains finite & non-positive
@@ -3143,11 +3260,44 @@ swing_fast_speed = 3.5
 
         // Verify Wavy, Blow, and Pulse animation variants advance and reset cleanly
         let mut anim_pool = GrassBenderPool::new(12);
-        anim_pool.set_slot(1, 1, [0.0; 3], [0.0, 1.0, 0.0], 1.0, 1.0, 0.0, 1.0, GrassBenderAnim::Wavy, true);
+        anim_pool.set_slot(
+            1,
+            1,
+            [0.0; 3],
+            [0.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+            1.0,
+            GrassBenderAnim::Wavy,
+            true,
+        );
         anim_pool.slots[1].str_target = 0.5;
-        anim_pool.set_slot(2, 2, [0.0; 3], [0.0, 1.0, 0.0], 1.0, 1.0, 0.0, 1.0, GrassBenderAnim::Blow, true);
+        anim_pool.set_slot(
+            2,
+            2,
+            [0.0; 3],
+            [0.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+            1.0,
+            GrassBenderAnim::Blow,
+            true,
+        );
         anim_pool.slots[2].str_target = 0.8;
-        anim_pool.set_slot(3, 3, [0.0; 3], [0.0, 1.0, 0.0], 1.0, 2.0, 0.6, 1.0, GrassBenderAnim::Pulse, true);
+        anim_pool.set_slot(
+            3,
+            3,
+            [0.0; 3],
+            [0.0, 1.0, 0.0],
+            1.0,
+            2.0,
+            0.6,
+            1.0,
+            GrassBenderAnim::Pulse,
+            true,
+        );
         anim_pool.slots[3].str_target = 0.6;
         anim_pool.update_animations(0.25, &cfg);
         assert!(anim_pool.slots[1].str.is_finite() && anim_pool.slots[1].str > 0.0);
@@ -3178,7 +3328,6 @@ swing_fast_speed = 3.5
     }
 }
 
-
 #[cfg(test)]
 mod parser_allocation_safety_tests {
     use super::*;
@@ -3199,7 +3348,14 @@ mod parser_allocation_safety_tests {
     #[test]
     fn rejects_oversized_level_detail_object_count_before_reserving() {
         let mut header = Vec::new();
-        for value in [DETAIL_VERSION_3, (DETAIL_MAX_OBJECTS as u32) + 1, 0, 0, 0, 0] {
+        for value in [
+            DETAIL_VERSION_3,
+            (DETAIL_MAX_OBJECTS as u32) + 1,
+            0,
+            0,
+            0,
+            0,
+        ] {
             header.extend_from_slice(&value.to_le_bytes());
         }
         let mut writer = ChunkWriter::new();

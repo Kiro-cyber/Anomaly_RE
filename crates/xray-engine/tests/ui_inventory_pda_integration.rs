@@ -19,9 +19,8 @@ use xray_engine::input::{EngineInput, MouseButton};
 use xray_engine::ui_inventory::{EquipmentSlot, InventoryLayout, UseTarget};
 use xray_engine::ui_pda::{MapBlipKind, PdaLayout};
 use xray_engine::window::{WindowConfig, WindowEvent};
-use xray_engine::world_loader::{LevelLoadConfig, WorldLoader};
 use xray_formats::chunk::ChunkWriter;
-use xray_formats::level::{d3d_decl_type, d3d_decl_usage, level_chunks, VertexElement9};
+use xray_formats::level::{VertexElement9, d3d_decl_type, d3d_decl_usage, level_chunks};
 use xray_formats::savegames::{SavedGameTask, SavedTaskScriptHelper};
 use xray_formats::scoc::{ScocFile, ScocTable, ScocValue};
 use xray_formats::scop::{ScopAlifeKind, ScopStoryQuest};
@@ -49,10 +48,17 @@ fn make_temp_dir(tag: &str) -> TempDirGuard {
 fn escape_pauses_the_level_and_options_apply_only_when_accepted() {
     let dir = make_temp_dir("pause");
     let path = dir.0.join("extras.ltx");
-    let mut runtime = EngineRuntime::new(EngineConfig {
-        window: WindowConfig { visible: false, ..Default::default() },
-        ..Default::default()
-    }, true).unwrap();
+    let mut runtime = EngineRuntime::new(
+        EngineConfig {
+            window: WindowConfig {
+                visible: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        true,
+    )
+    .unwrap();
     runtime.load_extras_preferences(path.clone());
 
     let step = |runtime: &mut EngineRuntime| {
@@ -60,9 +66,13 @@ fn escape_pauses_the_level_and_options_apply_only_when_accepted() {
         assert!(runtime.step_frame().unwrap());
     };
     let key = |runtime: &mut EngineRuntime, vk| {
-        runtime.window.push_synthetic_event(WindowEvent::KeyDown { vk });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::KeyDown { vk });
         step(runtime);
-        runtime.window.push_synthetic_event(WindowEvent::KeyUp { vk });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::KeyUp { vk });
         step(runtime);
     };
     let escape = EngineInput::VK_ESCAPE;
@@ -124,7 +134,9 @@ fn escape_pauses_the_level_and_options_apply_only_when_accepted() {
     key(&mut runtime, next);
     key(&mut runtime, select); // Quit confirmation
     key(&mut runtime, next);
-    runtime.window.push_synthetic_event(WindowEvent::KeyDown { vk: select });
+    runtime
+        .window
+        .push_synthetic_event(WindowEvent::KeyDown { vk: select });
     assert!(!runtime.step_frame().unwrap());
 }
 
@@ -135,46 +147,82 @@ fn inventory_panel_art_is_uploaded_during_actor_load() {
     let textures = dir.0.join("textures/ui");
     fs::create_dir_all(ui.join("textures_descr")).unwrap();
     fs::create_dir_all(&textures).unwrap();
-    fs::write(ui.join("ui_inventory.xml"), r#"<w>
+    fs::write(
+        ui.join("ui_inventory.xml"),
+        r#"<w>
         <player x="600">
             <background width="400" height="768"><texture>inventory_panel</texture></background>
             <cont_bag x="20" y="80" width="350" height="620"/>
         </player>
         <equipment/>
-    </w>"#).unwrap();
-    fs::write(ui.join("textures_descr/ui_actor_menu.xml"), r#"<w>
+    </w>"#,
+    )
+    .unwrap();
+    fs::write(
+        ui.join("textures_descr/ui_actor_menu.xml"),
+        r#"<w>
         <file name="ui/inventory_preload">
             <texture id="inventory_panel" x="0" y="0" width="4" height="4"/>
         </file>
-    </w>"#).unwrap();
-    fs::write(textures.join("inventory_preload.dds"), make_solid_4x4_rgba_dds()).unwrap();
+    </w>"#,
+    )
+    .unwrap();
+    fs::write(
+        textures.join("inventory_preload.dds"),
+        make_solid_4x4_rgba_dds(),
+    )
+    .unwrap();
 
     let mut vfs = VirtualFileSystem::new();
     vfs.mount_loose_dir(&dir.0);
-    let mut runtime = EngineRuntime::new(EngineConfig {
-        window: WindowConfig { visible: false, width: 1024, height: 768, ..Default::default() },
-        ..Default::default()
-    }, true).unwrap();
-    runtime.attach_vfs(Arc::new(vfs));
+    let mut runtime = EngineRuntime::new(
+        EngineConfig {
+            window: WindowConfig {
+                visible: false,
+                width: 1024,
+                height: 768,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        true,
+    )
+    .unwrap();
+    runtime.attach_vfs(Arc::new(vfs)).expect("attach vfs");
     runtime.attach_alife(AlifeManager::default());
 
     assert!(!runtime.inventory.open);
-    assert!(runtime.renderer.as_ref().unwrap()
-        .get_texture("textures\\ui\\inventory_preload.dds").is_some());
+    assert!(
+        runtime
+            .renderer
+            .as_ref()
+            .unwrap()
+            .get_texture("textures\\ui\\inventory_preload.dds")
+            .is_some()
+    );
 }
 
 #[test]
 fn relative_mouse_turns_past_a_full_rotation_and_stops_in_ui() {
-    let mut runtime = EngineRuntime::new(EngineConfig {
-        window: WindowConfig { visible: false, ..Default::default() },
-        ..Default::default()
-    }, false).unwrap();
+    let mut runtime = EngineRuntime::new(
+        EngineConfig {
+            window: WindowConfig {
+                visible: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
     let pointer = (runtime.window.width() as f32 - 1.0, 20.0);
     runtime.input.on_mouse_move(pointer.0, pointer.1);
     let mut turn = 0.0;
     for _ in 0..10 {
         let previous = runtime.camera.yaw;
-        runtime.window.push_synthetic_event(WindowEvent::MouseDelta { dx: 500.0, dy: 0.0 });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::MouseDelta { dx: 500.0, dy: 0.0 });
         assert!(runtime.step_frame().unwrap());
         turn += (runtime.camera.yaw - previous).rem_euclid(std::f32::consts::TAU);
     }
@@ -184,21 +232,35 @@ fn relative_mouse_turns_past_a_full_rotation_and_stops_in_ui() {
 
     for key in [EngineInput::VK_TAB, EngineInput::VK_KEY_P] {
         let yaw = runtime.camera.yaw;
-        runtime.window.push_synthetic_event(WindowEvent::KeyDown { vk: key });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::KeyDown { vk: key });
         assert!(runtime.step_frame().unwrap());
         assert!(!runtime.input.is_cursor_locked());
-        runtime.window.push_synthetic_event(WindowEvent::KeyUp { vk: key });
-        runtime.window.push_synthetic_event(WindowEvent::MouseDelta { dx: 500.0, dy: 0.0 });
-        runtime.window.push_synthetic_event(WindowEvent::MouseMove { x: 100.0, y: 120.0 });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::KeyUp { vk: key });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::MouseDelta { dx: 500.0, dy: 0.0 });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::MouseMove { x: 100.0, y: 120.0 });
         assert!(runtime.step_frame().unwrap());
         assert_eq!(runtime.camera.yaw, yaw);
         assert_eq!(runtime.input.mouse_position(), (100.0, 120.0));
 
-        runtime.window.push_synthetic_event(WindowEvent::KeyDown { vk: key });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::KeyDown { vk: key });
         assert!(runtime.step_frame().unwrap());
         assert!(runtime.input.is_cursor_locked());
-        runtime.window.push_synthetic_event(WindowEvent::KeyUp { vk: key });
-        runtime.window.push_synthetic_event(WindowEvent::MouseDelta { dx: 500.0, dy: 0.0 });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::KeyUp { vk: key });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::MouseDelta { dx: 500.0, dy: 0.0 });
         assert!(runtime.step_frame().unwrap());
         assert!((runtime.camera.yaw - yaw - 500.0 * runtime.input.sensitivity()).abs() < 1e-4);
     }
@@ -206,14 +268,31 @@ fn relative_mouse_turns_past_a_full_rotation_and_stops_in_ui() {
 
 #[test]
 fn manual_crouch_blends_the_camera_in_both_directions() {
-    let mut runtime = EngineRuntime::new(EngineConfig {
-        window: WindowConfig { visible: false, ..Default::default() },
-        ..Default::default()
-    }, false).unwrap();
+    let mut runtime = EngineRuntime::new(
+        EngineConfig {
+            window: WindowConfig {
+                visible: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
     let feet = runtime.physics.feet_position;
     for (event, crouching) in [
-        (WindowEvent::KeyDown { vk: EngineInput::VK_CONTROL }, true),
-        (WindowEvent::KeyUp { vk: EngineInput::VK_CONTROL }, false),
+        (
+            WindowEvent::KeyDown {
+                vk: EngineInput::VK_CONTROL,
+            },
+            true,
+        ),
+        (
+            WindowEvent::KeyUp {
+                vk: EngineInput::VK_CONTROL,
+            },
+            false,
+        ),
     ] {
         let previous = runtime.camera.position[1];
         runtime.window.push_synthetic_event(event);
@@ -239,19 +318,30 @@ fn backpack_sequence_delays_inventory_and_blocks_other_actions_until_recovered()
         "[bag_open_hud]\nanm_ea_show = open\nanm_ea_idle = idle\n[bag_close_hud]\nanm_ea_show = close\n").unwrap();
     let mut vfs = VirtualFileSystem::new();
     vfs.mount_loose_dir(&dir.0);
-    let mut runtime = EngineRuntime::new(EngineConfig {
-        window: WindowConfig { visible: false, ..Default::default() },
-        ..Default::default()
-    }, false).unwrap();
-    runtime.attach_vfs(Arc::new(vfs));
+    let mut runtime = EngineRuntime::new(
+        EngineConfig {
+            window: WindowConfig {
+                visible: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        false,
+    )
+    .unwrap();
+    runtime.attach_vfs(Arc::new(vfs)).expect("attach vfs");
     let step = |runtime: &mut EngineRuntime| {
         runtime.timer.simulate_elapsed(0.1);
         assert!(runtime.step_frame().unwrap());
     };
     let press = |runtime: &mut EngineRuntime, key| {
-        runtime.window.push_synthetic_event(WindowEvent::KeyDown { vk: key });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::KeyDown { vk: key });
         step(runtime);
-        runtime.window.push_synthetic_event(WindowEvent::KeyUp { vk: key });
+        runtime
+            .window
+            .push_synthetic_event(WindowEvent::KeyUp { vk: key });
         step(runtime);
     };
 
@@ -265,9 +355,13 @@ fn backpack_sequence_delays_inventory_and_blocks_other_actions_until_recovered()
     press(&mut runtime, EngineInput::VK_KEY_P);
     assert!(!runtime.pda.open);
     press(&mut runtime, EngineInput::VK_ESCAPE);
-    runtime.window.push_synthetic_event(WindowEvent::MouseDown { button: MouseButton::Left });
+    runtime.window.push_synthetic_event(WindowEvent::MouseDown {
+        button: MouseButton::Left,
+    });
     step(&mut runtime);
-    runtime.window.push_synthetic_event(WindowEvent::MouseUp { button: MouseButton::Left });
+    runtime.window.push_synthetic_event(WindowEvent::MouseUp {
+        button: MouseButton::Left,
+    });
     step(&mut runtime);
     assert_eq!(runtime.hud_weapon.shots_fired, 0);
     for _ in 0..7 {
@@ -294,22 +388,32 @@ fn backpack_sequence_delays_inventory_and_blocks_other_actions_until_recovered()
     }
     press(&mut runtime, EngineInput::VK_KEY_P);
     assert!(!runtime.pda.open);
-    assert_eq!(runtime.hud_weapon.state, xray_engine::WeaponState::Unholstering);
+    assert_eq!(
+        runtime.hud_weapon.state,
+        xray_engine::WeaponState::Unholstering
+    );
     press(&mut runtime, EngineInput::VK_KEY_P);
     assert!(runtime.pda.open);
 
     press(&mut runtime, EngineInput::VK_KEY_P);
-    runtime.window.push_synthetic_event(WindowEvent::KeyDown { vk: EngineInput::VK_CONTROL });
+    runtime.window.push_synthetic_event(WindowEvent::KeyDown {
+        vk: EngineInput::VK_CONTROL,
+    });
     step(&mut runtime);
     press(&mut runtime, EngineInput::VK_TAB);
-    runtime.window.push_synthetic_event(WindowEvent::KeyUp { vk: EngineInput::VK_CONTROL });
+    runtime.window.push_synthetic_event(WindowEvent::KeyUp {
+        vk: EngineInput::VK_CONTROL,
+    });
     for _ in 0..16 {
         step(&mut runtime);
     }
     assert!(runtime.inventory.open);
     press(&mut runtime, EngineInput::VK_TAB);
     assert!(!runtime.inventory.open);
-    assert!(runtime.physics.crouching, "closing must restore the pre-opening stance");
+    assert!(
+        runtime.physics.crouching,
+        "closing must restore the pre-opening stance"
+    );
 }
 
 fn make_solid_4x4_rgba_dds() -> Vec<u8> {
@@ -407,7 +511,11 @@ bound_rect = -200.0, -200.0, 200.0, 200.0
         "[level_map]\ntexture = map\\map_escape\nbound_rect = -200.0, -200.0, 200.0, 200.0\n",
     )
     .unwrap();
-    fs::write(map_tex_dir.join("map_escape.dds"), make_solid_4x4_rgba_dds()).unwrap();
+    fs::write(
+        map_tex_dir.join("map_escape.dds"),
+        make_solid_4x4_rgba_dds(),
+    )
+    .unwrap();
 
     fs::write(
         cfg_dir.join("fonts.ltx"),
@@ -512,7 +620,7 @@ fn test_phase_c_inventory_pda_dialogue_and_audio_end_to_end() {
     )
     .expect("create headless EngineRuntime");
 
-    runtime.attach_vfs(Arc::clone(&vfs));
+    runtime.attach_vfs(Arc::clone(&vfs)).expect("attach vfs");
 
     // Seed ALife with actor, friendly Trader 2m ahead along +Z, ground bandage pickup nearby, co-op peer, and quests
     let mut alife = AlifeManager::default();
@@ -582,59 +690,80 @@ fn test_phase_c_inventory_pda_dialogue_and_audio_end_to_end() {
     assert!(
         matches!(
             runtime.inventory.hover_target,
-            Some(UseTarget::Dialogue { entity_id: 210, is_trader: true, .. })
+            Some(UseTarget::Dialogue {
+                entity_id: 210,
+                is_trader: true,
+                ..
+            })
         ),
         "looking at nearby trader must surface [E] dialogue prompt"
     );
 
-    // Frame 2: Press 'E' -> open Trader dialogue & click option 0 (Restock Medkit)
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyDown { vk: EngineInput::VK_KEY_E });
+    // Frame 2: Press 'E' -> open Trader dialogue & click option 0 (trading placeholder)
+    runtime.window.push_synthetic_event(WindowEvent::KeyDown {
+        vk: EngineInput::VK_KEY_E,
+    });
     runtime.step_frame().unwrap();
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyUp { vk: EngineInput::VK_KEY_E });
+    runtime.window.push_synthetic_event(WindowEvent::KeyUp {
+        vk: EngineInput::VK_KEY_E,
+    });
     assert!(runtime.inventory.dialogue.is_some());
     assert!(!runtime.input.is_cursor_locked());
 
-    let inv_layout = InventoryLayout::compute(1024, 768, runtime.inventory.grid_cols, runtime.inventory.grid_rows);
+    let inv_layout = InventoryLayout::compute(
+        1024,
+        768,
+        runtime.inventory.grid_cols,
+        runtime.inventory.grid_rows,
+    );
     let opt0 = inv_layout.dialogue_option_rects[0];
     let items_before_trade = runtime.inventory.items.len();
     runtime.window.push_synthetic_event(WindowEvent::MouseMove {
         x: opt0[0] + 15.0,
         y: opt0[1] + 10.0,
     });
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseDown { button: MouseButton::Left });
+    runtime.window.push_synthetic_event(WindowEvent::MouseDown {
+        button: MouseButton::Left,
+    });
     runtime.step_frame().unwrap();
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseUp { button: MouseButton::Left });
-    assert_eq!(runtime.inventory.items.len(), items_before_trade + 1);
+    runtime.window.push_synthetic_event(WindowEvent::MouseUp {
+        button: MouseButton::Left,
+    });
+    assert_eq!(
+        runtime.inventory.items.len(),
+        items_before_trade,
+        "unimplemented trader dialogue must not mint free items"
+    );
+    assert!(
+        runtime
+            .inventory
+            .dialogue
+            .as_ref()
+            .is_some_and(|dlg| dlg.status_line.contains("not implemented")),
+        "trader placeholder should report unavailable trading"
+    );
 
     // Close dialogue via Esc, lock cursor returns cleanly
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyDown { vk: EngineInput::VK_ESCAPE });
+    runtime.window.push_synthetic_event(WindowEvent::KeyDown {
+        vk: EngineInput::VK_ESCAPE,
+    });
     runtime.step_frame().unwrap();
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyUp { vk: EngineInput::VK_ESCAPE });
+    runtime.window.push_synthetic_event(WindowEvent::KeyUp {
+        vk: EngineInput::VK_ESCAPE,
+    });
     assert!(runtime.inventory.dialogue.is_none());
     assert!(runtime.running);
     assert!(runtime.input.is_cursor_locked());
 
     // Frame 4: Toggle Inventory via 'I'
     let ui_snd_before = runtime.audio.stats().ui_sounds_triggered;
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyDown { vk: EngineInput::VK_KEY_I });
+    runtime.window.push_synthetic_event(WindowEvent::KeyDown {
+        vk: EngineInput::VK_KEY_I,
+    });
     runtime.step_frame().unwrap();
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyUp { vk: EngineInput::VK_KEY_I });
+    runtime.window.push_synthetic_event(WindowEvent::KeyUp {
+        vk: EngineInput::VK_KEY_I,
+    });
     assert!(runtime.inventory.open);
     assert!(!runtime.input.is_cursor_locked());
     assert!(runtime.audio.stats().ui_sounds_triggered > ui_snd_before);
@@ -648,34 +777,50 @@ fn test_phase_c_inventory_pda_dialogue_and_audio_end_to_end() {
         .unwrap()
         .clone();
     let svd_pos = svd_item.grid_pos.unwrap();
-    let start_xy = inv_layout.grid_cell_center(svd_pos.0, svd_pos.1, svd_item.grid_size.0, svd_item.grid_size.1);
-    let drop_xy = inv_layout.slot_center(EquipmentSlot::PrimaryWeapon).unwrap();
+    let start_xy = inv_layout.grid_cell_center(
+        svd_pos.0,
+        svd_pos.1,
+        svd_item.grid_size.0,
+        svd_item.grid_size.1,
+    );
+    let drop_xy = inv_layout
+        .slot_center(EquipmentSlot::PrimaryWeapon)
+        .unwrap();
 
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseMove { x: start_xy[0], y: start_xy[1] });
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseDown { button: MouseButton::Left });
+    runtime.window.push_synthetic_event(WindowEvent::MouseMove {
+        x: start_xy[0],
+        y: start_xy[1],
+    });
+    runtime.window.push_synthetic_event(WindowEvent::MouseDown {
+        button: MouseButton::Left,
+    });
     runtime.step_frame().unwrap();
     assert!(runtime.inventory.drag.is_some());
 
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseMove { x: drop_xy[0], y: drop_xy[1] });
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseUp { button: MouseButton::Left });
+    runtime.window.push_synthetic_event(WindowEvent::MouseMove {
+        x: drop_xy[0],
+        y: drop_xy[1],
+    });
+    runtime.window.push_synthetic_event(WindowEvent::MouseUp {
+        button: MouseButton::Left,
+    });
     runtime.step_frame().unwrap();
 
     // Verify wpn_svd equipped into PrimaryWeapon and synced to HudWeaponController without firing weapon
     assert_eq!(
-        runtime.inventory.item_in_slot(EquipmentSlot::PrimaryWeapon).unwrap().section,
+        runtime
+            .inventory
+            .item_in_slot(EquipmentSlot::PrimaryWeapon)
+            .unwrap()
+            .section,
         "wpn_svd"
     );
     assert_eq!(runtime.hud_weapon.slots[2].section, "wpn_svd");
     assert_eq!(runtime.hud_weapon.active_slot, 3);
-    assert_eq!(runtime.hud_weapon.shots_fired, 0, "dragging UI must never fire weapon");
+    assert_eq!(
+        runtime.hud_weapon.shots_fired, 0,
+        "dragging UI must never fire weapon"
+    );
 
     // Right-click medkit in 2D grid -> heals player & decrements remaining_uses (3 -> 2)
     let med_item = runtime
@@ -690,37 +835,59 @@ fn test_phase_c_inventory_pda_dialogue_and_audio_end_to_end() {
     let hp_before = runtime.hud.health;
     let item_snd_before = runtime.audio.stats().item_sounds_triggered;
 
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseMove { x: med_xy[0], y: med_xy[1] });
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseDown { button: MouseButton::Right });
+    runtime.window.push_synthetic_event(WindowEvent::MouseMove {
+        x: med_xy[0],
+        y: med_xy[1],
+    });
+    runtime.window.push_synthetic_event(WindowEvent::MouseDown {
+        button: MouseButton::Right,
+    });
     runtime.step_frame().unwrap();
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseUp { button: MouseButton::Right });
+    runtime.window.push_synthetic_event(WindowEvent::MouseUp {
+        button: MouseButton::Right,
+    });
 
     assert!(runtime.hud.health > hp_before + 0.35);
-    assert_eq!(runtime.inventory.item(med_item.uid).unwrap().remaining_uses, Some(2));
+    assert_eq!(
+        runtime.inventory.item(med_item.uid).unwrap().remaining_uses,
+        Some(2)
+    );
     assert!(runtime.audio.stats().item_sounds_triggered > item_snd_before);
 
     // Frame: Press 'P' -> seamlessly closes Inventory and opens PDA screen
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyDown { vk: EngineInput::VK_KEY_P });
+    runtime.window.push_synthetic_event(WindowEvent::KeyDown {
+        vk: EngineInput::VK_KEY_P,
+    });
     runtime.step_frame().unwrap();
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::KeyUp { vk: EngineInput::VK_KEY_P });
+    runtime.window.push_synthetic_event(WindowEvent::KeyUp {
+        vk: EngineInput::VK_KEY_P,
+    });
     assert!(runtime.pda.open);
     assert!(!runtime.inventory.open);
 
     // Verify PDA map projection includes local player, co-op peer Falcon, Trader Sidorovich, and Story Quests
     assert!(runtime.pda.world_maps.is_some());
-    assert!(runtime.pda.blips.iter().any(|b| b.kind == MapBlipKind::Player));
-    assert!(runtime.pda.blips.iter().any(|b| b.kind == MapBlipKind::CoopPeer && b.label == "Falcon"));
-    assert!(runtime.pda.blips.iter().any(|b| b.kind == MapBlipKind::Trader));
+    assert!(
+        runtime
+            .pda
+            .blips
+            .iter()
+            .any(|b| b.kind == MapBlipKind::Player)
+    );
+    assert!(
+        runtime
+            .pda
+            .blips
+            .iter()
+            .any(|b| b.kind == MapBlipKind::CoopPeer && b.label == "Falcon")
+    );
+    assert!(
+        runtime
+            .pda
+            .blips
+            .iter()
+            .any(|b| b.kind == MapBlipKind::Trader)
+    );
     assert_eq!(runtime.pda.quests.len(), 2);
 
     // Click second quest row in PDA sidebar -> activates `q_nimble`
@@ -730,17 +897,20 @@ fn test_phase_c_inventory_pda_dialogue_and_audio_end_to_end() {
         x: q1_rect[0] + 12.0,
         y: q1_rect[1] + 10.0,
     });
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseDown { button: MouseButton::Left });
+    runtime.window.push_synthetic_event(WindowEvent::MouseDown {
+        button: MouseButton::Left,
+    });
     runtime.step_frame().unwrap();
-    runtime
-        .window
-        .push_synthetic_event(WindowEvent::MouseUp { button: MouseButton::Left });
+    runtime.window.push_synthetic_event(WindowEvent::MouseUp {
+        button: MouseButton::Left,
+    });
     assert_eq!(
-        runtime.alife.as_ref().unwrap().graph_and_quests.active_quest_id,
+        runtime
+            .alife
+            .as_ref()
+            .unwrap()
+            .graph_and_quests
+            .active_quest_id,
         "q_nimble"
     );
-
-
 }

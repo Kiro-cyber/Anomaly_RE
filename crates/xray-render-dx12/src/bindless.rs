@@ -4,11 +4,13 @@
 //! or buffer dynamically via `ResourceDescriptorHeap[index]` without CPU descriptor table rebinding.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 pub const INVALID_DESCRIPTOR_INDEX: u32 = u32::MAX;
 pub const MAX_BINDLESS_DESCRIPTORS: u32 = 1_000_000; // SM 6.6 Tier 2 / 3 limit
+/// Capacity actually allocated by `Dx12Renderer`; keep descriptor tables in sync.
+pub const RENDERER_BINDLESS_CAPACITY: u32 = 100_000;
 
 /// Strongly typed 32-bit descriptor index referencing a slot in the GPU descriptor heap
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -54,11 +56,12 @@ struct AllocatorState {
     allocated: HashSet<u32>,
 }
 
-
 /// Recover a descriptor allocator mutex after a worker panic. Allocator state remains
 /// structurally valid because each mutation is performed while holding its mutex.
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub struct BindlessIndexAllocator {
@@ -86,15 +89,19 @@ impl BindlessIndexAllocator {
         } else {
             // Increment monotonically. Saturate at capacity instead of allowing
             // AtomicU32 wraparound to make an exhausted allocator hand out old slots.
-            let idx = self.next_index.fetch_update(
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-                |current| (current < self.capacity).then_some(current + 1),
-            ).ok()?;
+            let idx = self
+                .next_index
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                    (current < self.capacity).then_some(current + 1)
+                })
+                .ok()?;
             idx
         };
         let inserted = state.allocated.insert(idx);
-        debug_assert!(inserted, "bindless free list contained an allocated descriptor");
+        debug_assert!(
+            inserted,
+            "bindless free list contained an allocated descriptor"
+        );
         Some(DescriptorIndex(idx))
     }
 
@@ -113,10 +120,13 @@ impl BindlessIndexAllocator {
                     .iter()
                     .position(|entry| entry.fence_value > fence_value)
                     .unwrap_or(deferred.len());
-                deferred.insert(insert_at, DeferredRelease {
-                    index: index.0,
-                    fence_value,
-                });
+                deferred.insert(
+                    insert_at,
+                    DeferredRelease {
+                        index: index.0,
+                        fence_value,
+                    },
+                );
             }
         }
     }
@@ -179,7 +189,6 @@ impl Default for BindlessIndexAllocator {
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn poisoned_allocator_mutexes_are_recovered() {

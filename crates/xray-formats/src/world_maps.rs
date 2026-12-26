@@ -12,8 +12,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use xray_core::ltx_loader::OwnedLtxDocument;
 use xray_core::LtxDocument;
+use xray_core::ltx_loader::OwnedLtxDocument;
 
 use crate::chunk::FormatError;
 use crate::thm::texture_stem_to_dds_vpath;
@@ -77,7 +77,10 @@ fn parse_f32_3(s: &str) -> Option<[f32; 3]> {
         parts[1].parse::<f32>().ok()?,
         parts[2].parse::<f32>().ok()?,
     ];
-    values.iter().all(|value| value.is_finite()).then_some(values)
+    values
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(values)
 }
 
 fn parse_f32_4(s: &str) -> Option<[f32; 4]> {
@@ -91,21 +94,28 @@ fn parse_f32_4(s: &str) -> Option<[f32; 4]> {
         parts[2].parse::<f32>().ok()?,
         parts[3].parse::<f32>().ok()?,
     ];
-    values.iter().all(|value| value.is_finite()).then_some(values)
+    values
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(values)
 }
 
 /// Parse `r, g, b[, a]` integer color matching `CInifile::r_color`: omitted 4th component defaults to `255`.
 pub fn parse_ltx_color_argb(s: &str) -> Option<u32> {
-    let mut it = s
-        .split(',')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .filter_map(|p| p.parse::<i32>().ok());
-    let r = it.next()?.clamp(0, 255) as u8;
-    let g = it.next()?.clamp(0, 255) as u8;
-    let b = it.next()?.clamp(0, 255) as u8;
-    let a = it.next().unwrap_or(255).clamp(0, 255) as u8;
-    Some(color_argb(a, r, g, b))
+    let components: Vec<_> = s.split(',').map(str::trim).collect();
+    if !(components.len() == 3 || components.len() == 4) {
+        return None;
+    }
+    let mut values = [255i32; 4];
+    for (index, component) in components.iter().enumerate() {
+        values[index] = component.parse::<i32>().ok()?.clamp(0, 255);
+    }
+    Some(color_argb(
+        values[3] as u8,
+        values[0] as u8,
+        values[1] as u8,
+        values[2] as u8,
+    ))
 }
 
 /// Level ID mode stored in `[levelNN] id = ...` (`game_levels.ltx`).
@@ -230,7 +240,9 @@ impl GameLevelsConfig {
         let mut automatic: Vec<&str> = Vec::new();
 
         for entry in &self.levels {
-            if last_section_for_name.get(&entry.name.to_ascii_lowercase()) != Some(&entry.section.as_str()) {
+            if last_section_for_name.get(&entry.name.to_ascii_lowercase())
+                != Some(&entry.section.as_str())
+            {
                 continue;
             }
             match entry.id_spec {
@@ -373,10 +385,7 @@ impl WorldMapsConfig {
         };
 
         let mut level_maps = BTreeMap::new();
-        for (sect_name, is_mp) in [
-            ("level_maps_single", false),
-            ("level_maps_mp", true),
-        ] {
+        for (sect_name, is_mp) in [("level_maps_single", false), ("level_maps_mp", true)] {
             if !q.has_section(sect_name) {
                 continue;
             }
@@ -747,25 +756,56 @@ label_offset_y = -8.0
         assert_eq!(gar2.bound_rect, [-300.0, -300.0, 300.0, 300.0]);
 
         // World (0, 0) is dead center (0.5, 0.5) of [-400, -400, 400, 400]; north (+Z = +400) is v = 0.0!
-        assert_eq!(world.world_xz_to_level_uv("l01_escape", [0.0, 0.0]), Some([0.5, 0.5]));
-        assert_eq!(world.world_xz_to_level_uv("l01_escape", [-400.0, 400.0]), Some([0.0, 0.0]));
-        assert_eq!(world.level_uv_to_world_xz("l01_escape", [0.25, 0.75]), Some([-200.0, -200.0]));
+        assert_eq!(
+            world.world_xz_to_level_uv("l01_escape", [0.0, 0.0]),
+            Some([0.5, 0.5])
+        );
+        assert_eq!(
+            world.world_xz_to_level_uv("l01_escape", [-400.0, 400.0]),
+            Some([0.0, 0.0])
+        );
+        assert_eq!(
+            world.level_uv_to_world_xz("l01_escape", [0.25, 0.75]),
+            Some([-200.0, -200.0])
+        );
 
         // Global map placement: (0.5, 0.5) of global_rect [200,1400,400,1600] -> (300, 1500) on 1024x2048
-        let guv = world.world_xz_to_global_uv("l01_escape", [0.0, 0.0]).unwrap();
+        let guv = world
+            .world_xz_to_global_uv("l01_escape", [0.0, 0.0])
+            .unwrap();
         assert!((guv[0] - 300.0 / 1024.0).abs() < 1e-6);
         assert!((guv[1] - 1500.0 / 2048.0).abs() < 1e-6);
 
-        let gpx = world.world_xz_to_global_px("l01_escape", [0.0, 0.0], 2.0, 0.75).unwrap();
+        let gpx = world
+            .world_xz_to_global_px("l01_escape", [0.0, 0.0], 2.0, 0.75)
+            .unwrap();
         assert!((gpx[0] - 300.0 * 0.75 * 2.0).abs() < 1e-5);
         assert!((gpx[1] - 1500.0 * 2.0).abs() < 1e-5);
     }
 }
 
-
 #[cfg(test)]
 mod finite_vector_parser_tests {
     use super::*;
+
+    #[test]
+    fn ltx_color_parser_rejects_malformed_components_without_shifting_channels() {
+        assert_eq!(
+            parse_ltx_color_argb("210, 220, 230"),
+            Some(color_argb(255, 210, 220, 230))
+        );
+        assert_eq!(
+            parse_ltx_color_argb("210, 220, 230, 128"),
+            Some(color_argb(128, 210, 220, 230))
+        );
+        assert_eq!(
+            parse_ltx_color_argb("-1, 256, 12, 300"),
+            Some(color_argb(255, 0, 255, 12))
+        );
+        for malformed in ["210,,230", "210, bad, 230", "210,220,230,", "1,2,3,4,5"] {
+            assert_eq!(parse_ltx_color_argb(malformed), None, "{malformed}");
+        }
+    }
 
     #[test]
     fn rejects_non_finite_malformed_and_wrong_length_vectors() {

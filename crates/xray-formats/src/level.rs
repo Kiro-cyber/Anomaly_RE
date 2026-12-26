@@ -4,13 +4,13 @@
 //! `src/Layers/xrRenderPC_R4/r4_loader.cpp`, `src/Layers/xrRender/r__sector.cpp`,
 //! `src/Layers/xrRender/FVisual.cpp`, and `src/Layers/xrRender/Light_DB.cpp`.
 
-use crate::cform::{ray_triangle_test, triangle_aabb_overlap, CformBvh};
+use crate::cform::{CformBvh, ray_triangle_test, triangle_aabb_overlap};
 use crate::chunk::{ByteCursor, ChunkReader, FormatError};
-use crate::hom::{viewport_matrix_01, ClipFrustum, OccRasterizer};
+use crate::hom::{ClipFrustum, OccRasterizer, viewport_matrix_01};
 use crate::lanims::LightAnimItem;
 use crate::ogf::{
-    compute_screen_lod_thresholds, matrix_mul_44, OgfModel, OgfSlideWindows, ScreenLodConfig,
-    ScreenLodThresholds, SlideWindow, StaticVertex, XRayMatrix,
+    OgfModel, OgfSlideWindows, ScreenLodConfig, ScreenLodThresholds, SlideWindow, StaticVertex,
+    XRayMatrix, compute_screen_lod_thresholds, matrix_mul_44,
 };
 use crate::weather::DEFAULT_VIEWPORT_NEAR;
 use xray_core::ltx_loader::OwnedLtxDocument;
@@ -27,7 +27,6 @@ fn read_level_count(
     }
     Ok(count)
 }
-
 
 /// D3D9 `D3DLIGHTTYPE` constants used in `fsL_LIGHT_DYNAMIC` (`LevelLight::light_type`).
 pub mod d3d_light_type {
@@ -145,7 +144,9 @@ impl VertexElement9 {
             FLOAT3 => Ok(12),
             FLOAT4 => Ok(16),
             UNUSED => Ok(0),
-            _ => Err(FormatError::InvalidValue("unknown D3DDECLTYPE in vertex declarator")),
+            _ => Err(FormatError::InvalidValue(
+                "unknown D3DDECLTYPE in vertex declarator",
+            )),
         }
     }
 }
@@ -176,14 +177,19 @@ impl VertexDeclarator {
             }
             if elem.stream == 0 {
                 let sz = VertexElement9::type_byte_size(elem.decl_type)?;
-                let end = (elem.offset as usize)
-                    .checked_add(sz)
-                    .ok_or(FormatError::InvalidValue("D3DVERTEXELEMENT9 offset overflow"))?;
+                let end =
+                    (elem.offset as usize)
+                        .checked_add(sz)
+                        .ok_or(FormatError::InvalidValue(
+                            "D3DVERTEXELEMENT9 offset overflow",
+                        ))?;
                 stride = stride.max(end);
             }
             elements.push(elem);
             if elements.len() > 64 {
-                return Err(FormatError::InvalidValue("vertex declarator exceeds 64 elements"));
+                return Err(FormatError::InvalidValue(
+                    "vertex declarator exceeds 64 elements",
+                ));
             }
         }
 
@@ -212,13 +218,18 @@ impl LevelVertexBuffer {
             .checked_add(count as usize)
             .ok_or(FormatError::InvalidValue("VB slice overflow"))?;
         if end > self.vertex_count as usize || self.declarator.stride == 0 {
-            return Err(FormatError::InvalidValue("VB slice exceeds vertex buffer bounds"));
+            return Err(FormatError::InvalidValue(
+                "VB slice exceeds vertex buffer bounds",
+            ));
         }
 
         let stride = self.declarator.stride;
-        let required_bytes = (self.vertex_count as usize)
-            .checked_mul(stride)
-            .ok_or(FormatError::InvalidValue("vertex buffer byte size overflow"))?;
+        let required_bytes =
+            (self.vertex_count as usize)
+                .checked_mul(stride)
+                .ok_or(FormatError::InvalidValue(
+                    "vertex buffer byte size overflow",
+                ))?;
         if required_bytes > self.raw_bytes.len() {
             return Err(FormatError::UnexpectedEof);
         }
@@ -231,7 +242,10 @@ impl LevelVertexBuffer {
             let finish = start
                 .checked_add(stride)
                 .ok_or(FormatError::InvalidValue("vertex buffer range overflow"))?;
-            let v_bytes = self.raw_bytes.get(start..finish).ok_or(FormatError::UnexpectedEof)?;
+            let v_bytes = self
+                .raw_bytes
+                .get(start..finish)
+                .ok_or(FormatError::UnexpectedEof)?;
             let mut vertex = StaticVertex {
                 position: [0.0; 3],
                 normal: [0.0, 1.0, 0.0],
@@ -265,7 +279,8 @@ impl LevelVertexBuffer {
                     }
                     (d3d_decl_usage::COLOR, 0) => {
                         if attr.len() >= 4 {
-                            vertex.diffuse = u32::from_le_bytes([attr[0], attr[1], attr[2], attr[3]]);
+                            vertex.diffuse =
+                                u32::from_le_bytes([attr[0], attr[1], attr[2], attr[3]]);
                         }
                     }
                     (d3d_decl_usage::TEXCOORD, 0) => {
@@ -301,7 +316,11 @@ impl LevelGeometry {
 
         let vb_bytes = reader.require_chunk(FSL_VB)?;
         let mut vc = ByteCursor::new(&vb_bytes);
-        let vb_count = read_level_count(&mut vc, 12, "vertex buffer count exceeds available data or sanity bound")?;
+        let vb_count = read_level_count(
+            &mut vc,
+            12,
+            "vertex buffer count exceeds available data or sanity bound",
+        )?;
         let mut vertex_buffers = Vec::with_capacity(vb_count);
         for _ in 0..vb_count {
             let declarator = VertexDeclarator::parse(&mut vc)?;
@@ -320,13 +339,15 @@ impl LevelGeometry {
         let mut index_buffers = Vec::new();
         if let Some(ib_bytes) = reader.open_chunk(FSL_IB)? {
             let mut ic = ByteCursor::new(&ib_bytes);
-            let ib_count = read_level_count(&mut ic, 4, "index buffer count exceeds available data or sanity bound")?;
+            let ib_count = read_level_count(
+                &mut ic,
+                4,
+                "index buffer count exceeds available data or sanity bound",
+            )?;
             index_buffers.reserve(ib_count);
             for _ in 0..ib_count {
                 let idx_count = ic.read_u32()? as usize;
-                let need = idx_count
-                    .checked_mul(2)
-                    .ok_or(FormatError::UnexpectedEof)?;
+                let need = idx_count.checked_mul(2).ok_or(FormatError::UnexpectedEof)?;
                 let raw = ic.read_bytes(need)?;
                 let mut indices = Vec::with_capacity(idx_count);
                 for pair in raw.as_chunks::<2>().0 {
@@ -339,7 +360,11 @@ impl LevelGeometry {
         let mut swis = Vec::new();
         if let Some(swi_bytes) = reader.open_chunk(FSL_SWIS)? {
             let mut sc = ByteCursor::new(&swi_bytes);
-            let item_count = read_level_count(&mut sc, 20, "slide-window group count exceeds available data or sanity bound")?;
+            let item_count = read_level_count(
+                &mut sc,
+                20,
+                "slide-window group count exceeds available data or sanity bound",
+            )?;
             swis.reserve(item_count);
             for _ in 0..item_count {
                 let reserved = [
@@ -348,10 +373,12 @@ impl LevelGeometry {
                     sc.read_u32()?,
                     sc.read_u32()?,
                 ];
-                let count = read_level_count(&mut sc, 8, "slide-window count exceeds available data or sanity bound")?;
-                let need = count
-                    .checked_mul(8)
-                    .ok_or(FormatError::UnexpectedEof)?;
+                let count = read_level_count(
+                    &mut sc,
+                    8,
+                    "slide-window count exceeds available data or sanity bound",
+                )?;
+                let need = count.checked_mul(8).ok_or(FormatError::UnexpectedEof)?;
                 let raw = sc.read_bytes(need)?;
                 let mut windows = Vec::with_capacity(count);
                 for rec in raw.as_chunks::<8>().0 {
@@ -382,7 +409,9 @@ impl LevelGeometry {
         let vb = self
             .vertex_buffers
             .get(vb_id as usize)
-            .ok_or(FormatError::InvalidValue("OGF_GCONTAINER vb_id out of range"))?;
+            .ok_or(FormatError::InvalidValue(
+                "OGF_GCONTAINER vb_id out of range",
+            ))?;
         vb.decode_static_vertices(vb_base, vb_count)
     }
 
@@ -395,12 +424,16 @@ impl LevelGeometry {
         let ib = self
             .index_buffers
             .get(ib_id as usize)
-            .ok_or(FormatError::InvalidValue("OGF_GCONTAINER ib_id out of range"))?;
+            .ok_or(FormatError::InvalidValue(
+                "OGF_GCONTAINER ib_id out of range",
+            ))?;
         let end = (ib_base as usize)
             .checked_add(ib_count as usize)
             .ok_or(FormatError::InvalidValue("IB slice overflow"))?;
         ib.get((ib_base as usize)..end)
-            .ok_or(FormatError::InvalidValue("OGF_GCONTAINER index slice out of bounds"))
+            .ok_or(FormatError::InvalidValue(
+                "OGF_GCONTAINER index slice out of bounds",
+            ))
     }
 }
 
@@ -536,15 +569,25 @@ impl LevelPortal {
     /// Sector facing `view_point` (`CPortal::getSectorFacing`), or `None` if plane degenerate.
     #[inline]
     pub fn sector_facing(&self, view_point: [f32; 3]) -> Option<u16> {
-        self.signed_distance(view_point)
-            .map(|sd| if sd > 0.0 { self.sector_front } else { self.sector_back })
+        self.signed_distance(view_point).map(|sd| {
+            if sd > 0.0 {
+                self.sector_front
+            } else {
+                self.sector_back
+            }
+        })
     }
 
     /// Sector behind the portal relative to `view_point` (`CPortal::getSectorBack`).
     #[inline]
     pub fn sector_behind(&self, view_point: [f32; 3]) -> Option<u16> {
-        self.signed_distance(view_point)
-            .map(|sd| if sd > 0.0 { self.sector_back } else { self.sector_front })
+        self.signed_distance(view_point).map(|sd| {
+            if sd > 0.0 {
+                self.sector_back
+            } else {
+                self.sector_front
+            }
+        })
     }
 
     /// Returns `true` if any triangle of this portal overlaps a camera-centered cube of half-extent
@@ -739,7 +782,11 @@ impl LevelGlow {
                     "level glow contains invalid floating-point values",
                 ));
             }
-            out.push(Self { position, radius, shader_id });
+            out.push(Self {
+                position,
+                radius,
+                shader_id,
+            });
         }
         Ok(out)
     }
@@ -876,8 +923,7 @@ impl LevelLight {
         }
         let inv = 1.0 / dist_sq.sqrt();
         let dir = self.normalized_direction();
-        let cos_alpha =
-            (to_pt[0] * dir[0] + to_pt[1] * dir[1] + to_pt[2] * dir[2]) * inv;
+        let cos_alpha = (to_pt[0] * dir[0] + to_pt[1] * dir[1] + to_pt[2] * dir[2]) * inv;
         let [cos_inner, cos_outer] = self.spot_cos_half_angles();
         if cos_alpha <= cos_outer {
             0.0
@@ -1005,7 +1051,9 @@ impl BuildLights {
                 energy: c.read_f32()?,
                 tri: [c.read_f32_3()?, c.read_f32_3()?, c.read_f32_3()?],
             };
-            let numeric = record.diffuse.iter()
+            let numeric = record
+                .diffuse
+                .iter()
                 .chain(record.position.iter())
                 .chain(record.direction.iter())
                 .chain(record.attenuation.iter())
@@ -1104,7 +1152,9 @@ impl TorchLightConfig {
         prefer_r2: bool,
     ) -> Result<Self, FormatError> {
         if !doc.sections.contains_key(section) {
-            return Err(FormatError::InvalidValue("missing torch definition LTX section"));
+            return Err(FormatError::InvalidValue(
+                "missing torch definition LTX section",
+            ));
         }
         let color_key = if prefer_r2 && doc.read_str(section, "color_r2").is_some() {
             "color_r2"
@@ -1127,6 +1177,21 @@ impl TorchLightConfig {
             "omni_range"
         };
         let def = Self::default();
+        let strict_f32 = |key: &str, default: f32| -> Result<f32, FormatError> {
+            let Some(raw) = doc.read_str(section, key) else {
+                return Ok(default);
+            };
+            let value = raw.trim().parse::<f32>().map_err(|_| {
+                FormatError::InvalidValue("torch light configuration contains a non-finite value")
+            })?;
+            if value.is_finite() {
+                Ok(value)
+            } else {
+                Err(FormatError::InvalidValue(
+                    "torch light configuration contains a non-finite value",
+                ))
+            }
+        };
         let config = Self {
             section: section.to_string(),
             light_type: doc.read_i32(section, "type", def.light_type as i32).max(0) as u32,
@@ -1134,10 +1199,10 @@ impl TorchLightConfig {
                 .read_i32(section, "omni_type", def.omni_type as i32)
                 .max(0) as u32,
             color: parse_ltx_fcolor(doc.read_str(section, color_key), def.color),
-            range: doc.read_f32(section, range_key, def.range),
+            range: strict_f32(range_key, def.range)?,
             omni_color: parse_ltx_fcolor(doc.read_str(section, omni_color_key), def.omni_color),
-            omni_range: doc.read_f32(section, omni_range_key, def.omni_range),
-            spot_angle_deg: doc.read_f32(section, "spot_angle", def.spot_angle_deg),
+            omni_range: strict_f32(omni_range_key, def.omni_range)?,
+            spot_angle_deg: strict_f32("spot_angle", def.spot_angle_deg)?,
             spot_texture: doc
                 .read_str(section, "spot_texture")
                 .map(str::trim)
@@ -1158,11 +1223,11 @@ impl TorchLightConfig {
                 .unwrap_or("")
                 .trim()
                 .to_string(),
-            glow_radius: doc.read_f32(section, "glow_radius", def.glow_radius),
+            glow_radius: strict_f32("glow_radius", def.glow_radius)?,
             volumetric: doc.read_bool(section, "volumetric", false),
-            volumetric_quality: doc.read_f32(section, "volumetric_quality", 1.0),
-            volumetric_intensity: doc.read_f32(section, "volumetric_intensity", 1.0),
-            volumetric_distance: doc.read_f32(section, "volumetric_distance", 1.0),
+            volumetric_quality: strict_f32("volumetric_quality", 1.0)?,
+            volumetric_intensity: strict_f32("volumetric_intensity", 1.0)?,
+            volumetric_distance: strict_f32("volumetric_distance", 1.0)?,
         };
         let numeric = [
             config.range,
@@ -1174,7 +1239,11 @@ impl TorchLightConfig {
             config.volumetric_distance,
         ];
         if numeric.iter().any(|value| !value.is_finite())
-            || config.color.iter().chain(config.omni_color.iter()).any(|value| !value.is_finite())
+            || config
+                .color
+                .iter()
+                .chain(config.omni_color.iter())
+                .any(|value| !value.is_finite())
         {
             return Err(FormatError::InvalidValue(
                 "torch light configuration contains a non-finite value",
@@ -1241,14 +1310,18 @@ impl ResolvedLevelMesh {
         let start = window.offset as usize;
         let len = (window.num_tris as usize)
             .checked_mul(3)
-            .ok_or(FormatError::InvalidValue("SWI window triangle count overflow"))?;
+            .ok_or(FormatError::InvalidValue(
+                "SWI window triangle count overflow",
+            ))?;
         let end = start
             .checked_add(len)
             .ok_or(FormatError::InvalidValue("SWI window index overflow"))?;
         let indices = self
             .indices
             .get(start..end)
-            .ok_or(FormatError::InvalidValue("SWI window index slice out of bounds"))?
+            .ok_or(FormatError::InvalidValue(
+                "SWI window index slice out of bounds",
+            ))?
             .to_vec();
         let max_ref = indices.iter().copied().max().map(usize::from).unwrap_or(0);
         let vert_count = (window.num_verts as usize).min(self.vertices.len());
@@ -1296,7 +1369,11 @@ impl LevelData {
         let shaders = match reader.open_chunk(FSL_SHADERS)? {
             Some(bytes) => {
                 let mut sc = ByteCursor::new(&bytes);
-                let count = read_level_count(&mut sc, 1, "level shader count exceeds available data or sanity bound")?;
+                let count = read_level_count(
+                    &mut sc,
+                    1,
+                    "level shader count exceeds available data or sanity bound",
+                )?;
                 let mut out = Vec::with_capacity(count);
                 for _ in 0..count {
                     out.push(LevelShaderRef::parse(sc.read_zstring()?));
@@ -1338,7 +1415,11 @@ impl LevelData {
                             "level portal vertex count exceeds 6",
                         ));
                     }
-                    if verts[..count].iter().flatten().any(|value| !value.is_finite()) {
+                    if verts[..count]
+                        .iter()
+                        .flatten()
+                        .any(|value| !value.is_finite())
+                    {
                         return Err(FormatError::InvalidValue(
                             "level portal contains a non-finite vertex",
                         ));
@@ -1414,7 +1495,8 @@ impl LevelData {
                     let attenuation = [lc.read_f32()?, lc.read_f32()?, lc.read_f32()?];
                     let theta = lc.read_f32()?;
                     let phi = lc.read_f32()?;
-                    let numeric = diffuse.iter()
+                    let numeric = diffuse
+                        .iter()
                         .chain(specular.iter())
                         .chain(ambient.iter())
                         .chain(position.iter())
@@ -1727,45 +1809,72 @@ impl LevelData {
                     continue;
                 };
 
-                let child_scissor = if (options.flags & portal_traversal_flags::VQ_SCISSOR) != 0
-                    && !is_dual
-                {
-                    let mut bb = PortalScissorRect::INVALID;
-                    let mut depth = f32::MAX;
-                    let mut bad_w = false;
-                    for &v in &clipped {
-                        let tw = v[0] * xform_01[0][3]
-                            + v[1] * xform_01[1][3]
-                            + v[2] * xform_01[2][3]
-                            + xform_01[3][3];
-                        if tw <= 1e-6 || !tw.is_finite() {
-                            bad_w = true;
-                            break;
+                let child_scissor =
+                    if (options.flags & portal_traversal_flags::VQ_SCISSOR) != 0 && !is_dual {
+                        let mut bb = PortalScissorRect::INVALID;
+                        let mut depth = f32::MAX;
+                        let mut bad_w = false;
+                        for &v in &clipped {
+                            let tw = v[0] * xform_01[0][3]
+                                + v[1] * xform_01[1][3]
+                                + v[2] * xform_01[2][3]
+                                + xform_01[3][3];
+                            if tw <= 1e-6 || !tw.is_finite() {
+                                bad_w = true;
+                                break;
+                            }
+                            let iw = 1.0 / tw;
+                            let tx = (v[0] * xform_01[0][0]
+                                + v[1] * xform_01[1][0]
+                                + v[2] * xform_01[2][0]
+                                + xform_01[3][0])
+                                * iw;
+                            let ty = (v[0] * xform_01[0][1]
+                                + v[1] * xform_01[1][1]
+                                + v[2] * xform_01[2][1]
+                                + xform_01[3][1])
+                                * iw;
+                            let tz = (v[0] * xform_01[0][2]
+                                + v[1] * xform_01[1][2]
+                                + v[2] * xform_01[2][2]
+                                + xform_01[3][2])
+                                * iw;
+                            bb.min_x = bb.min_x.min(tx);
+                            bb.max_x = bb.max_x.max(tx);
+                            bb.min_y = bb.min_y.min(ty);
+                            bb.max_y = bb.max_y.max(ty);
+                            depth = depth.min(tz);
                         }
-                        let iw = 1.0 / tw;
-                        let tx = (v[0] * xform_01[0][0]
-                            + v[1] * xform_01[1][0]
-                            + v[2] * xform_01[2][0]
-                            + xform_01[3][0])
-                            * iw;
-                        let ty = (v[0] * xform_01[0][1]
-                            + v[1] * xform_01[1][1]
-                            + v[2] * xform_01[2][1]
-                            + xform_01[3][1])
-                            * iw;
-                        let tz = (v[0] * xform_01[0][2]
-                            + v[1] * xform_01[1][2]
-                            + v[2] * xform_01[2][2]
-                            + xform_01[3][2])
-                            * iw;
-                        bb.min_x = bb.min_x.min(tx);
-                        bb.max_x = bb.max_x.max(tx);
-                        bb.min_y = bb.min_y.min(ty);
-                        bb.max_y = bb.max_y.max(ty);
-                        depth = depth.min(tz);
-                    }
 
-                    if bad_w || depth < 1e-5 {
+                        if bad_w || depth < 1e-5 {
+                            if (options.flags & portal_traversal_flags::VQ_HOM) != 0
+                                && let Some(occ) = hom
+                                && !occ.test_poly(&clipped, full_transform)
+                            {
+                                continue;
+                            }
+                            scissor
+                        } else {
+                            bb.depth = depth;
+                            let inter = scissor.intersect(&bb);
+                            if !inter.is_non_empty() {
+                                continue;
+                            }
+                            if (options.flags & portal_traversal_flags::VQ_HOM) != 0
+                                && let Some(occ) = hom
+                                && !occ.test_rect(
+                                    inter.min_x,
+                                    inter.min_y,
+                                    inter.max_x,
+                                    inter.max_y,
+                                    depth,
+                                )
+                            {
+                                continue;
+                            }
+                            inter
+                        }
+                    } else {
                         if (options.flags & portal_traversal_flags::VQ_HOM) != 0
                             && let Some(occ) = hom
                             && !occ.test_poly(&clipped, full_transform)
@@ -1773,35 +1882,7 @@ impl LevelData {
                             continue;
                         }
                         scissor
-                    } else {
-                        bb.depth = depth;
-                        let inter = scissor.intersect(&bb);
-                        if !inter.is_non_empty() {
-                            continue;
-                        }
-                        if (options.flags & portal_traversal_flags::VQ_HOM) != 0
-                            && let Some(occ) = hom
-                            && !occ.test_rect(
-                                inter.min_x,
-                                inter.min_y,
-                                inter.max_x,
-                                inter.max_y,
-                                depth,
-                            )
-                        {
-                            continue;
-                        }
-                        inter
-                    }
-                } else {
-                    if (options.flags & portal_traversal_flags::VQ_HOM) != 0
-                        && let Some(occ) = hom
-                        && !occ.test_poly(&clipped, full_transform)
-                    {
-                        continue;
-                    }
-                    scissor
-                };
+                    };
 
                 let Some(child_frustum) =
                     ClipFrustum::from_portal(&clipped, camera_pos, full_transform)
@@ -1882,7 +1963,9 @@ impl LevelData {
 
         if let Some(gc) = visual.gcontainer {
             let vertices = geom.slice_vertices(gc.vb_id, gc.vb_base, gc.vb_count)?;
-            let indices = geom.slice_indices(gc.ib_id, gc.ib_base, gc.ib_count)?.to_vec();
+            let indices = geom
+                .slice_indices(gc.ib_id, gc.ib_base, gc.ib_count)?
+                .to_vec();
             return Ok(ResolvedLevelMesh {
                 shader,
                 vertices,
@@ -1932,7 +2015,9 @@ impl LevelData {
         };
         let shader = self.visual_shader(visual).cloned();
         let vertices = geomx.slice_vertices(gc.vb_id, gc.vb_base, gc.vb_count)?;
-        let indices = geomx.slice_indices(gc.ib_id, gc.ib_base, gc.ib_count)?.to_vec();
+        let indices = geomx
+            .slice_indices(gc.ib_id, gc.ib_base, gc.ib_count)?
+            .to_vec();
         Ok(Some(ResolvedLevelMesh {
             shader,
             vertices,
@@ -1966,11 +2051,22 @@ impl LevelData {
                 .checked_add(sw.offset)
                 .ok_or(FormatError::InvalidValue("SWI ib_base overflow"))?;
             let indices = geom
-                .slice_indices(gc.ib_id, ib_start, u32::from(sw.num_tris).checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
+                .slice_indices(
+                    gc.ib_id,
+                    ib_start,
+                    u32::from(sw.num_tris)
+                        .checked_mul(3)
+                        .ok_or(FormatError::InvalidValue(
+                            "SWI triangle index count overflow",
+                        ))?,
+                )?
                 .to_vec();
             let all_verts = geom.slice_vertices(gc.vb_id, gc.vb_base, gc.vb_count)?;
             let max_ref = indices.iter().copied().max().map(usize::from).unwrap_or(0);
-            let vertices = if sw.num_verts > 0 && max_ref < (sw.num_verts as usize) && (sw.num_verts as usize) <= all_verts.len() {
+            let vertices = if sw.num_verts > 0
+                && max_ref < (sw.num_verts as usize)
+                && (sw.num_verts as usize) <= all_verts.len()
+            {
                 all_verts[..sw.num_verts as usize].to_vec()
             } else {
                 all_verts
@@ -1989,8 +2085,16 @@ impl LevelData {
                     .base
                     .checked_add(sw.offset)
                     .ok_or(FormatError::InvalidValue("SWI icontainer base overflow"))?;
-                geom.slice_indices(ic.id, ib_start, u32::from(sw.num_tris).checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
-                    .to_vec()
+                geom.slice_indices(
+                    ic.id,
+                    ib_start,
+                    u32::from(sw.num_tris)
+                        .checked_mul(3)
+                        .ok_or(FormatError::InvalidValue(
+                            "SWI triangle index count overflow",
+                        ))?,
+                )?
+                .to_vec()
             } else {
                 visual.progressive_indices(lod, &geom.swis).to_vec()
             };
@@ -2001,7 +2105,8 @@ impl LevelData {
             });
         }
 
-        self.resolve_visual_mesh(visual_index, geom)?.slice_window(sw)
+        self.resolve_visual_mesh(visual_index, geom)?
+            .slice_window(sw)
     }
 
     /// Resolve `OGF_FASTPATH` Z-prepass / directional shadow mesh at progressive `lod` (`0.0..=1.0`),
@@ -2032,11 +2137,22 @@ impl LevelData {
             .checked_add(sw.offset)
             .ok_or(FormatError::InvalidValue("fastpath SWI ib_base overflow"))?;
         let indices = geomx
-            .slice_indices(gc.ib_id, ib_start, u32::from(sw.num_tris).checked_mul(3).ok_or(FormatError::InvalidValue("SWI triangle index count overflow"))?)?
+            .slice_indices(
+                gc.ib_id,
+                ib_start,
+                u32::from(sw.num_tris)
+                    .checked_mul(3)
+                    .ok_or(FormatError::InvalidValue(
+                        "SWI triangle index count overflow",
+                    ))?,
+            )?
             .to_vec();
         let all_verts = geomx.slice_vertices(gc.vb_id, gc.vb_base, gc.vb_count)?;
         let max_ref = indices.iter().copied().max().map(usize::from).unwrap_or(0);
-        let vertices = if sw.num_verts > 0 && max_ref < (sw.num_verts as usize) && (sw.num_verts as usize) <= all_verts.len() {
+        let vertices = if sw.num_verts > 0
+            && max_ref < (sw.num_verts as usize)
+            && (sw.num_verts as usize) <= all_verts.len()
+        {
             all_verts[..sw.num_verts as usize].to_vec()
         } else {
             all_verts
@@ -2091,10 +2207,16 @@ fn decode_vec3_attr(decl_type: u8, attr: &[u8]) -> Result<[f32; 3], FormatError>
             f32::from(c.read_i16()?),
             f32::from(c.read_i16()?),
         ],
-        _ => return Err(FormatError::InvalidValue("unsupported POSITION D3DDECLTYPE")),
+        _ => {
+            return Err(FormatError::InvalidValue(
+                "unsupported POSITION D3DDECLTYPE",
+            ));
+        }
     };
     if value.iter().any(|component| !component.is_finite()) {
-        return Err(FormatError::InvalidValue("level vertex position contains a non-finite value"));
+        return Err(FormatError::InvalidValue(
+            "level vertex position contains a non-finite value",
+        ));
     }
     Ok(value)
 }
@@ -2124,7 +2246,9 @@ fn decode_normal_attr(decl_type: u8, attr: &[u8]) -> Result<[f32; 3], FormatErro
         _ => [0.0, 1.0, 0.0],
     };
     if value.iter().any(|component| !component.is_finite()) {
-        return Err(FormatError::InvalidValue("level vertex normal contains a non-finite value"));
+        return Err(FormatError::InvalidValue(
+            "level vertex normal contains a non-finite value",
+        ));
     }
     Ok(value)
 }
@@ -2150,7 +2274,9 @@ fn decode_uv_attr(decl_type: u8, attr: &[u8], short_scale: f32) -> Result<[f32; 
         _ => [0.0, 0.0],
     };
     if value.iter().any(|component| !component.is_finite()) {
-        return Err(FormatError::InvalidValue("level vertex UV contains a non-finite value"));
+        return Err(FormatError::InvalidValue(
+            "level vertex UV contains a non-finite value",
+        ));
     }
     Ok(value)
 }
@@ -2227,8 +2353,8 @@ mod tests {
     }
 
     use crate::chunk::ChunkWriter;
-    use crate::ogf::ogf_chunks::*;
     use crate::ogf::OgfVisualType;
+    use crate::ogf::ogf_chunks::*;
 
     fn write_decl_elem(out: &mut Vec<u8>, elem: VertexElement9) {
         out.extend_from_slice(&elem.stream.to_le_bytes());
@@ -2410,7 +2536,10 @@ mod tests {
         assert_eq!((level.xrlc_version, level.xrlc_quality), (14, 2));
         assert_eq!(level.shaders[0].raw, "");
         assert_eq!(level.shaders[1].shader, "levels\\crete_wall");
-        assert_eq!(level.shaders[1].textures, vec!["crete\\crete_wall_01", "lmap#1"]);
+        assert_eq!(
+            level.shaders[1].textures,
+            vec!["crete\\crete_wall_01", "lmap#1"]
+        );
         assert_eq!(level.portals[0].vertices.len(), 4);
         assert_eq!(level.sectors[0].portals, vec![0]);
         assert_eq!(level.sectors[0].root_visual_id, Some(0));
@@ -2575,8 +2704,8 @@ mod tests {
 
     #[test]
     fn test_level_glows_build_lights_torch_cfg_light_eval_and_sector_portal_culling() {
-        use level_chunks::*;
         use crate::weather::parse_ltx_str;
+        use level_chunks::*;
 
         // 1. fsL_GLOWS (2 glow entries = 36B) + 2 portals + 3 sectors + shaders
         let mut shd = Vec::new();
@@ -2585,7 +2714,10 @@ mod tests {
         shd.extend_from_slice(b"effects\\glow/glow\\glow_white\0");
 
         let mut glows_raw = Vec::new();
-        for (pos, r, sid) in [([1.0f32, 2.0, 3.0], 0.65f32, 1u16), ([8.0, 2.0, 0.0], 1.2, 1u16)] {
+        for (pos, r, sid) in [
+            ([1.0f32, 2.0, 3.0], 0.65f32, 1u16),
+            ([8.0, 2.0, 0.0], 1.2, 1u16),
+        ] {
             for f in pos {
                 glows_raw.extend_from_slice(&f.to_le_bytes());
             }
@@ -2634,7 +2766,10 @@ mod tests {
 
         assert_eq!(level.glows.len(), 2);
         assert_eq!(level.glows_raw_len, 36);
-        assert_eq!(level.glow_shader(&level.glows[0]).unwrap().shader, "effects\\glow");
+        assert_eq!(
+            level.glow_shader(&level.glows[0]).unwrap().shader,
+            "effects\\glow"
+        );
         assert_eq!(level.portals[0].opposite_sector(0), Some(1));
         assert_eq!(level.portals[0].sector_facing([1.0, 2.0, 2.0]), Some(1));
         let reachable = level.collect_reachable_sectors_within_sphere(0, [2.0, 2.0, 2.0], 10.0);
@@ -2669,7 +2804,8 @@ mod tests {
         let mut anim = LightAnimItem::new("flicker");
         anim.fps = 10.0;
         anim.resize(2);
-        anim.insert_key(0, crate::lanims::pack_argb(255, 255, 128, 0)).unwrap();
+        anim.insert_key(0, crate::lanims::pack_argb(255, 255, 128, 0))
+            .unwrap();
 
         let torch_doc = parse_ltx_str(
             r#"
@@ -2787,12 +2923,8 @@ volumetric_intensity = 0.25
             glows: Vec::new(),
             glows_raw_len: 0,
         };
-        let proj = crate::camera::matrix_build_projection(
-            std::f32::consts::FRAC_PI_2,
-            1.0,
-            0.2,
-            100.0,
-        );
+        let proj =
+            crate::camera::matrix_build_projection(std::f32::consts::FRAC_PI_2, 1.0, 0.2, 100.0);
         let cam_frustum = ClipFrustum::from_view_proj_dx(&proj, crate::hom::frustum_planes::ALL);
         let trav = p_level.traverse_portals(
             0,
@@ -2815,8 +2947,18 @@ volumetric_intensity = 0.25
 
         // HOM wall between z=5 and z=15 occludes portal 1 so sector 2 is culled.
         let hom_wall = crate::hom::HomMesh::from_raw_triangles(&[
-            ([-3.0, -3.0, 10.0], [-3.0, 3.0, 10.0], [3.0, 3.0, 10.0], 1u32),
-            ([-3.0, -3.0, 10.0], [3.0, 3.0, 10.0], [3.0, -3.0, 10.0], 1u32),
+            (
+                [-3.0, -3.0, 10.0],
+                [-3.0, 3.0, 10.0],
+                [3.0, 3.0, 10.0],
+                1u32,
+            ),
+            (
+                [-3.0, -3.0, 10.0],
+                [3.0, 3.0, 10.0],
+                [3.0, -3.0, 10.0],
+                1u32,
+            ),
         ]);
         let mut raster = OccRasterizer::new();
         raster.render_mesh(&hom_wall, &proj, [0.0, 0.0, 0.0]);
@@ -2847,7 +2989,6 @@ volumetric_intensity = 0.25
         assert!(trav_fade.fade_portals.iter().any(|f| f.alpha_u8 == 255));
     }
 }
-
 
 #[cfg(test)]
 mod level_light_numeric_validation_tests {
@@ -2893,11 +3034,10 @@ mod level_light_numeric_validation_tests {
     }
 }
 
-
 #[cfg(test)]
 mod level_vertex_numeric_validation_tests {
     use super::*;
-    use d3d_decl_type::{FLOAT16_2, FLOAT3};
+    use d3d_decl_type::{FLOAT3, FLOAT16_2};
 
     #[test]
     fn rejects_non_finite_level_vertex_positions_normals_and_uvs() {

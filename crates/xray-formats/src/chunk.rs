@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use xray_vfs::{compress_lzhuf, decompress_lzhuf, LzhufError, CFS_COMPRESS_MARK};
+use xray_vfs::{CFS_COMPRESS_MARK, LzhufError, compress_lzhuf, decompress_lzhuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormatError {
@@ -47,8 +47,7 @@ impl<'a> ChunkEntry<'a> {
     /// when `CFS_CompressMark` is set.
     pub fn decode(&self) -> Result<Cow<'a, [u8]>, FormatError> {
         if self.compressed {
-            let bytes =
-                decompress_lzhuf(self.payload).map_err(FormatError::DecompressionFailed)?;
+            let bytes = decompress_lzhuf(self.payload).map_err(FormatError::DecompressionFailed)?;
             Ok(Cow::Owned(bytes))
         } else {
             Ok(Cow::Borrowed(self.payload))
@@ -221,7 +220,10 @@ impl<'a> ByteCursor<'a> {
     }
 
     pub fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], FormatError> {
-        let end = self.pos.checked_add(len).ok_or(FormatError::UnexpectedEof)?;
+        let end = self
+            .pos
+            .checked_add(len)
+            .ok_or(FormatError::UnexpectedEof)?;
         if end > self.data.len() {
             return Err(FormatError::UnexpectedEof);
         }
@@ -354,8 +356,12 @@ impl ChunkWriter {
     pub fn try_write_chunk(&mut self, id: u32, payload: &[u8]) -> Result<(), FormatError> {
         let size = u32::try_from(payload.len())
             .map_err(|_| FormatError::InvalidValue("chunk payload exceeds u32 length"))?;
-        let additional = payload.len().checked_add(8).ok_or(FormatError::UnexpectedEof)?;
-        self.buf.try_reserve(additional)
+        let additional = payload
+            .len()
+            .checked_add(8)
+            .ok_or(FormatError::UnexpectedEof)?;
+        self.buf
+            .try_reserve(additional)
             .map_err(|_| FormatError::InvalidValue("chunk buffer allocation failed"))?;
         let clean_id = id & !CFS_COMPRESS_MARK;
         self.buf.extend_from_slice(&clean_id.to_le_bytes());
@@ -370,12 +376,20 @@ impl ChunkWriter {
     }
 
     /// Fallible compressed writer with a checked on-disk compressed length.
-    pub fn try_write_compressed_chunk(&mut self, id: u32, payload: &[u8]) -> Result<(), FormatError> {
+    pub fn try_write_compressed_chunk(
+        &mut self,
+        id: u32,
+        payload: &[u8],
+    ) -> Result<(), FormatError> {
         let compressed = compress_lzhuf(payload);
         let size = u32::try_from(compressed.len())
             .map_err(|_| FormatError::InvalidValue("compressed chunk exceeds u32 length"))?;
-        let additional = compressed.len().checked_add(8).ok_or(FormatError::UnexpectedEof)?;
-        self.buf.try_reserve(additional)
+        let additional = compressed
+            .len()
+            .checked_add(8)
+            .ok_or(FormatError::UnexpectedEof)?;
+        self.buf
+            .try_reserve(additional)
             .map_err(|_| FormatError::InvalidValue("compressed chunk buffer allocation failed"))?;
         let raw_id = (id & !CFS_COMPRESS_MARK) | CFS_COMPRESS_MARK;
         self.buf.extend_from_slice(&raw_id.to_le_bytes());
@@ -412,7 +426,10 @@ mod tests {
     fn test_chunk_writer_reader_and_compressed_chunks() {
         let mut w = ChunkWriter::new();
         w.write_chunk(1, b"plain_header\0");
-        w.write_compressed_chunk(7, b"repeated_chunk_data_repeated_chunk_data_repeated_chunk_data");
+        w.write_compressed_chunk(
+            7,
+            b"repeated_chunk_data_repeated_chunk_data_repeated_chunk_data",
+        );
         let raw = w.into_bytes();
 
         let reader = ChunkReader::new(&raw);
@@ -467,6 +484,9 @@ mod tests {
         assert_eq!(cur.read_line_string().unwrap(), "");
         assert_eq!(cur.read_line_string().unwrap(), "mark_lf");
         assert_eq!(cur.read_line_string().unwrap(), "tail_eof");
-        assert!(matches!(cur.read_line_string(), Err(FormatError::UnexpectedEof)));
+        assert!(matches!(
+            cur.read_line_string(),
+            Err(FormatError::UnexpectedEof)
+        ));
     }
 }

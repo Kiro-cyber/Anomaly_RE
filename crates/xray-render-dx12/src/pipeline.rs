@@ -6,15 +6,15 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
-use windows::core::Result as WinResult;
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12SerializeRootSignature, ID3D12Device, ID3D12PipelineState, ID3D12RootSignature,
-    D3D12_COMPUTE_PIPELINE_STATE_DESC, D3D12_GRAPHICS_PIPELINE_STATE_DESC,
-    D3D12_ROOT_CONSTANTS, D3D12_ROOT_PARAMETER, D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-    D3D12_ROOT_PARAMETER_TYPE_CBV, D3D12_ROOT_SIGNATURE_DESC,
-    D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
-    D3D12_SHADER_BYTECODE, D3D12_SHADER_VISIBILITY_ALL, D3D_ROOT_SIGNATURE_VERSION_1_0,
+    D3D_ROOT_SIGNATURE_VERSION_1_0, D3D12_COMPUTE_PIPELINE_STATE_DESC,
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC, D3D12_ROOT_CONSTANTS, D3D12_ROOT_PARAMETER,
+    D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, D3D12_ROOT_PARAMETER_TYPE_CBV,
+    D3D12_ROOT_SIGNATURE_DESC, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
+    D3D12_SHADER_BYTECODE, D3D12_SHADER_VISIBILITY_ALL, D3D12SerializeRootSignature, ID3D12Device,
+    ID3D12PipelineState, ID3D12RootSignature,
 };
+use windows::core::Result as WinResult;
 
 /// 32-bit root constant count matching PushDrawConstants (12 DWORDs / 48 bytes)
 pub const ROOT_CONSTANTS_DWORD_COUNT: u32 = 12;
@@ -49,7 +49,7 @@ impl Default for GraphicsPipelineKey {
             blend_enable: false,
             rtv_formats: [0; 8],
             rtv_count: 1,
-            dsv_format: 45, // DXGI_FORMAT_D32_FLOAT
+            dsv_format: 45,   // DXGI_FORMAT_D32_FLOAT
             topology_type: 3, // D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE
         }
     }
@@ -69,12 +69,13 @@ pub enum PipelineKey {
     Compute(ComputePipelineKey),
 }
 
-
 /// Recover the PSO cache after a worker panics while holding its lock.
 /// A poisoned cache is still structurally valid: entries are inserted only
 /// after successful PSO creation, so keep serving existing pipelines.
 fn lock_cache<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Manages creation and caching of Direct3D 12 Root Signatures and PSOs
@@ -145,12 +146,17 @@ impl PipelineManager {
                         err_b.GetBufferPointer() as *const u8,
                         err_b.GetBufferSize(),
                     );
-                    eprintln!("D3D12SerializeRootSignature error: {}", String::from_utf8_lossy(msg));
+                    eprintln!(
+                        "D3D12SerializeRootSignature error: {}",
+                        String::from_utf8_lossy(msg)
+                    );
                 }
                 return Err(e);
             }
 
-            let serialized = blob.ok_or_else(|| windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32)))?;
+            let serialized = blob.ok_or_else(|| {
+                windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32))
+            })?;
             let byte_slice = std::slice::from_raw_parts(
                 serialized.GetBufferPointer() as *const u8,
                 serialized.GetBufferSize(),
@@ -235,11 +241,11 @@ impl PipelineManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::Dx12DeviceContext;
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     use std::sync::Arc;
     use std::thread;
-    use crate::device::Dx12DeviceContext;
 
     fn calculate_hash<T: Hash>(t: &T) -> u64 {
         let mut s = DefaultHasher::new();
@@ -328,8 +334,14 @@ mod tests {
         assert_ne!(hash_base, calculate_hash(&key_topo));
 
         // Compute Key discrimination
-        let comp_base = ComputePipelineKey { cs_hash: 100, node_mask: 0 };
-        let comp_diff = ComputePipelineKey { cs_hash: 101, node_mask: 0 };
+        let comp_base = ComputePipelineKey {
+            cs_hash: 100,
+            node_mask: 0,
+        };
+        let comp_diff = ComputePipelineKey {
+            cs_hash: 101,
+            node_mask: 0,
+        };
         assert_ne!(comp_base, comp_diff);
         assert_ne!(calculate_hash(&comp_base), calculate_hash(&comp_diff));
     }

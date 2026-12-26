@@ -9,6 +9,5 @@ default = ["lua"]
 lua = ["dep:mlua"]
 
 [dependencies]
-xray-core = { path = "../xray-core" }
 xray-vfs = { path = "../xray-vfs" }
 mlua = { version = "0.11.6", optional = true, features = ["luajit", "vendored"] }

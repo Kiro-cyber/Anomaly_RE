@@ -12,7 +12,7 @@
 //!   - `REGISTRY_CHUNK_DATA` (`0x0009`): sequential ALife registries (`info_portions`, `character_relations`, `game_news`, `specific_characters`, `map_locations`, `game_tasks`, `actor_statistics`) plus optional mod trailing bytes.
 
 use crate::chunk::{ByteCursor, ChunkReader, ChunkWriter, FormatError};
-use crate::spawns::{AlifeObjectState, SpawnPacket, M_UPDATE};
+use crate::spawns::{AlifeObjectState, M_UPDATE, SpawnPacket};
 
 pub const SAVE_EXTENSION: &str = ".scop";
 pub const SAVE_MAGIC: u32 = u32::MAX;
@@ -40,12 +40,13 @@ impl GameDateTime {
     /// Pack into X-Ray's 64-bit millisecond counter (`ALife::_TIME_ID`, `generate_time_impl`).
     pub fn to_game_time_ms(&self) -> u64 {
         let years = self.year.max(1);
-        let extra_day_count: u64 =
-            if (years.is_multiple_of(400)) || (years.is_multiple_of(4) && !years.is_multiple_of(100)) {
-                1
-            } else {
-                0
-            };
+        let extra_day_count: u64 = if (years.is_multiple_of(400))
+            || (years.is_multiple_of(4) && !years.is_multiple_of(100))
+        {
+            1
+        } else {
+            0
+        };
         let years_minus_1 = u64::from(years - 1);
         // The public fields accept the full u32 year range. Keep malformed/extreme
         // timestamps deterministic instead of overflowing in debug or wrapping in release.
@@ -88,10 +89,18 @@ impl GameDateTime {
             result += 30;
         }
         result += u64::from(self.day.saturating_sub(1));
-        result = result.saturating_mul(24).saturating_add(u64::from(self.hour));
-        result = result.saturating_mul(60).saturating_add(u64::from(self.minute));
-        result = result.saturating_mul(60).saturating_add(u64::from(self.second));
-        result = result.saturating_mul(1000).saturating_add(u64::from(self.millisecond));
+        result = result
+            .saturating_mul(24)
+            .saturating_add(u64::from(self.hour));
+        result = result
+            .saturating_mul(60)
+            .saturating_add(u64::from(self.minute));
+        result = result
+            .saturating_mul(60)
+            .saturating_add(u64::from(self.second));
+        result = result
+            .saturating_mul(1000)
+            .saturating_add(u64::from(self.millisecond));
         result
     }
 
@@ -117,12 +126,13 @@ impl GameDateTime {
         let year = (400 * p0 + 100 * p1 + 4 * p2 + p3 + 1) as u32;
         time += 1;
 
-        let extra_day_count: u64 =
-            if (year.is_multiple_of(400)) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) {
-                1
-            } else {
-                0
-            };
+        let extra_day_count: u64 = if (year.is_multiple_of(400))
+            || (year.is_multiple_of(4) && !year.is_multiple_of(100))
+        {
+            1
+        } else {
+            0
+        };
 
         let mut month = 1u32;
         let month_lengths = [
@@ -189,7 +199,24 @@ impl GameDateTime {
             .and_then(|s| s.trim().parse::<u32>().ok())
             .ok_or(FormatError::InvalidValue("invalid start_date year"))?;
 
-        if year == 0 || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour >= 24 || minute >= 60 || second >= 60 {
+        let leap_year =
+            year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100));
+        let days_in_month = match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 if leap_year => 29,
+            2 => 28,
+            _ => 0,
+        };
+        if year == 0
+            || day == 0
+            || day > days_in_month
+            || hour >= 24
+            || minute >= 60
+            || second >= 60
+            || t_parts.next().is_some()
+            || d_parts.next().is_some()
+        {
             return Err(FormatError::InvalidValue("start date/time out of range"));
         }
 
@@ -246,8 +273,19 @@ pub fn decompress_scop(data: &[u8]) -> Result<(u32, Vec<u8>), FormatError> {
         .try_reserve_exact(uncompressed_size)
         .map_err(|_| FormatError::InvalidValue(".scop output buffer allocation failed"))?;
     inner.resize(uncompressed_size, 0);
-    let written = xray_vfs::decompress_lzo1x(payload, &mut inner)
-        .map_err(|_| FormatError::InvalidValue("LZO1X decompression failed for .scop savegame"))?;
+    let written = match xray_vfs::decompress_lzo1x(payload, &mut inner) {
+        Ok(written) => written,
+        Err(xray_vfs::LzoError::OutputOverrun) => {
+            return Err(FormatError::InvalidValue(
+                ".scop decompressed size does not match its header",
+            ));
+        }
+        Err(_) => {
+            return Err(FormatError::InvalidValue(
+                "LZO1X decompression failed for .scop savegame",
+            ));
+        }
+    };
     if written != uncompressed_size {
         return Err(FormatError::InvalidValue(
             ".scop decompressed size does not match its header",
@@ -348,9 +386,7 @@ impl Default for SaveSpawnHeader {
 impl SaveSpawnHeader {
     pub fn parse(data: &[u8]) -> Result<Self, FormatError> {
         let reader = ChunkReader::new(data);
-        let sub0 = reader
-            .open_chunk(0)?
-            .ok_or(FormatError::MissingChunk(0))?;
+        let sub0 = reader.open_chunk(0)?.ok_or(FormatError::MissingChunk(0))?;
         let mut cur = ByteCursor::new(&sub0);
         let spawn_name = cur.read_zstring()?;
         let guid_bytes = cur.read_bytes(16)?;
@@ -477,7 +513,10 @@ impl SaveObjectRecord {
     pub fn encode_list(objects: &[Self]) -> Result<Vec<u8>, FormatError> {
         let object_count = u32::try_from(objects.len())
             .map_err(|_| FormatError::InvalidValue("save object count exceeds u32"))?;
-        let capacity = objects.len().checked_mul(64).and_then(|n| n.checked_add(4))
+        let capacity = objects
+            .len()
+            .checked_mul(64)
+            .and_then(|n| n.checked_add(4))
             .ok_or(FormatError::InvalidValue("save object list size overflow"))?;
         let mut out = Vec::new();
         out.try_reserve_exact(capacity)
@@ -603,16 +642,18 @@ fn read_registry_count(
     label: &'static str,
 ) -> Result<usize, FormatError> {
     let count = cur.read_u32()? as usize;
-    if count > MAX_REGISTRY_ENTRIES
-        || count > cur.remaining() / min_record_bytes.max(1)
-    {
+    if count > MAX_REGISTRY_ENTRIES || count > cur.remaining() / min_record_bytes.max(1) {
         return Err(FormatError::InvalidValue(label));
     }
     Ok(count)
 }
 
 fn read_str_vec(cur: &mut ByteCursor<'_>) -> Result<Vec<String>, FormatError> {
-    let len = read_registry_count(cur, 1, "string list count exceeds available data or sanity bound")?;
+    let len = read_registry_count(
+        cur,
+        1,
+        "string list count exceeds available data or sanity bound",
+    )?;
     let mut out = Vec::with_capacity(len);
     for _ in 0..len {
         out.push(cur.read_zstring()?);
@@ -637,7 +678,11 @@ impl SaveRegistries {
         let mut cur = ByteCursor::new(data);
 
         // 1. m_info_portions
-        let info_count = read_registry_count(&mut cur, 6, "info portion count exceeds available data or sanity bound")?;
+        let info_count = read_registry_count(
+            &mut cur,
+            6,
+            "info portion count exceeds available data or sanity bound",
+        )?;
         let mut info_portions = Vec::with_capacity(info_count);
         for _ in 0..info_count {
             let id = cur.read_u16()?;
@@ -646,16 +691,28 @@ impl SaveRegistries {
         }
 
         // 2. m_character_relations
-        let rel_count = read_registry_count(&mut cur, 10, "character relation count exceeds available data or sanity bound")?;
+        let rel_count = read_registry_count(
+            &mut cur,
+            10,
+            "character relation count exceeds available data or sanity bound",
+        )?;
         let mut character_relations = Vec::with_capacity(rel_count);
         for _ in 0..rel_count {
             let id = cur.read_u16()?;
-            let p_len = read_registry_count(&mut cur, 6, "personal relation count exceeds available data or sanity bound")?;
+            let p_len = read_registry_count(
+                &mut cur,
+                6,
+                "personal relation count exceeds available data or sanity bound",
+            )?;
             let mut personal = Vec::with_capacity(p_len);
             for _ in 0..p_len {
                 personal.push((cur.read_u16()?, cur.read_i32()?));
             }
-            let c_len = read_registry_count(&mut cur, 8, "community relation count exceeds available data or sanity bound")?;
+            let c_len = read_registry_count(
+                &mut cur,
+                8,
+                "community relation count exceeds available data or sanity bound",
+            )?;
             let mut communities = Vec::with_capacity(c_len);
             for _ in 0..c_len {
                 communities.push((cur.read_i32()?, cur.read_i32()?));
@@ -670,11 +727,19 @@ impl SaveRegistries {
         }
 
         // 3. m_game_news
-        let news_owners = read_registry_count(&mut cur, 6, "game news owner count exceeds available data or sanity bound")?;
+        let news_owners = read_registry_count(
+            &mut cur,
+            6,
+            "game news owner count exceeds available data or sanity bound",
+        )?;
         let mut game_news = Vec::with_capacity(news_owners);
         for _ in 0..news_owners {
             let id = cur.read_u16()?;
-            let n_len = read_registry_count(&mut cur, 15, "game news entry count exceeds available data or sanity bound")?;
+            let n_len = read_registry_count(
+                &mut cur,
+                15,
+                "game news entry count exceeds available data or sanity bound",
+            )?;
             let mut items = Vec::with_capacity(n_len);
             for _ in 0..n_len {
                 let news_type = cur.read_u32()?;
@@ -694,18 +759,30 @@ impl SaveRegistries {
         }
 
         // 4. m_specific_characters
-        let sc_count = read_registry_count(&mut cur, 5, "specific character count exceeds available data or sanity bound")?;
+        let sc_count = read_registry_count(
+            &mut cur,
+            5,
+            "specific character count exceeds available data or sanity bound",
+        )?;
         let mut specific_characters = Vec::with_capacity(sc_count);
         for _ in 0..sc_count {
             specific_characters.push((cur.read_zstring()?, cur.read_i32()?));
         }
 
         // 5. m_map_locations
-        let map_owners = read_registry_count(&mut cur, 6, "map location owner count exceeds available data or sanity bound")?;
+        let map_owners = read_registry_count(
+            &mut cur,
+            6,
+            "map location owner count exceeds available data or sanity bound",
+        )?;
         let mut map_locations = Vec::with_capacity(map_owners);
         for _ in 0..map_owners {
             let id = cur.read_u16()?;
-            let l_len = read_registry_count(&mut cur, 10, "map location count exceeds available data or sanity bound")?;
+            let l_len = read_registry_count(
+                &mut cur,
+                10,
+                "map location count exceeds available data or sanity bound",
+            )?;
             let mut locs = Vec::with_capacity(l_len);
             for _ in 0..l_len {
                 let object_id = cur.read_u16()?;
@@ -727,11 +804,19 @@ impl SaveRegistries {
         }
 
         // 6. m_game_tasks
-        let task_owners = read_registry_count(&mut cur, 6, "game task owner count exceeds available data or sanity bound")?;
+        let task_owners = read_registry_count(
+            &mut cur,
+            6,
+            "game task owner count exceeds available data or sanity bound",
+        )?;
         let mut tasks_by_owner = Vec::with_capacity(task_owners);
         for _ in 0..task_owners {
             let id = cur.read_u16()?;
-            let t_len = read_registry_count(&mut cur, 68, "game task count exceeds available data or sanity bound")?;
+            let t_len = read_registry_count(
+                &mut cur,
+                68,
+                "game task count exceeds available data or sanity bound",
+            )?;
             let mut tasks = Vec::with_capacity(t_len);
             for _ in 0..t_len {
                 let task_id = cur.read_zstring()?;
@@ -777,14 +862,26 @@ impl SaveRegistries {
         let active_task_id = cur.read_zstring()?;
 
         // 7. m_actor_statistics
-        let stat_owners = read_registry_count(&mut cur, 6, "actor statistics owner count exceeds available data or sanity bound")?;
+        let stat_owners = read_registry_count(
+            &mut cur,
+            6,
+            "actor statistics owner count exceeds available data or sanity bound",
+        )?;
         let mut actor_statistics = Vec::with_capacity(stat_owners);
         for _ in 0..stat_owners {
             let id = cur.read_u16()?;
-            let sec_len = read_registry_count(&mut cur, 5, "actor statistics section count exceeds available data or sanity bound")?;
+            let sec_len = read_registry_count(
+                &mut cur,
+                5,
+                "actor statistics section count exceeds available data or sanity bound",
+            )?;
             let mut sections = Vec::with_capacity(sec_len);
             for _ in 0..sec_len {
-                let det_len = read_registry_count(&mut cur, if alife_version > 0x0002 { 10 } else { 9 }, "actor statistics detail count exceeds available data or sanity bound")?;
+                let det_len = read_registry_count(
+                    &mut cur,
+                    if alife_version > 0x0002 { 10 } else { 9 },
+                    "actor statistics detail count exceeds available data or sanity bound",
+                )?;
                 let mut details = Vec::with_capacity(det_len);
                 for _ in 0..det_len {
                     let key = cur.read_zstring()?;
@@ -987,7 +1084,9 @@ impl SavegameFile {
         let mut alife_cur = ByteCursor::new(&alife_chunk);
         let alife_version = alife_cur.read_u32()?;
         if alife_version < ALIFE_VERSION {
-            return Err(FormatError::InvalidValue("unsupported inner .scop ALife version"));
+            return Err(FormatError::InvalidValue(
+                "unsupported inner .scop ALife version",
+            ));
         }
 
         let time_chunk = root
@@ -1041,7 +1140,10 @@ impl SavegameFile {
         root.write_chunk(ALIFE_CHUNK_DATA, &self.alife_version.to_le_bytes());
         root.write_chunk(GAME_TIME_CHUNK_DATA, &self.time.to_bytes());
         root.write_chunk(SPAWN_CHUNK_DATA, &self.spawn_info.to_bytes());
-        root.write_chunk(OBJECT_CHUNK_DATA, &SaveObjectRecord::encode_list(&self.objects)?);
+        root.write_chunk(
+            OBJECT_CHUNK_DATA,
+            &SaveObjectRecord::encode_list(&self.objects)?,
+        );
         root.write_chunk(
             REGISTRY_CHUNK_DATA,
             &self.registries.to_bytes(self.alife_version),
@@ -1065,7 +1167,8 @@ impl SavegameFile {
 
     /// Convenience summary helper matching `CSavedGameWrapper` fast save-slot metadata.
     pub fn actor_health(&self) -> Option<f32> {
-        self.actor().and_then(SaveObjectRecord::creature_update_health)
+        self.actor()
+            .and_then(SaveObjectRecord::creature_update_health)
     }
 
     /// Look up an ALife object by entity ID.
@@ -1103,15 +1206,16 @@ mod tests {
         let mut encoded = compress_scop(ALIFE_VERSION, inner);
         let wrong_size = (inner.len() as u32) - 1;
         encoded[8..12].copy_from_slice(&wrong_size.to_le_bytes());
-        assert!(decompress_scop(&encoded)
-            .unwrap_err()
-            .to_string()
-            .contains("decompressed size"));
+        assert!(
+            decompress_scop(&encoded)
+                .unwrap_err()
+                .to_string()
+                .contains("decompressed size")
+        );
     }
 
-    
     use super::*;
-    use crate::spawns::{cse_spawn_flags, m_spawn_flags, AlifeObjectState, SPAWN_VERSION};
+    use crate::spawns::{AlifeObjectState, SPAWN_VERSION, cse_spawn_flags, m_spawn_flags};
 
     #[test]
     fn extreme_game_date_saturates_instead_of_overflowing() {
@@ -1126,6 +1230,15 @@ mod tests {
         };
 
         assert_eq!(date.to_game_time_ms(), u64::MAX);
+    }
+
+    #[test]
+    fn ini_start_datetime_rejects_impossible_dates_and_trailing_fields() {
+        assert!(GameDateTime::from_ini_strings("12:30:45", "29.02.2024").is_ok());
+        assert!(GameDateTime::from_ini_strings("12:30:45", "29.02.2023").is_err());
+        assert!(GameDateTime::from_ini_strings("12:30:45", "31.04.2024").is_err());
+        assert!(GameDateTime::from_ini_strings("12:30:45:99", "01.01.2024").is_err());
+        assert!(GameDateTime::from_ini_strings("12:30:45", "01.01.2024.extra").is_err());
     }
 
     #[test]
@@ -1275,7 +1388,10 @@ mod tests {
                 update_payload: actor_update,
             }],
             registries: SaveRegistries {
-                info_portions: vec![(0, vec!["esc_trader_met".to_string(), "pda_ tutorial".to_string()])],
+                info_portions: vec![(
+                    0,
+                    vec!["esc_trader_met".to_string(), "pda_ tutorial".to_string()],
+                )],
                 character_relations: vec![(
                     0,
                     RelationData {
@@ -1350,7 +1466,10 @@ mod tests {
 
         let _ = cse_spawn_flags::ENABLED;
         let bytes = save.to_bytes().expect("encode .scop");
-        assert_eq!(validate_scop_header(&bytes).map(|v| v.0), Some(ALIFE_VERSION));
+        assert_eq!(
+            validate_scop_header(&bytes).map(|v| v.0),
+            Some(ALIFE_VERSION)
+        );
 
         let parsed = SavegameFile::parse(&bytes).expect("parse .scop");
         assert_eq!(parsed, save);
@@ -1358,13 +1477,9 @@ mod tests {
         assert_eq!(parsed.time.date_time().year, 2012);
         assert_eq!(parsed.time.date_time().hour, 13);
         assert_eq!(parsed.spawn_info.level_name.as_deref(), Some("l01_escape"));
-        assert_eq!(
-            parsed.registries.game_tasks.active_task_id,
-            "esc_task_1"
-        );
+        assert_eq!(parsed.registries.game_tasks.active_task_id, "esc_task_1");
     }
 }
-
 
 #[cfg(test)]
 mod game_time_validation_tests {

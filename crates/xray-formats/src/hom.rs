@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use crate::camera::matrix_build_camera_dir;
 use crate::chunk::{ByteCursor, ChunkReader, FormatError};
-use crate::ogf::{matrix_invert_43, matrix_transform_point, OgfBBox, XRayMatrix};
+use crate::ogf::{OgfBBox, XRayMatrix, matrix_invert_43, matrix_transform_point};
 
 /// On-disk size of `HOM_poly` (`#pragma pack(push,4)`: `3 * Fvector + u32 flags`).
 pub const HOM_POLY_SIZE: usize = 40;
@@ -273,7 +273,11 @@ impl ClipFrustum {
         if (mask & frustum_planes::LEFT) != 0 {
             planes.push(
                 Plane {
-                    n: [-(m[0][3] + m[0][0]), -(m[1][3] + m[1][0]), -(m[2][3] + m[2][0])],
+                    n: [
+                        -(m[0][3] + m[0][0]),
+                        -(m[1][3] + m[1][0]),
+                        -(m[2][3] + m[2][0]),
+                    ],
                     d: -(m[3][3] + m[3][0]),
                 }
                 .normalize(),
@@ -282,7 +286,11 @@ impl ClipFrustum {
         if (mask & frustum_planes::RIGHT) != 0 {
             planes.push(
                 Plane {
-                    n: [-(m[0][3] - m[0][0]), -(m[1][3] - m[1][0]), -(m[2][3] - m[2][0])],
+                    n: [
+                        -(m[0][3] - m[0][0]),
+                        -(m[1][3] - m[1][0]),
+                        -(m[2][3] - m[2][0]),
+                    ],
                     d: -(m[3][3] - m[3][0]),
                 }
                 .normalize(),
@@ -291,7 +299,11 @@ impl ClipFrustum {
         if (mask & frustum_planes::TOP) != 0 {
             planes.push(
                 Plane {
-                    n: [-(m[0][3] - m[0][1]), -(m[1][3] - m[1][1]), -(m[2][3] - m[2][1])],
+                    n: [
+                        -(m[0][3] - m[0][1]),
+                        -(m[1][3] - m[1][1]),
+                        -(m[2][3] - m[2][1]),
+                    ],
                     d: -(m[3][3] - m[3][1]),
                 }
                 .normalize(),
@@ -300,7 +312,11 @@ impl ClipFrustum {
         if (mask & frustum_planes::BOTTOM) != 0 {
             planes.push(
                 Plane {
-                    n: [-(m[0][3] + m[0][1]), -(m[1][3] + m[1][1]), -(m[2][3] + m[2][1])],
+                    n: [
+                        -(m[0][3] + m[0][1]),
+                        -(m[1][3] + m[1][1]),
+                        -(m[2][3] + m[2][1]),
+                    ],
                     d: -(m[3][3] + m[3][1]),
                 }
                 .normalize(),
@@ -309,7 +325,11 @@ impl ClipFrustum {
         if (mask & frustum_planes::FAR) != 0 {
             planes.push(
                 Plane {
-                    n: [-(m[0][3] - m[0][2]), -(m[1][3] - m[1][2]), -(m[2][3] - m[2][2])],
+                    n: [
+                        -(m[0][3] - m[0][2]),
+                        -(m[1][3] - m[1][2]),
+                        -(m[2][3] - m[2][2]),
+                    ],
                     d: -(m[3][3] - m[3][2]),
                 }
                 .normalize(),
@@ -318,7 +338,11 @@ impl ClipFrustum {
         if (mask & frustum_planes::NEAR) != 0 {
             planes.push(
                 Plane {
-                    n: [-(m[0][3] + m[0][2]), -(m[1][3] + m[1][2]), -(m[2][3] + m[2][2])],
+                    n: [
+                        -(m[0][3] + m[0][2]),
+                        -(m[1][3] + m[1][2]),
+                        -(m[2][3] + m[2][2]),
+                    ],
                     d: -(m[3][3] + m[3][2]),
                 }
                 .normalize(),
@@ -436,17 +460,41 @@ impl ClipFrustum {
         let mut partial = false;
         for plane in &self.planes {
             let neg = [
-                if plane.n[0] >= 0.0 { aabb.min[0] } else { aabb.max[0] },
-                if plane.n[1] >= 0.0 { aabb.min[1] } else { aabb.max[1] },
-                if plane.n[2] >= 0.0 { aabb.min[2] } else { aabb.max[2] },
+                if plane.n[0] >= 0.0 {
+                    aabb.min[0]
+                } else {
+                    aabb.max[0]
+                },
+                if plane.n[1] >= 0.0 {
+                    aabb.min[1]
+                } else {
+                    aabb.max[1]
+                },
+                if plane.n[2] >= 0.0 {
+                    aabb.min[2]
+                } else {
+                    aabb.max[2]
+                },
             ];
             if plane.classify(neg) > 0.0 {
                 return FrustumVisibility::None;
             }
             let pos = [
-                if plane.n[0] >= 0.0 { aabb.max[0] } else { aabb.min[0] },
-                if plane.n[1] >= 0.0 { aabb.max[1] } else { aabb.min[1] },
-                if plane.n[2] >= 0.0 { aabb.max[2] } else { aabb.min[2] },
+                if plane.n[0] >= 0.0 {
+                    aabb.max[0]
+                } else {
+                    aabb.min[0]
+                },
+                if plane.n[1] >= 0.0 {
+                    aabb.max[1]
+                } else {
+                    aabb.min[1]
+                },
+                if plane.n[2] >= 0.0 {
+                    aabb.max[2]
+                } else {
+                    aabb.min[2]
+                },
             ];
             if plane.classify(pos) > 0.0 {
                 partial = true;
@@ -602,7 +650,12 @@ impl HomMesh {
             let v0 = cur.read_f32_3()?;
             let v1 = cur.read_f32_3()?;
             let v2 = cur.read_f32_3()?;
-            if v0.iter().chain(v1.iter()).chain(v2.iter()).any(|value| !value.is_finite()) {
+            if v0
+                .iter()
+                .chain(v1.iter())
+                .chain(v2.iter())
+                .any(|value| !value.is_finite())
+            {
                 return Err(FormatError::InvalidValue(
                     "level.hom triangle contains non-finite vertex data",
                 ));
@@ -1007,34 +1060,42 @@ impl OccRasterizer {
         let e2_dy = start_y as f32 - startp2[1];
 
         let e1_is_left = (me1 < me2 && is_bottom) || (me1 > me2 && !is_bottom);
-        let (mut left_x, left_dx, mut left_z, left_dz, mut right_x, right_dx, mut right_z, right_dz) =
-            if e1_is_left {
-                let t1 = e1_dy / e1[1];
-                let t2 = e2_dy / e2[1];
-                (
-                    startp1[0] + e1[0] * t1,
-                    me1,
-                    startp1[2] + e1[2] * t1,
-                    e1[2] / e1[1],
-                    startp2[0] + e2[0] * t2,
-                    me2,
-                    startp2[2] + e2[2] * t2,
-                    e2[2] / e2[1],
-                )
-            } else {
-                let t2 = e2_dy / e2[1];
-                let t1 = e1_dy / e1[1];
-                (
-                    startp2[0] + e2[0] * t2,
-                    me2,
-                    startp2[2] + e2[2] * t2,
-                    e2[2] / e2[1],
-                    startp1[0] + e1[0] * t1,
-                    me1,
-                    startp1[2] + e1[2] * t1,
-                    e1[2] / e1[1],
-                )
-            };
+        let (
+            mut left_x,
+            left_dx,
+            mut left_z,
+            left_dz,
+            mut right_x,
+            right_dx,
+            mut right_z,
+            right_dz,
+        ) = if e1_is_left {
+            let t1 = e1_dy / e1[1];
+            let t2 = e2_dy / e2[1];
+            (
+                startp1[0] + e1[0] * t1,
+                me1,
+                startp1[2] + e1[2] * t1,
+                e1[2] / e1[1],
+                startp2[0] + e2[0] * t2,
+                me2,
+                startp2[2] + e2[2] * t2,
+                e2[2] / e2[1],
+            )
+        } else {
+            let t2 = e2_dy / e2[1];
+            let t1 = e1_dy / e1[1];
+            (
+                startp2[0] + e2[0] * t2,
+                me2,
+                startp2[2] + e2[2] * t2,
+                e2[2] / e2[1],
+                startp1[0] + e1[0] * t1,
+                me1,
+                startp1[2] + e1[2] * t1,
+                e1[2] / e1[1],
+            )
+        };
 
         let lhx = left_dx * 0.5;
         left_x += lhx;
@@ -1268,7 +1329,9 @@ impl OccRasterizer {
             [aabb.max[0], aabb.max[1], aabb.min[2]],
         ];
 
-        let Some([min_x, min_y, max_x, max_y, min_z]) = project_points_01_bounds(&corners, &xform01) else {
+        let Some([min_x, min_y, max_x, max_y, min_z]) =
+            project_points_01_bounds(&corners, &xform01)
+        else {
             return true;
         };
         self.test_rect(min_x, min_y, max_x, max_y, min_z)
@@ -1281,7 +1344,8 @@ impl OccRasterizer {
             return false;
         }
         let xform01 = mat_mul_row(full_transform, &viewport_matrix_01());
-        let Some([min_x, min_y, max_x, max_y, min_z]) = project_points_01_bounds(poly, &xform01) else {
+        let Some([min_x, min_y, max_x, max_y, min_z]) = project_points_01_bounds(poly, &xform01)
+        else {
             return true;
         };
         self.test_rect(min_x, min_y, max_x, max_y, min_z)
@@ -1307,27 +1371,21 @@ fn project_points_01_bounds(points: &[[f32; 3]], xform01: &XRayMatrix) -> Option
     let mut min_z = f32::INFINITY;
 
     for &c in points {
-        let cz =
-            c[0] * xform01[0][2] + c[1] * xform01[1][2] + c[2] * xform01[2][2] + xform01[3][2];
+        let cz = c[0] * xform01[0][2] + c[1] * xform01[1][2] + c[2] * xform01[2][2] + xform01[3][2];
         if cz < EPS || !cz.is_finite() {
             return None;
         }
-        let cw =
-            c[0] * xform01[0][3] + c[1] * xform01[1][3] + c[2] * xform01[2][3] + xform01[3][3];
+        let cw = c[0] * xform01[0][3] + c[1] * xform01[1][3] + c[2] * xform01[2][3] + xform01[3][3];
         if cw <= 1e-6 || !cw.is_finite() {
             return None;
         }
         let iw = 1.0 / cw;
-        let sx = (c[0] * xform01[0][0]
-            + c[1] * xform01[1][0]
-            + c[2] * xform01[2][0]
-            + xform01[3][0])
-            * iw;
-        let sy = (c[0] * xform01[0][1]
-            + c[1] * xform01[1][1]
-            + c[2] * xform01[2][1]
-            + xform01[3][1])
-            * iw;
+        let sx =
+            (c[0] * xform01[0][0] + c[1] * xform01[1][0] + c[2] * xform01[2][0] + xform01[3][0])
+                * iw;
+        let sy =
+            (c[0] * xform01[0][1] + c[1] * xform01[1][1] + c[2] * xform01[2][1] + xform01[3][1])
+                * iw;
         let sz = cz * iw;
         min_x = min_x.min(sx);
         max_x = max_x.max(sx);
@@ -1342,8 +1400,8 @@ fn project_points_01_bounds(points: &[[f32; 3]], xform01: &XRayMatrix) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chunk::ChunkWriter;
     use crate::camera::{matrix_build_camera_dir, matrix_build_projection};
+    use crate::chunk::ChunkWriter;
     use crate::ogf::matrix_mul_44;
 
     fn build_perspective_lh(fov_y_rad: f32, aspect: f32, zn: f32, zf: f32) -> XRayMatrix {
@@ -1357,8 +1415,8 @@ mod tests {
             [0.0, 0.0, -zn * q, 0.0],
         ]
     }
-    
-        fn transform_clip_point(m: &XRayMatrix, p: [f32; 3]) -> [f32; 4] {
+
+    fn transform_clip_point(m: &XRayMatrix, p: [f32; 3]) -> [f32; 4] {
         [
             p[0] * m[0][0] + p[1] * m[1][0] + p[2] * m[2][0] + m[3][0],
             p[0] * m[0][1] + p[1] * m[1][1] + p[2] * m[2][1] + m[3][1],
@@ -1370,28 +1428,14 @@ mod tests {
     fn directx_clip_contains(clip: [f32; 4]) -> bool {
         let [x, y, z, w] = clip;
 
-        w > 0.0
-            && x >= -w
-            && x <= w
-            && y >= -w
-            && y <= w
-            && z >= 0.0
-            && z <= w
+        w > 0.0 && x >= -w && x <= w && y >= -w && y <= w && z >= 0.0 && z <= w
     }
 
     #[test]
     fn dx_frustum_matches_direct_clip_space_for_all_six_planes() {
-        let proj = build_perspective_lh(
-            67.5_f32.to_radians(),
-            720.0 / 1280.0,
-            0.1,
-            1000.0,
-        );
+        let proj = build_perspective_lh(67.5_f32.to_radians(), 720.0 / 1280.0, 0.1, 1000.0);
 
-        let frustum = ClipFrustum::from_view_proj_dx(
-            &proj,
-            frustum_planes::ALL,
-        );
+        let frustum = ClipFrustum::from_view_proj_dx(&proj, frustum_planes::ALL);
 
         let cases = [
             ("inside", [0.0, 0.0, 5.0], true),
@@ -1409,39 +1453,27 @@ mod tests {
             let cpu_frustum_result = frustum.test_sphere(point, 0.0);
 
             assert_eq!(
-                gpu_clip_result,
-                expected,
+                gpu_clip_result, expected,
                 "{name}: unexpected direct clip-space result, clip={clip:?}"
             );
 
             assert_eq!(
-                cpu_frustum_result,
-                gpu_clip_result,
+                cpu_frustum_result, gpu_clip_result,
                 "{name}: CPU frustum disagrees with DirectX clip space, \
                  point={point:?}, clip={clip:?}"
             );
         }
     }
-    
-        #[test]
+
+    #[test]
     fn dx_frustum_matches_direct_clip_space_with_production_camera() {
         let camera_position = [10.0, 5.0, -20.0];
-        let view = matrix_build_camera_dir(
-            camera_position,
-            [0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0],
-        );
+        let view = matrix_build_camera_dir(camera_position, [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
 
-        let proj = matrix_build_projection(
-            67.5_f32.to_radians(),
-            720.0 / 1280.0,
-            0.1,
-            1000.0,
-        );
+        let proj = matrix_build_projection(67.5_f32.to_radians(), 720.0 / 1280.0, 0.1, 1000.0);
 
         let view_proj = matrix_mul_44(&proj, &view);
-        let frustum =
-            ClipFrustum::from_view_proj_dx(&view_proj, frustum_planes::ALL);
+        let frustum = ClipFrustum::from_view_proj_dx(&view_proj, frustum_planes::ALL);
 
         let cases = [
             ("inside", [10.0, 5.0, -15.0], true),
@@ -1476,8 +1508,18 @@ mod tests {
         // Two triangles forming a large two-sided occluder quad at z = 5.0 covering x,y in [-4, 4].
         // Winding order matches front-face toward origin camera looking along +Z.
         let tris = [
-            ([-4.0f32, -4.0, 5.0], [-4.0f32, 4.0, 5.0], [4.0f32, 4.0, 5.0], 1u32),
-            ([-4.0f32, -4.0, 5.0], [4.0f32, 4.0, 5.0], [4.0f32, -4.0, 5.0], 1u32),
+            (
+                [-4.0f32, -4.0, 5.0],
+                [-4.0f32, 4.0, 5.0],
+                [4.0f32, 4.0, 5.0],
+                1u32,
+            ),
+            (
+                [-4.0f32, -4.0, 5.0],
+                [4.0f32, 4.0, 5.0],
+                [4.0f32, -4.0, 5.0],
+                1u32,
+            ),
         ];
         for (a, b, c, flags) in tris {
             for p in [a, b, c] {
@@ -1665,13 +1707,13 @@ mod tests {
             [1.0, 1.0, 5.0],
             [1.0, -1.0, 5.0],
         ];
-        let occ_frustum = ClipFrustum::from_occluder(&occ_quad, [0.0, 0.0, 0.0], &clip_near).unwrap();
+        let occ_frustum =
+            ClipFrustum::from_occluder(&occ_quad, [0.0, 0.0, 0.0], &clip_near).unwrap();
         assert_eq!(occ_frustum.planes.len(), 4);
         assert!(occ_frustum.test_sphere([0.0, 0.0, 8.0], 0.5));
         assert!(!occ_frustum.test_sphere([0.0, 0.0, 3.0], 0.5));
     }
 }
-
 
 #[cfg(test)]
 mod parser_input_safety_tests {
@@ -1680,7 +1722,7 @@ mod parser_input_safety_tests {
 
     #[test]
     fn test_rect_keeps_invalid_and_overflowing_projections_visible() {
-        let rasterizer = HomRasterizer::new();
+        let rasterizer = OccRasterizer::new();
         assert!(rasterizer.test_rect(f32::NAN, 0.0, 1.0, 1.0, 0.5));
         assert!(rasterizer.test_rect(0.0, 0.0, 1.0, 1.0, f32::INFINITY));
         assert!(rasterizer.test_rect(0.0, 0.0, 1.0, 1.0, f32::MAX));
@@ -1689,11 +1731,7 @@ mod parser_input_safety_tests {
     #[test]
     fn rejects_non_finite_hom_triangle_vertices() {
         let mut triangle = Vec::new();
-        for value in [
-            f32::NAN, 0.0, 0.0,
-            1.0, 0.0, 0.0,
-            0.0, 1.0, 0.0,
-        ] {
+        for value in [f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
             triangle.extend_from_slice(&value.to_le_bytes());
         }
         triangle.extend_from_slice(&0u32.to_le_bytes());

@@ -7,16 +7,20 @@
 //! 4. Radial screen vignette corner darkening according to X-Ray combine_2_naa.ps
 //! 5. Additive bloom composition with scene backbuffer
 
-#![allow(clippy::identity_op, clippy::manual_div_ceil, clippy::too_many_arguments)]
+#![allow(
+    clippy::identity_op,
+    clippy::manual_div_ceil,
+    clippy::too_many_arguments
+)]
 
 use std::mem::ManuallyDrop;
-use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
 
-use xray_formats::postprocess::{uncharted2_tonemap_curve, TonemapParams};
+use xray_formats::postprocess::{TonemapParams, uncharted2_tonemap_curve};
 use xray_render_dx12::postprocess::PostprocessPushConstants;
 use xray_render_dx12::renderer::Dx12Renderer;
 
@@ -118,14 +122,7 @@ fn readback_rgba8(buffer: &ID3D12Resource, width: u32, height: u32, x: u32, y: u
     }
 }
 
-fn create_solid_color_rgba8_dds(
-    width: u32,
-    height: u32,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-) -> Vec<u8> {
+fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     let pixel_count = (width * height) as usize;
     let mut dds = vec![0u8; 128 + pixel_count * 4];
     dds[0..4].copy_from_slice(b"DDS ");
@@ -178,7 +175,9 @@ fn test_postprocess_fullscreen_triangle_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: postprocess test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     let dds = create_solid_color_rgba8_dds(64, 64, 180, 90, 45, 255);
     let scene_tex_idx = renderer
@@ -209,7 +208,9 @@ fn test_postprocess_fullscreen_triangle_hardware_readback() {
         color_grading_enabled: 0,
     };
 
-    renderer.draw_postprocess(&push).expect("draw_postprocess failed");
+    renderer
+        .draw_postprocess(&push)
+        .expect("draw_postprocess failed");
 
     // Copy to readback buffer
     let backbuffer = renderer
@@ -272,8 +273,16 @@ fn test_postprocess_fullscreen_triangle_hardware_readback() {
     assert_eq!(center, [180, 90, 45, 255], "Center color mismatch");
     assert_eq!(top_left, [180, 90, 45, 255], "Top-left corner mismatch");
     assert_eq!(top_right, [180, 90, 45, 255], "Top-right corner mismatch");
-    assert_eq!(bottom_left, [180, 90, 45, 255], "Bottom-left corner mismatch");
-    assert_eq!(bottom_right, [180, 90, 45, 255], "Bottom-right corner mismatch");
+    assert_eq!(
+        bottom_left,
+        [180, 90, 45, 255],
+        "Bottom-left corner mismatch"
+    );
+    assert_eq!(
+        bottom_right,
+        [180, 90, 45, 255],
+        "Bottom-right corner mismatch"
+    );
 }
 
 #[test]
@@ -303,7 +312,9 @@ fn test_postprocess_uncharted2_tonemap_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: tonemap test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     // Texture color: 200/255 = ~0.784
     let dds = create_solid_color_rgba8_dds(64, 64, 200, 200, 200, 255);
@@ -349,7 +360,9 @@ fn test_postprocess_uncharted2_tonemap_hardware_readback() {
         color_grading_enabled: 0,
     };
 
-    renderer.draw_postprocess(&push).expect("draw_postprocess failed");
+    renderer
+        .draw_postprocess(&push)
+        .expect("draw_postprocess failed");
 
     // Copy to readback buffer
     let backbuffer = renderer
@@ -427,28 +440,50 @@ fn test_postprocess_uncharted2_tonemap_hardware_readback() {
     settings.tonemap.enabled = false;
     settings.middle_gray = [1.5, 1.0, 0.5, 0.0];
     renderer.begin_frame().unwrap();
-    renderer.draw_postprocess(&PostprocessPushConstants {
-        tonemap_mode: xray_render_dx12::postprocess::MONOLITH_SDR_TONEMAP,
-        ..push
-    }).unwrap();
+    renderer
+        .draw_postprocess(&PostprocessPushConstants {
+            tonemap_mode: xray_render_dx12::postprocess::MONOLITH_SDR_TONEMAP,
+            ..push
+        })
+        .unwrap();
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     let src = D3D12_TEXTURE_COPY_LOCATION {
         pResource: ManuallyDrop::new(Some(backbuffer.clone())),
         Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+            SubresourceIndex: 0,
+        },
     };
-    transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    transition(
+        cmd,
+        backbuffer,
+        D3D12_RESOURCE_STATE_RENDER_TARGET,
+        D3D12_RESOURCE_STATE_COPY_SOURCE,
+    );
     unsafe { cmd.CopyTextureRegion(&dst, 0, 0, 0, &src, None) };
-    transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    transition(
+        cmd,
+        backbuffer,
+        D3D12_RESOURCE_STATE_COPY_SOURCE,
+        D3D12_RESOURCE_STATE_RENDER_TARGET,
+    );
     renderer.end_frame(false).unwrap();
     renderer.wait_for_gpu().unwrap();
 
     let px = readback_rgba8(&readback, 64, 64, 32, 32);
     // At equilibrium, exposed = in_hdr * middleGray / (exposed + lowLum).
     let exposed = ((0.25 + 4.0 * 1.5 * in_hdr).sqrt() - 0.5) * 0.5;
-    let expected_sdr = (exposed * (1.0 + exposed / (1.7 * 1.7)) / (1.0 + exposed) * 255.0).round() as i32;
-    assert!((i32::from(px[0]) - expected_sdr).abs() <= 2, "Monolith SDR with filmic disabled: {px:?}");
+    let expected_sdr =
+        (exposed * (1.0 + exposed / (1.7 * 1.7)) / (1.0 + exposed) * 255.0).round() as i32;
+    assert!(
+        (i32::from(px[0]) - expected_sdr).abs() <= 2,
+        "Monolith SDR with filmic disabled: {px:?}"
+    );
 }
 
 #[test]
@@ -478,7 +513,9 @@ fn test_postprocess_radial_vignette_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: vignette test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     // Pure white scene texture
     let dds = create_solid_color_rgba8_dds(64, 64, 255, 255, 255, 255);
@@ -510,7 +547,9 @@ fn test_postprocess_radial_vignette_hardware_readback() {
         color_grading_enabled: 0,
     };
 
-    renderer.draw_postprocess(&push).expect("draw_postprocess failed");
+    renderer
+        .draw_postprocess(&push)
+        .expect("draw_postprocess failed");
 
     // Copy to readback buffer
     let backbuffer = renderer
@@ -614,7 +653,9 @@ fn test_postprocess_bloom_additive_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: bloom test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     // Scene texture: solid 60
     let scene_dds = create_solid_color_rgba8_dds(64, 64, 60, 60, 60, 255);
@@ -652,7 +693,9 @@ fn test_postprocess_bloom_additive_hardware_readback() {
         color_grading_enabled: 0,
     };
 
-    renderer.draw_postprocess(&push).expect("draw_postprocess failed");
+    renderer
+        .draw_postprocess(&push)
+        .expect("draw_postprocess failed");
 
     // Copy to readback buffer
     let backbuffer = renderer
@@ -746,7 +789,9 @@ fn test_postprocess_aces_filmic_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: ACES test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
 
     // Flat 255 input -> x = 1.0
     let dds = create_solid_color_rgba8_dds(64, 64, 255, 255, 255, 255);
@@ -777,7 +822,9 @@ fn test_postprocess_aces_filmic_hardware_readback() {
         color_grading_enabled: 0,
     };
 
-    renderer.draw_postprocess(&push).expect("draw_postprocess failed");
+    renderer
+        .draw_postprocess(&push)
+        .expect("draw_postprocess failed");
 
     // Copy to readback buffer
     let backbuffer = renderer

@@ -7,19 +7,23 @@
 //! 4. Procedural SSFX wind wave vertex displacement
 //! 5. Detail alpha-test cut-out clipping and depth write occlusion
 
-#![allow(clippy::identity_op, clippy::manual_div_ceil, clippy::too_many_arguments)]
+#![allow(
+    clippy::identity_op,
+    clippy::manual_div_ceil,
+    clippy::too_many_arguments
+)]
 
 use std::mem::ManuallyDrop;
-use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
 
 use xray_render_dx12::renderer::Dx12Renderer;
 use xray_render_dx12::{
-    CameraConstants, DetailPushConstants, GpuDetailInstance, GpuDetailVertex,
-    GpuWallmarkVertex, WallmarkPushConstants, XRayVertex,
+    CameraConstants, DetailPushConstants, GpuDetailInstance, GpuDetailVertex, GpuWallmarkVertex,
+    WallmarkPushConstants, XRayVertex,
 };
 
 struct Window(HWND);
@@ -131,14 +135,7 @@ fn readback_rgba8(buffer: &ID3D12Resource, width: u32, height: u32, x: u32, y: u
     }
 }
 
-fn create_solid_color_rgba8_dds(
-    width: u32,
-    height: u32,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-) -> Vec<u8> {
+fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     let pixel_count = (width * height) as usize;
     let mut dds = vec![0u8; 128 + pixel_count * 4];
     dds[0..4].copy_from_slice(b"DDS ");
@@ -191,8 +188,12 @@ fn test_static_wallmark_projection_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: wallmark test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -246,7 +247,11 @@ fn test_static_wallmark_projection_hardware_readback() {
         .expect("Failed to draw wallmarks");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
 
     unsafe {
         transition(
@@ -336,8 +341,12 @@ fn test_wallmark_ttl_alpha_blending_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: wallmark alpha test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -393,7 +402,11 @@ fn test_wallmark_ttl_alpha_blending_readback() {
         .expect("Failed to draw wallmarks");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
 
     unsafe {
         transition(
@@ -486,8 +499,12 @@ fn test_instanced_detail_foliage_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: detail test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
     let mut atlas = create_solid_color_rgba8_dds(4, 4, 255, 255, 255, 0);
@@ -495,7 +512,9 @@ fn test_instanced_detail_foliage_hardware_readback() {
         row[0..4].copy_from_slice(&[255, 255, 0, 255]);
         row[4..8].copy_from_slice(&[0, 255, 255, 255]);
     }
-    let atlas = renderer.load_texture_from_dds("detail_uv.dds", &atlas).unwrap();
+    let atlas = renderer
+        .load_texture_from_dds("detail_uv.dds", &atlas)
+        .unwrap();
 
     renderer.begin_frame().expect("begin_frame failed");
     renderer.begin_gbuffer_pass().unwrap();
@@ -519,12 +538,18 @@ fn test_instanced_detail_foliage_hardware_readback() {
         },
     ];
 
-    let left = renderer.create_detail_mesh(&mesh_vertices).unwrap().unwrap();
-    let right = renderer.create_detail_mesh(&mesh_vertices.map(|mut vertex| {
-        vertex.position[0] *= 0.75;
-        vertex.uv[0] = 0.375;
-        vertex
-    })).unwrap().unwrap();
+    let left = renderer
+        .create_detail_mesh(&mesh_vertices)
+        .unwrap()
+        .unwrap();
+    let right = renderer
+        .create_detail_mesh(&mesh_vertices.map(|mut vertex| {
+            vertex.position[0] *= 0.75;
+            vertex.uv[0] = 0.375;
+            vertex
+        }))
+        .unwrap()
+        .unwrap();
     let instances = [
         GpuDetailInstance {
             position: [-0.5, 0.0, 0.0],
@@ -550,15 +575,33 @@ fn test_instanced_detail_foliage_hardware_readback() {
     };
 
     renderer
-        .draw_gbuffer_details(&instances, &[
-            GpuDetailBatch { mesh: &left, instances: 0..1, push },
-            GpuDetailBatch { mesh: &right, instances: 1..2, push },
-        ])
+        .draw_gbuffer_details(
+            &instances,
+            &[
+                GpuDetailBatch {
+                    mesh: &left,
+                    instances: 0..1,
+                    push,
+                },
+                GpuDetailBatch {
+                    mesh: &right,
+                    instances: 1..2,
+                    push,
+                },
+            ],
+        )
         .expect("Failed to draw details");
     drop((left, right));
     renderer.end_gbuffer_pass().unwrap();
 
-    let albedo = renderer.gbuffer_manager_mut().unwrap().targets.as_ref().unwrap().albedo.clone();
+    let albedo = renderer
+        .gbuffer_manager_mut()
+        .unwrap()
+        .targets
+        .as_ref()
+        .unwrap()
+        .albedo
+        .clone();
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
 
     unsafe {
@@ -608,8 +651,16 @@ fn test_instanced_detail_foliage_hardware_readback() {
 
     let left = readback_rgba8(&readback, 64, 64, 16, 32);
     let right = readback_rgba8(&readback, 64, 64, 48, 32);
-    assert_eq!(left, [255, 255, 0, 0], "left prototype samples its opaque atlas region and keeps zero baked hemi");
-    assert_eq!(right, [0, 255, 255, 153], "right prototype uses its own instance range and baked hemi");
+    assert_eq!(
+        left,
+        [255, 255, 0, 0],
+        "left prototype samples its opaque atlas region and keeps zero baked hemi"
+    );
+    assert_eq!(
+        right,
+        [0, 255, 255, 153],
+        "right prototype uses its own instance range and baked hemi"
+    );
 
     // Corner pixel (2, 2) outside foliage
     let corner_pixel = readback_rgba8(&readback, 64, 64, 2, 2);
@@ -646,8 +697,12 @@ fn test_detail_foliage_wind_waving_displacement() {
             panic!("Hardware test requires a usable DirectX 12 device: detail wind test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     renderer.begin_frame().expect("begin_frame failed");
     renderer.clear_backbuffer([0.0, 0.0, 0.0, 1.0]);
@@ -732,8 +787,12 @@ fn test_detail_alpha_cutout_and_depth_occlusion() {
             panic!("Hardware test requires a usable DirectX 12 device: detail occlusion test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Pure Green texture for foreground quad
     let green_dds = create_solid_color_rgba8_dds(4, 4, 0, 255, 0, 255);
@@ -774,7 +833,9 @@ fn test_detail_alpha_cutout_and_depth_occlusion() {
         },
     ];
     let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
-    let fg_quad = renderer.create_mesh(&vertices, &indices).expect("create_mesh failed");
+    let fg_quad = renderer
+        .create_mesh(&vertices, &indices)
+        .expect("create_mesh failed");
 
     renderer
         .draw_textured_mesh(fg_quad, green_tex)
@@ -865,7 +926,11 @@ fn test_detail_alpha_cutout_and_depth_occlusion() {
         .expect("Failed to draw foreground wallmark");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
 
     unsafe {
         transition(

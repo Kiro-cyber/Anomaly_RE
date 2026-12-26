@@ -18,7 +18,8 @@ fn test_ipv6_direct_p2p_handshake() {
         212375856848651, // Falcon's persistent LAN ID
         "falcon",
         true,
-    ).expect("failed to create client session");
+    )
+    .expect("failed to create client session");
 
     // Advance network loop for handshake convergence
     let mut connected = false;
@@ -46,12 +47,8 @@ fn test_entity_delta_bidirectional_sync() {
     let host_addr = host.local_addr().expect("failed to get local addr");
 
     let connect_target: SocketAddr = format!("[::1]:{}", host_addr.port()).parse().unwrap();
-    let mut client = ClientSession::connect(
-        connect_target,
-        212375856848651,
-        "falcon",
-        true,
-    ).expect("failed to create client session");
+    let mut client = ClientSession::connect(connect_target, 212375856848651, "falcon", true)
+        .expect("failed to create client session");
 
     // Perform handshake
     for _ in 0..30 {
@@ -76,11 +73,17 @@ fn test_entity_delta_bidirectional_sync() {
         weapon_state: 3,
         health: 1.0,
     };
-    client.send_entity_delta(&client_delta).expect("failed to send client delta");
+    client
+        .send_entity_delta(&client_delta)
+        .expect("failed to send client delta");
 
     thread::sleep(Duration::from_millis(15));
     let host_received = host.update().expect("host update failed");
-    assert_eq!(host_received.len(), 1, "host should receive exactly 1 entity delta");
+    assert_eq!(
+        host_received.len(),
+        1,
+        "host should receive exactly 1 entity delta"
+    );
     assert_eq!(host_received[0], client_delta);
 
     // 2. Host sends entity delta to client
@@ -95,10 +98,15 @@ fn test_entity_delta_bidirectional_sync() {
         weapon_state: 1,
         health: 0.85,
     };
-    host.send_entity_delta(&host_delta).expect("failed to send host delta");
+    host.send_entity_delta(&host_delta)
+        .expect("failed to send host delta");
 
     thread::sleep(Duration::from_millis(15));
     let client_received = client.update().expect("client update failed");
-    assert_eq!(client_received.len(), 1, "client should receive exactly 1 entity delta");
+    assert_eq!(
+        client_received.len(),
+        1,
+        "client should receive exactly 1 entity delta"
+    );
     assert_eq!(client_received[0], host_delta);
 }

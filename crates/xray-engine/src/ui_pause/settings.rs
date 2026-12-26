@@ -21,7 +21,7 @@ pub(super) enum SettingsTab {
     Extras,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Control {
     Group {
         id: usize,
@@ -324,7 +324,11 @@ impl Control {
             direction
         };
         let current = self.slider_value(*settings);
-        let current = if current.is_finite() { current.clamp(min, max) } else { min };
+        let current = if current.is_finite() {
+            current.clamp(min, max)
+        } else {
+            min
+        };
         let value = fraction.map_or_else(
             || current + step * direction,
             |t| min + (max - min) * self.track_fraction(t.clamp(0.0, 1.0)),
@@ -801,7 +805,6 @@ pub(super) fn render(
         );
     }
 }
-
 
 #[cfg(test)]
 mod catalog_access_tests {

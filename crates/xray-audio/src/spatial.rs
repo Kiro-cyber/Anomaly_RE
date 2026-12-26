@@ -144,14 +144,26 @@ pub fn compute_spatial_gains(
     emitter: &AudioEmitter3D,
     occlusion: Option<&SoundOcclusionMesh>,
 ) -> SpatialMixGains {
-    let inputs_finite = listener.position.iter().chain(listener.forward.iter())
-        .chain(listener.up.iter()).chain(listener.right.iter())
-        .chain(listener.velocity.iter()).chain(emitter.position.iter())
-        .chain(emitter.velocity.iter()).all(|value| value.is_finite())
+    let inputs_finite = listener
+        .position
+        .iter()
+        .chain(listener.forward.iter())
+        .chain(listener.up.iter())
+        .chain(listener.right.iter())
+        .chain(listener.velocity.iter())
+        .chain(emitter.position.iter())
+        .chain(emitter.velocity.iter())
+        .all(|value| value.is_finite())
         && [
-            emitter.min_dist, emitter.max_dist, emitter.base_volume, emitter.gain,
-            emitter.pitch, emitter.doppler_factor,
-        ].iter().all(|value| value.is_finite())
+            emitter.min_dist,
+            emitter.max_dist,
+            emitter.base_volume,
+            emitter.gain,
+            emitter.pitch,
+            emitter.doppler_factor,
+        ]
+        .iter()
+        .all(|value| value.is_finite())
         && match emitter.attenuation {
             AttenuationModel::InverseClamped { rolloff } => rolloff.is_finite(),
             AttenuationModel::Linear | AttenuationModel::None => true,
@@ -264,7 +276,7 @@ pub fn compute_spatial_gains(
     // Equal-power stereo panning scaled down gracefully inside `min_dist` so close sounds stay centered.
     let pan = if dist > 1e-5 {
         let inv_d = 1.0 / dist;
-        let dir = [dx * inv_d, dy * inv_d, dz * inv_d];
+        let dir = [dx as f32 * inv_d, dy as f32 * inv_d, dz as f32 * inv_d];
         let raw_pan = dot(dir, listener.right).clamp(-1.0, 1.0);
         let proximity = (dist / min_d).clamp(0.0, 1.0);
         raw_pan * proximity
@@ -281,7 +293,7 @@ pub fn compute_spatial_gains(
     // Subtle physical Doppler factor
     let effective_pitch = if emitter.doppler_factor > 0.0 && dist > 1e-4 {
         let inv_d = 1.0 / dist;
-        let dir_to_emitter = [dx * inv_d, dy * inv_d, dz * inv_d];
+        let dir_to_emitter = [dx as f32 * inv_d, dy as f32 * inv_d, dz as f32 * inv_d];
         let v_listener = dot(listener.velocity, dir_to_emitter);
         let v_emitter = dot(emitter.velocity, dir_to_emitter);
         let scale = emitter.doppler_factor.clamp(0.0, 1.0);
@@ -334,13 +346,19 @@ mod tests {
 
     #[test]
     fn non_finite_listener_or_emitter_state_is_silent() {
-        let listener = AudioListener { position: [f32::NAN, 0.0, 0.0], ..Default::default() };
+        let listener = AudioListener {
+            position: [f32::NAN, 0.0, 0.0],
+            ..Default::default()
+        };
         let gains = compute_spatial_gains(&listener, &AudioEmitter3D::default(), None);
         assert_eq!(gains.left_gain, 0.0);
         assert_eq!(gains.right_gain, 0.0);
         assert_eq!(gains.effective_pitch, 1.0);
 
-        let emitter = AudioEmitter3D { gain: f32::INFINITY, ..Default::default() };
+        let emitter = AudioEmitter3D {
+            gain: f32::INFINITY,
+            ..Default::default()
+        };
         let gains = compute_spatial_gains(&AudioListener::default(), &emitter, None);
         assert_eq!(gains.distance_attenuation, 0.0);
         assert_eq!(gains.left_gain, 0.0);

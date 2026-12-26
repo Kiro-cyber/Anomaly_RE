@@ -131,7 +131,9 @@ impl EnvelopeKey {
             .chain(param)
             .any(|component| !component.is_finite())
         {
-            return Err(FormatError::InvalidValue("envelope key contains a non-finite value"));
+            return Err(FormatError::InvalidValue(
+                "envelope key contains a non-finite value",
+            ));
         }
         Ok(Self {
             value,
@@ -149,7 +151,9 @@ impl EnvelopeKey {
         let value = cur.read_f32()?;
         let time = cur.read_f32()?;
         if !value.is_finite() || !time.is_finite() {
-            return Err(FormatError::InvalidValue("envelope key contains a non-finite value"));
+            return Err(FormatError::InvalidValue(
+                "envelope key contains a non-finite value",
+            ));
         }
         let shape = EnvelopeShape::from_u8(cur.read_u8()?)?;
         if shape != EnvelopeShape::Step {
@@ -255,7 +259,11 @@ impl Envelope {
     pub fn try_write_load2(&self, out: &mut Vec<u8>) -> Result<(), FormatError> {
         let count = u16::try_from(self.keys.len())
             .map_err(|_| FormatError::InvalidValue("envelope key count exceeds u16"))?;
-        let additional = self.keys.len().checked_mul(23).and_then(|n| n.checked_add(4))
+        let additional = self
+            .keys
+            .len()
+            .checked_mul(23)
+            .and_then(|n| n.checked_add(4))
             .ok_or(FormatError::UnexpectedEof)?;
         out.try_reserve(additional)
             .map_err(|_| FormatError::InvalidValue("envelope serialization allocation failed"))?;
@@ -285,7 +293,9 @@ impl Envelope {
             .split_whitespace()
             .next()
             .and_then(|s| s.parse().ok())
-            .ok_or(FormatError::InvalidValue("invalid ASCII envelope key count"))?;
+            .ok_or(FormatError::InvalidValue(
+                "invalid ASCII envelope key count",
+            ))?;
 
         let mut keys = Vec::with_capacity(nkeys);
         for _ in 0..nkeys {
@@ -296,14 +306,19 @@ impl Envelope {
                 .trim();
             let nums: Vec<f32> = rest
                 .split_whitespace()
-                .map(|part| part.parse::<f32>()
-                    .map_err(|_| FormatError::InvalidValue("invalid float in ASCII envelope Key")))
+                .map(|part| {
+                    part.parse::<f32>().map_err(|_| {
+                        FormatError::InvalidValue("invalid float in ASCII envelope Key")
+                    })
+                })
                 .collect::<Result<_, _>>()?;
             if nums.len() < 9 {
                 return Err(FormatError::InvalidValue("expected 9 floats in ASCII Key"));
             }
             if nums.iter().any(|value| !value.is_finite()) {
-                return Err(FormatError::InvalidValue("ASCII envelope Key contains a non-finite value"));
+                return Err(FormatError::InvalidValue(
+                    "ASCII envelope Key contains a non-finite value",
+                ));
             }
             let shape = EnvelopeShape::from_u8(nums[2] as u8)?;
             let mut key = EnvelopeKey {
@@ -331,7 +346,9 @@ impl Envelope {
             .strip_prefix("Behaviors")
             .ok_or(FormatError::InvalidValue("expected 'Behaviors' line"))?
             .trim();
-        let mut beh_it = beh_rest.split_whitespace().filter_map(|p| p.parse::<u32>().ok());
+        let mut beh_it = beh_rest
+            .split_whitespace()
+            .filter_map(|p| p.parse::<u32>().ok());
         let b0 = EnvelopeBehavior::from_u32(
             beh_it
                 .next()
@@ -714,7 +731,11 @@ impl ObjectMotion {
                 Envelope::parse_load2(cur)?,
                 Envelope::parse_load2(cur)?,
             ],
-            _ => return Err(FormatError::InvalidValue("unsupported .anm COMotion version")),
+            _ => {
+                return Err(FormatError::InvalidValue(
+                    "unsupported .anm COMotion version",
+                ));
+            }
         };
 
         Ok(Self {
@@ -752,7 +773,9 @@ impl ObjectMotion {
     /// Frame count `(frame_end - frame_start + 1)`.
     #[inline]
     pub fn frame_count(&self) -> i32 {
-        self.frame_end.saturating_sub(self.frame_start).saturating_add(1)
+        self.frame_end
+            .saturating_sub(self.frame_start)
+            .saturating_add(1)
     }
 
     /// Clip duration in seconds (`frame_count() / fps`).
@@ -1116,12 +1139,7 @@ impl PostprocessState {
                 f32::from(gray_b) / 255.0,
                 f32::from(gblend) / 255.0,
             ],
-            brightness: [
-                self.color_add[0],
-                self.color_add[1],
-                self.color_add[2],
-                0.0,
-            ],
+            brightness: [self.color_add[0], self.color_add[1], self.color_add[2], 0.0],
             colormap: [self.cm_influence, self.cm_interpolate, 0.0, 0.0],
             duality_noise: [
                 self.duality_h.abs() * 0.5,
@@ -1333,7 +1351,11 @@ mod tests {
     fn envelope_load2_writer_emits_checked_key_count() {
         let envelope = Envelope {
             behavior: [EnvelopeBehavior::Reset, EnvelopeBehavior::Constant],
-            keys: vec![EnvelopeKey { time: 1.0, value: 2.0, ..EnvelopeKey::default() }],
+            keys: vec![EnvelopeKey {
+                time: 1.0,
+                value: 2.0,
+                ..EnvelopeKey::default()
+            }],
         };
         let mut bytes = Vec::new();
         envelope.try_write_load2(&mut bytes).unwrap();
@@ -1345,7 +1367,10 @@ mod tests {
         for sample in [-32.0f32, -12.345, 0.0, 1.0, 17.5, 32.0] {
             let q = encode_q16(sample, Q16_MIN, Q16_MAX);
             let back = decode_q16(q, Q16_MIN, Q16_MAX);
-            assert!((back - sample).abs() < 0.002, "sample={sample}, back={back}");
+            assert!(
+                (back - sample).abs() < 0.002,
+                "sample={sample}, back={back}"
+            );
         }
     }
 
@@ -1414,7 +1439,10 @@ mod tests {
         // ASCII LoadA test
         let ascii = "{ Envelope\n2\nKey 1.0 0.0 0 0.5 0 0 0 0 0\nKey 5.0 2.0 3 0 0 0 0 0 0\nBehaviors 1 5\n";
         let a = Envelope::parse_ascii(ascii).unwrap();
-        assert_eq!(a.behavior, [EnvelopeBehavior::Constant, EnvelopeBehavior::Linear]);
+        assert_eq!(
+            a.behavior,
+            [EnvelopeBehavior::Constant, EnvelopeBehavior::Linear]
+        );
         assert!((a.evaluate(4.0) - 9.0).abs() < 1e-4);
     }
 
@@ -1428,7 +1456,11 @@ mod tests {
         raw_v4.extend_from_slice(&30.0f32.to_le_bytes());
         raw_v4.extend_from_slice(&EOBJ_OMOTION_VERSION_V4.to_le_bytes());
 
-        let vals = [1.0f32, 2.0, 3.0, 0.25 /*RotP*/, 1.5 /*RotH*/, -0.5 /*RotB*/];
+        let vals = [
+            1.0f32, 2.0, 3.0, 0.25, /*RotP*/
+            1.5,  /*RotH*/
+            -0.5, /*RotB*/
+        ];
         for v in vals {
             Envelope {
                 behavior: [EnvelopeBehavior::Constant, EnvelopeBehavior::Constant],
@@ -1522,7 +1554,6 @@ mod tests {
         assert!((left_uv[0] - right_uv[0] - 0.005).abs() < 1e-5);
     }
 }
-
 
 #[cfg(test)]
 mod envelope_numeric_validation_tests {

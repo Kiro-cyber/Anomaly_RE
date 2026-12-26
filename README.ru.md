@@ -5,7 +5,7 @@
 ## Цель
 
 - VFS + LTX + форматы X-Ray
-- Рендер: целевой **DX11**, переходный DX12
+- Рендер: **DX12-only** (DX11 не входит в целевую архитектуру)
 - Скрипты: **LuaJIT 5.1**
 - **Моды оригинальной Anomaly** (папка `mods/`, VFS overlay)
 
@@ -13,12 +13,12 @@
 
 | Gate | Содержание | Статус |
 |------|------------|--------|
-| 1 | DX11 device + swapchain | **готово** |
-| 2 | Neutralльный API + Dx12Backend | **готово** |
-| 3 | Сцена DX11 | минимальный |
-| 4 | LuaJIT | host (без embed) |
-| 5 | Моды Anomaly | **loader** + mount |
-| 6 | Упаковка | helpers (cfg/log/validate) |
+| 1 | DX12 device + swapchain + базовый draw | Реализация есть; аппаратная проверка зависит от Windows/DX12 |
+| 2 | Renderer-neutral API + Dx12Backend | Контракты и адаптер есть; миграция UI producers и render bridge не завершена |
+| 3 | DX12 scene pipeline | Основные mesh/texture/shader и scene passes реализованы; требуется runtime parity validation |
+| 4 | LuaJIT 5.1 runtime | Встроенный runtime и частичный `xr_engine` API; полная Anomaly API/script parity не завершена |
+| 5 | Моды Anomaly | VFS mod mounting реализован; DLTX/runtime hooks и совместимость модов требуют проверки |
+| 6 | Упаковка | Инструменты упаковки есть; release validation продолжается |
 
 ## Ветка
 
@@ -33,7 +33,7 @@ git clone -b feature/port-parity https://github.com/Kiro-cyber/Anomaly_RE.git
 
 ```rust
 use xray_vfs::mount_game_with_mods;
-let (vfs, mods) = mount_game_with_mods(r"D:\Games\Anomaly", true)?;
+let (vfs, mods) = mount_game_with_mods(r"D:\\Games\\Anomaly", true)?;
 ```
 
 См. `docs/GATE5_MODS.md`.
@@ -41,14 +41,6 @@ let (vfs, mods) = mount_game_with_mods(r"D:\Games\Anomaly", true)?;
 ## Проверка на Windows
 
 ```bat
-cargo test -p xray-vfs
-cargo test -p xray-render-dx11
-cargo test -p xray-scripting
-cargo build -p xray-engine --release
-```
-
-После клона:
-```bat
-python scripts\apply_gate2_engine.py
-python scripts\apply_mods_mount_main.py
+cargo test --manifest-path crates/Cargo.toml --workspace --all-targets
+cargo clippy --manifest-path crates/Cargo.toml --workspace --all-targets
 ```

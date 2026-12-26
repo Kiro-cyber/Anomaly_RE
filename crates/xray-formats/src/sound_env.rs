@@ -6,7 +6,7 @@
 //! - `level.snd_env`: Level sound-environment zone geometry (`CFORM` v4 + front/back environment names via `[-Y]` probe)
 //! - `level.snd_static`: Ambient level point sounds with day-time schedule (`CSound_Static`)
 
-use crate::cform::{ray_options, CformModel, CformTriangle, RaycastOptions};
+use crate::cform::{CformModel, CformTriangle, RaycastOptions, ray_options};
 use crate::chunk::{ByteCursor, ChunkReader, FormatError};
 
 pub const SDEF_ENV_VERSION: u32 = 4;
@@ -153,12 +153,29 @@ impl SoundEnvironment {
         }
 
         let numeric = [
-            env.room, env.room_hf, env.room_rolloff_factor, env.decay_time,
-            env.decay_hf_ratio, env.reflections, env.reflections_delay, env.reverb,
-            env.reverb_delay, env.environment_size, env.environment_diffusion,
-            env.air_absorption_hf, env.room_lf, env.reflections_pan, env.reverb_pan,
-            env.echo_time, env.echo_depth, env.decay_lf_ratio, env.modulation_time,
-            env.modulation_depth, env.hf_reference, env.lf_reference, env.density,
+            env.room,
+            env.room_hf,
+            env.room_rolloff_factor,
+            env.decay_time,
+            env.decay_hf_ratio,
+            env.reflections,
+            env.reflections_delay,
+            env.reverb,
+            env.reverb_delay,
+            env.environment_size,
+            env.environment_diffusion,
+            env.air_absorption_hf,
+            env.room_lf,
+            env.reflections_pan,
+            env.reverb_pan,
+            env.echo_time,
+            env.echo_depth,
+            env.decay_lf_ratio,
+            env.modulation_time,
+            env.modulation_depth,
+            env.hf_reference,
+            env.lf_reference,
+            env.density,
         ];
         if numeric.iter().any(|value| !value.is_finite()) {
             return Err(FormatError::InvalidValue(
@@ -312,16 +329,21 @@ impl SoundOcclusionMesh {
             ));
         }
         for poly in &polygons {
-            if poly.verts.iter().flatten().any(|value| !value.is_finite())
-                || !poly.occ.is_finite()
+            if poly.verts.iter().flatten().any(|value| !value.is_finite()) || !poly.occ.is_finite()
             {
                 return Err(FormatError::InvalidValue(
                     "sound occlusion polygon contains non-finite data",
                 ));
             }
         }
-        let vertex_count = polygons.len().checked_mul(3).ok_or(FormatError::UnexpectedEof)?;
-        let triangle_count = polygons.len().checked_mul(2).ok_or(FormatError::UnexpectedEof)?;
+        let vertex_count = polygons
+            .len()
+            .checked_mul(3)
+            .ok_or(FormatError::UnexpectedEof)?;
+        let triangle_count = polygons
+            .len()
+            .checked_mul(2)
+            .ok_or(FormatError::UnexpectedEof)?;
         let mut vertices = Vec::with_capacity(vertex_count);
         let mut triangles = Vec::with_capacity(triangle_count);
         let mut tri_transmission = Vec::with_capacity(triangle_count);
@@ -703,17 +725,23 @@ impl OggSoundMetadata {
 
         let id_pkt = &packets[0];
         if id_pkt.len() < 30 || id_pkt[0] != 0x01 || &id_pkt[1..7] != b"vorbis" {
-            return Err(FormatError::InvalidValue("expected Vorbis identification header"));
+            return Err(FormatError::InvalidValue(
+                "expected Vorbis identification header",
+            ));
         }
         let mut id_cur = ByteCursor::new(&id_pkt[7..]);
         let vorbis_version = id_cur.read_u32()?;
         if vorbis_version != 0 {
-            return Err(FormatError::InvalidValue("unsupported Vorbis codec version"));
+            return Err(FormatError::InvalidValue(
+                "unsupported Vorbis codec version",
+            ));
         }
         let channels = id_cur.read_u8()?;
         let sample_rate = id_cur.read_u32()?;
         if channels == 0 || sample_rate == 0 {
-            return Err(FormatError::InvalidValue("invalid Vorbis channel/sample rate"));
+            return Err(FormatError::InvalidValue(
+                "invalid Vorbis channel/sample rate",
+            ));
         }
         let bitrate_maximum = id_cur.read_i32()?;
         let bitrate_nominal = id_cur.read_i32()?;
@@ -721,7 +749,9 @@ impl OggSoundMetadata {
         let _blocksize = id_cur.read_u8()?;
         let framing = id_cur.read_u8()?;
         if (framing & 1) == 0 {
-            return Err(FormatError::InvalidValue("Vorbis identification framing bit is zero"));
+            return Err(FormatError::InvalidValue(
+                "Vorbis identification framing bit is zero",
+            ));
         }
 
         let mut vendor = String::new();
@@ -916,7 +946,13 @@ mod tests {
         assert!(!static_sounds.sounds[0].is_active_at(20000));
     }
 
-    fn build_ogg_page(serial: u32, seq: u32, header_type: u8, granule: u64, segs: &[&[u8]]) -> Vec<u8> {
+    fn build_ogg_page(
+        serial: u32,
+        seq: u32,
+        header_type: u8,
+        granule: u64,
+        segs: &[&[u8]],
+    ) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(b"OggS");
         out.push(0); // stream structure version
@@ -1012,10 +1048,12 @@ mod tests {
         assert_eq!(meta.pcm_16bit_bytes_total, Some(88_200 * 4));
         assert_eq!(meta.vendor, "X-Ray Sound Encoder");
         assert_eq!(meta.xray_params, Some(xray_c));
-        assert_eq!(meta.tags, vec![("TITLE".to_string(), "Campfire Guitar".to_string())]);
+        assert_eq!(
+            meta.tags,
+            vec![("TITLE".to_string(), "Campfire Guitar".to_string())]
+        );
     }
 }
-
 
 #[cfg(test)]
 mod sound_geometry_safety_tests {

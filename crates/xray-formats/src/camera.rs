@@ -11,8 +11,8 @@
 
 use crate::envelopes::{ObjectMotion, ObjectMotionLibrary, PostprocessEffect, PostprocessState};
 use crate::ogf::{
-    matrix_invert_43, matrix_mul_43, matrix_mul_44, matrix_set_xyzi_translate, XRayMatrix,
-    XRAY_IDENTITY_MATRIX,
+    XRAY_IDENTITY_MATRIX, XRayMatrix, matrix_invert_43, matrix_mul_43, matrix_mul_44,
+    matrix_set_xyzi_translate,
 };
 use crate::weather::R_VIEWPORT_NEAR;
 
@@ -71,7 +71,12 @@ pub fn matrix_build_camera_dir(from: [f32; 3], view: [f32; 3], world_up: [f32; 3
         [v_right[0], v_up[0], v_view[0], 0.0],
         [v_right[1], v_up[1], v_view[1], 0.0],
         [v_right[2], v_up[2], v_view[2], 0.0],
-        [-dot3(from, v_right), -dot3(from, v_up), -dot3(from, v_view), 1.0],
+        [
+            -dot3(from, v_right),
+            -dot3(from, v_up),
+            -dot3(from, v_view),
+            1.0,
+        ],
     ]
 }
 
@@ -453,7 +458,10 @@ pub fn decode_tangent_space_normal(
     normal_sample_rgb: [f32; 3],
 ) -> [f32; 3] {
     let n = normalize3_or(normal_ws, [0.0, 1.0, 0.0]);
-    let t = normalize3_or([tangent_ws[0], tangent_ws[1], tangent_ws[2]], [1.0, 0.0, 0.0]);
+    let t = normalize3_or(
+        [tangent_ws[0], tangent_ws[1], tangent_ws[2]],
+        [1.0, 0.0, 0.0],
+    );
     let b_raw = cross3(n, t);
     let b = [
         b_raw[0] * tangent_ws[3],
@@ -913,7 +921,10 @@ impl CameraMotionPlayer {
         if !self.playing {
             return None;
         }
-        if !dt.is_finite() || dt < 0.0 || !self.speed.is_finite() || self.speed < 0.0
+        if !dt.is_finite()
+            || dt < 0.0
+            || !self.speed.is_finite()
+            || self.speed < 0.0
             || !self.elapsed_sec.is_finite()
         {
             return None;
@@ -988,7 +999,11 @@ impl CameraMotionEffector {
         }
         let xf = self.player.xform;
         if self.absolute_positioning {
-            info.position = [pos[0] * self.amplitude, pos[1] * self.amplitude, pos[2] * self.amplitude];
+            info.position = [
+                pos[0] * self.amplitude,
+                pos[1] * self.amplitude,
+                pos[2] * self.amplitude,
+            ];
             info.right = [xf[0][0], xf[0][1], xf[0][2]];
             info.normal = [xf[1][0], xf[1][1], xf[1][2]];
             info.direction = [xf[2][0], xf[2][1], xf[2][2]];
@@ -1119,7 +1134,10 @@ impl PostprocessPlayer {
 
 /// Mix active postprocess effectors into one final `PostprocessState`
 /// (`CCameraManager::UpdatePPEffectors`, `CameraManager.cpp:425-470`).
-pub fn mix_postprocess_effectors(dt: f32, effectors: &mut Vec<PostprocessPlayer>) -> PostprocessState {
+pub fn mix_postprocess_effectors(
+    dt: f32,
+    effectors: &mut Vec<PostprocessPlayer>,
+) -> PostprocessState {
     let identity = PostprocessState::identity();
     let mut pp_affected = identity.clone();
     let mut count = 0usize;
@@ -1220,13 +1238,22 @@ impl CameraManagerState {
     ) {
         if !dt.is_finite()
             || dt < 0.0
-            || target_pos.iter().chain(target_dir.iter()).chain(target_up.iter()).any(|v| !v.is_finite())
+            || target_pos
+                .iter()
+                .chain(target_dir.iter())
+                .chain(target_up.iter())
+                .any(|v| !v.is_finite())
             || !fov_dest_deg.is_finite()
             || !aspect_dest.is_finite()
             || !far_dest.is_finite()
             || !self.cam_inert.is_finite()
-            || self.cam_info.position.iter().chain(self.cam_info.direction.iter())
-                .chain(self.cam_info.normal.iter()).chain(self.cam_info.right.iter())
+            || self
+                .cam_info
+                .position
+                .iter()
+                .chain(self.cam_info.direction.iter())
+                .chain(self.cam_info.normal.iter())
+                .chain(self.cam_info.right.iter())
                 .any(|v| !v.is_finite())
             || !self.cam_info.fov_deg.is_finite()
             || !self.cam_info.aspect.is_finite()
@@ -1323,19 +1350,50 @@ mod tests {
 
         let effect = PostprocessEffect {
             version: 2,
-            base_color: PostprocessColorCurve { base: 0.0, red: const_env(0.0), green: const_env(0.0), blue: const_env(0.0) },
-            add_color: PostprocessColorCurve { base: 0.0, red: const_env(0.0), green: const_env(0.0), blue: const_env(0.0) },
-            gray_color: PostprocessColorCurve { base: 0.0, red: const_env(0.0), green: const_env(0.0), blue: const_env(0.0) },
-            gray: const_env(0.0), blur: const_env(0.0), duality_h: const_env(0.0), duality_v: const_env(0.0),
-            noise_intensity: Envelope::default(), noise_granularity: Envelope::default(),
-            noise_fps: Envelope::default(), cm_influence: const_env(0.0), cm_tex1: String::new(),
+            base_color: PostprocessColorCurve {
+                base: 0.0,
+                red: const_env(0.0),
+                green: const_env(0.0),
+                blue: const_env(0.0),
+            },
+            add_color: PostprocessColorCurve {
+                base: 0.0,
+                red: const_env(0.0),
+                green: const_env(0.0),
+                blue: const_env(0.0),
+            },
+            gray_color: PostprocessColorCurve {
+                base: 0.0,
+                red: const_env(0.0),
+                green: const_env(0.0),
+                blue: const_env(0.0),
+            },
+            gray: const_env(0.0),
+            blur: const_env(0.0),
+            duality_h: const_env(0.0),
+            duality_v: const_env(0.0),
+            noise_intensity: Envelope::default(),
+            noise_granularity: Envelope::default(),
+            noise_fps: Envelope::default(),
+            cm_influence: const_env(0.0),
+            cm_tex1: String::new(),
         };
         let mut pp = PostprocessPlayer::new(1, effect, true, true);
         assert!(pp.step(f32::NAN).is_none());
         assert_eq!(pp.elapsed_sec, 0.0);
 
         let mut manager = CameraManagerState::default();
-        manager.update(f32::INFINITY, [0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], 75.0, 1.0, 100.0, true, true);
+        manager.update(
+            f32::INFINITY,
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            75.0,
+            1.0,
+            100.0,
+            true,
+            true,
+        );
         assert_eq!(manager.cam_info.position, [0.0; 3]);
     }
 
@@ -1472,7 +1530,12 @@ mod tests {
         assert!(cam_mgr.cam_effectors.is_empty());
 
         // Non-overlapping top effector overrides stack completely
-        cam_mgr.add_pp_effector(PostprocessPlayer::new(3, make_ppe(0.9, "fx_override"), true, false));
+        cam_mgr.add_pp_effector(PostprocessPlayer::new(
+            3,
+            make_ppe(0.9, "fx_override"),
+            true,
+            false,
+        ));
         let pp_override = mix_postprocess_effectors(0.016, &mut cam_mgr.pp_effectors);
         assert!((pp_override.blur - 0.9).abs() < 1e-4);
         assert_eq!(pp_override.cm_tex1, "fx_override");
@@ -1510,7 +1573,9 @@ mod tests {
 
     #[test]
     fn render_xforms_maintains_current_prev_and_lazy_inv_w() {
-        use crate::ogf::{matrix_set_xyz_translate, matrix_transform_point, matrix_transform_projected};
+        use crate::ogf::{
+            matrix_set_xyz_translate, matrix_transform_point, matrix_transform_projected,
+        };
 
         let mut xf = RenderXforms::new();
         assert!(xf.inv_w_valid());
@@ -1581,11 +1646,8 @@ mod tests {
         assert_eq!(dec.material_id, 42);
 
         // Tangent space normal mapping matching gbuffer.hlsl:78-81
-        let ws_n = decode_tangent_space_normal(
-            [0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0, 1.0],
-            [0.5, 0.5, 1.0],
-        );
+        let ws_n =
+            decode_tangent_space_normal([0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 1.0], [0.5, 0.5, 1.0]);
         assert!((ws_n[1] - 1.0).abs() < 1e-5);
         let bc5 = decode_bc5_normal_xy(0.5, 0.5);
         assert!((bc5[2] - 1.0).abs() < 1e-5);

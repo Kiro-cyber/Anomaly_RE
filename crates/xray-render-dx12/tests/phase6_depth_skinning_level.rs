@@ -337,7 +337,11 @@ fn test_depth_buffer_hardware_readback_and_occlusion() {
             [255, 0, 0, 255],
             "Perimeter pixel must be red: back quad is visible where front quad is absent!"
         );
-        assert_eq!(corner, [0, 0, 0, 255], "Corner pixel must be black clear color");
+        assert_eq!(
+            corner,
+            [0, 0, 0, 255],
+            "Corner pixel must be black clear color"
+        );
     }
 }
 
@@ -515,8 +519,16 @@ fn test_resolved_level_mesh_hardware_draw_and_readback() {
         println!("ResolvedLevelMesh center pixel: {:?}", center);
         println!("ResolvedLevelMesh corner pixel: {:?}", corner);
 
-        assert_eq!(center, [0, 255, 255, 255], "ResolvedLevelMesh center must be cyan");
-        assert_eq!(corner, [0, 0, 0, 255], "ResolvedLevelMesh corner must be black");
+        assert_eq!(
+            center,
+            [0, 255, 255, 255],
+            "ResolvedLevelMesh center must be cyan"
+        );
+        assert_eq!(
+            corner,
+            [0, 0, 0, 255],
+            "ResolvedLevelMesh corner must be black"
+        );
     }
 }
 
@@ -700,6 +712,10 @@ fn test_skeletal_bone_palette_gpu_transform_hardware_readback() {
             [255, 255, 0, 255],
             "Transformed position must be yellow: bone matrix translated vertex in GPU StructuredBuffer!"
         );
-        assert_eq!(corner, [0, 0, 0, 255], "Corner must remain black clear color");
+        assert_eq!(
+            corner,
+            [0, 0, 0, 255],
+            "Corner must remain black clear color"
+        );
     }
 }

@@ -16,7 +16,7 @@ fn translated_rotated_camera_maps_near_far_and_screen_halves() {
         cam.position = [-32.84, -6.42, -16.87];
         cam.yaw = yaw;
         cam.pitch = 0.23;
-        let constants = cam.to_render_constants();
+        let constants = xray_render_dx12::backend::camera_constants_from_frame(&cam.to_frame());
         let f = cam.forward();
         let r = cam.right();
         for (distance, depth) in [(cam.near_z, 0.0), (cam.far_z, 1.0)] {
@@ -84,7 +84,10 @@ fn texture_binding_alias_cache_and_failure_stages_on_dx12() {
     )
     .expect("level-local texture takes precedence over global texture");
     let local_index = load_vfs_texture(&mut renderer, Some(&vfs), &local).unwrap();
-    assert_ne!(local_index, index, "level-local texture must have its own cache key");
+    assert_ne!(
+        local_index, index,
+        "level-local texture must have its own cache key"
+    );
 
     renderer.wait_for_gpu().unwrap();
     std::fs::remove_file(level_dir.join("diagnostic.dds")).unwrap();

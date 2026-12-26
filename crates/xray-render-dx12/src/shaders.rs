@@ -21,7 +21,9 @@ pub enum ShaderError {
 impl std::fmt::Display for ShaderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ShaderError::DxcNotFound => write!(f, "DirectX Shader Compiler (dxc.exe) not found on system"),
+            ShaderError::DxcNotFound => {
+                write!(f, "DirectX Shader Compiler (dxc.exe) not found on system")
+            }
             ShaderError::IoError(s) => write!(f, "I/O error during shader compilation: {}", s),
             ShaderError::CompilationFailed(s) => write!(f, "HLSL compilation error:\n{}", s),
         }
@@ -67,7 +69,11 @@ pub struct ShaderCompileRequest {
 }
 
 impl ShaderCompileRequest {
-    pub fn new(source: impl Into<String>, entry_point: impl Into<String>, target: ShaderTarget) -> Self {
+    pub fn new(
+        source: impl Into<String>,
+        entry_point: impl Into<String>,
+        target: ShaderTarget,
+    ) -> Self {
         Self {
             source: source.into(),
             entry_point: entry_point.into(),
@@ -148,7 +154,9 @@ impl ShaderCompiler {
 
     /// Direct constructor specifying known DXC executable path
     pub fn with_path(path: impl Into<PathBuf>) -> Self {
-        Self { dxc_path: path.into() }
+        Self {
+            dxc_path: path.into(),
+        }
     }
 
     /// Compile HLSL source into SM 6.6 DXIL bytecode
@@ -195,7 +203,10 @@ impl ShaderCompiler {
             Err(error) => {
                 let _ = std::fs::remove_file(&in_file);
                 let _ = std::fs::remove_file(&out_file);
-                return Err(ShaderError::IoError(format!("Failed to execute dxc.exe: {}", error)));
+                return Err(ShaderError::IoError(format!(
+                    "Failed to execute dxc.exe: {}",
+                    error
+                )));
             }
         };
 
@@ -232,20 +243,46 @@ fn valid_shader_bytecode(bytes: &[u8]) -> bool {
     }
     let declared_size = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize;
     let part_count = u32::from_le_bytes(bytes[28..32].try_into().unwrap()) as usize;
-    if declared_size != bytes.len()
-        || part_count == 0
-        || 32usize.checked_add(part_count.saturating_mul(4)).map_or(true, |end| end > bytes.len())
-    {
+    let Some(offset_table_size) = part_count.checked_mul(4) else {
+        return false;
+    };
+    let Some(table_end) = 32usize.checked_add(offset_table_size) else {
+        return false;
+    };
+    if declared_size != bytes.len() || part_count == 0 || table_end > bytes.len() {
         return false;
     }
-    (0..part_count).all(|index| {
+
+    let mut chunk_ranges = Vec::with_capacity(part_count);
+    for index in 0..part_count {
         let offset_pos = 32 + index * 4;
-        let offset = u32::from_le_bytes(bytes[offset_pos..offset_pos + 4].try_into().unwrap()) as usize;
-        let Some(header_end) = offset.checked_add(8) else { return false; };
-        if header_end > bytes.len() { return false; }
-        let chunk_size = u32::from_le_bytes(bytes[offset + 4..header_end].try_into().unwrap()) as usize;
-        header_end.checked_add(chunk_size).is_some_and(|end| end <= bytes.len())
-    })
+        let offset =
+            u32::from_le_bytes(bytes[offset_pos..offset_pos + 4].try_into().unwrap()) as usize;
+        // DXBC chunks must begin after the complete offset table and may not alias
+        // the container header/table or overlap another chunk.
+        if offset < table_end || !offset.is_multiple_of(4) {
+            return false;
+        }
+        let Some(header_end) = offset.checked_add(8) else {
+            return false;
+        };
+        if header_end > bytes.len() {
+            return false;
+        }
+        let chunk_size =
+            u32::from_le_bytes(bytes[offset + 4..header_end].try_into().unwrap()) as usize;
+        let Some(chunk_end) = header_end.checked_add(chunk_size) else {
+            return false;
+        };
+        if chunk_end > bytes.len() {
+            return false;
+        }
+        chunk_ranges.push(offset..chunk_end);
+    }
+    chunk_ranges.sort_unstable_by_key(|range| range.start);
+    chunk_ranges
+        .windows(2)
+        .all(|pair| pair[0].end <= pair[1].start)
 }
 
 /// Thread-safe in-memory and disk shader bytecode cache
@@ -275,7 +312,10 @@ impl ShaderBytecodeCache {
 
         // 1. Check in-memory cache
         {
-            let cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let cache = self
+                .memory_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(bc) = cache.get(&hash) {
                 return Ok(bc.clone());
             }
@@ -287,7 +327,10 @@ impl ShaderBytecodeCache {
             if disk_file.exists() {
                 if let Ok(bytes) = std::fs::read(&disk_file) {
                     if valid_shader_bytecode(&bytes) {
-                        let mut cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut cache = self
+                            .memory_cache
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                         cache.insert(hash, bytes.clone());
                         return Ok(bytes);
                     }
@@ -311,7 +354,10 @@ impl ShaderBytecodeCache {
         }
 
         // 5. Save to memory cache
-        let mut cache = self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cache = self
+            .memory_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         cache.insert(hash, bytecode.clone());
 
         Ok(bytecode)
@@ -319,7 +365,10 @@ impl ShaderBytecodeCache {
 
     /// Count of currently cached bytecodes in memory
     pub fn cached_count(&self) -> usize {
-        self.memory_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).len()
+        self.memory_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
     }
 }
 
@@ -356,6 +405,22 @@ mod tests {
         assert!(valid_shader_bytecode(&container));
         container[40..44].copy_from_slice(&100u32.to_le_bytes());
         assert!(!valid_shader_bytecode(&container));
+
+        // A chunk may not alias the DXBC header/offset table.
+        container[32..36].copy_from_slice(&32u32.to_le_bytes());
+        container[40..44].copy_from_slice(&0u32.to_le_bytes());
+        assert!(!valid_shader_bytecode(&container));
+
+        // Distinct chunk entries may not overlap one another.
+        let mut overlapping = vec![0u8; 56];
+        overlapping[..4].copy_from_slice(b"DXBC");
+        overlapping[24..28].copy_from_slice(&56u32.to_le_bytes());
+        overlapping[28..32].copy_from_slice(&2u32.to_le_bytes());
+        overlapping[32..36].copy_from_slice(&40u32.to_le_bytes());
+        overlapping[36..40].copy_from_slice(&48u32.to_le_bytes());
+        overlapping[44..48].copy_from_slice(&8u32.to_le_bytes());
+        overlapping[52..56].copy_from_slice(&0u32.to_le_bytes());
+        assert!(!valid_shader_bytecode(&overlapping));
     }
 
     #[test]
@@ -401,15 +466,26 @@ mod tests {
             let cache = ShaderBytecodeCache::new(None);
 
             // First compilation: compiles via DXC
-            let bc1 = cache.get_or_compile(&req, &compiler).expect("SM 6.6 compilation must succeed");
+            let bc1 = cache
+                .get_or_compile(&req, &compiler)
+                .expect("SM 6.6 compilation must succeed");
             assert!(!bc1.is_empty());
             assert_eq!(cache.cached_count(), 1);
-            println!("[DXC Test] Compiled SM 6.6 DXIL Bytecode via {:?}, Bytecode Length: {} bytes", compiler.dxc_path, bc1.len());
+            println!(
+                "[DXC Test] Compiled SM 6.6 DXIL Bytecode via {:?}, Bytecode Length: {} bytes",
+                compiler.dxc_path,
+                bc1.len()
+            );
 
             // Second query: retrieved from memory cache
-            let bc2 = cache.get_or_compile(&req, &compiler).expect("Cache hit must succeed");
+            let bc2 = cache
+                .get_or_compile(&req, &compiler)
+                .expect("Cache hit must succeed");
             assert_eq!(bc1, bc2);
-            println!("[DXC Test] Memory cache hit verified (cache count: {})", cache.cached_count());
+            println!(
+                "[DXC Test] Memory cache hit verified (cache count: {})",
+                cache.cached_count()
+            );
         } else {
             eprintln!("Skipping DXC test: dxc.exe not found");
         }
@@ -424,7 +500,10 @@ mod tests {
 
             match res {
                 Err(ShaderError::CompilationFailed(diagnostics)) => {
-                    assert!(!diagnostics.is_empty(), "Diagnostics must report syntax error");
+                    assert!(
+                        !diagnostics.is_empty(),
+                        "Diagnostics must report syntax error"
+                    );
                 }
                 other => panic!("Expected CompilationFailed, got: {:?}", other),
             }

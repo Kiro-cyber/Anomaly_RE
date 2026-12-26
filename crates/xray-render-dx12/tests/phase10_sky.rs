@@ -124,14 +124,7 @@ fn readback_rgba8(buffer: &ID3D12Resource, width: u32, height: u32, x: u32, y: u
     }
 }
 
-fn create_solid_color_rgba8_dds(
-    width: u32,
-    height: u32,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-) -> Vec<u8> {
+fn create_solid_color_rgba8_dds(width: u32, height: u32, r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     let pixel_count = (width * height) as usize;
     let mut dds = vec![0u8; 128 + pixel_count * 4];
     dds[0..4].copy_from_slice(b"DDS ");
@@ -192,8 +185,12 @@ fn test_skybox_procedural_cube_hardware_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: skybox test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -208,13 +205,24 @@ fn test_skybox_procedural_cube_hardware_readback() {
     renderer.draw_sky(&push).expect("draw_sky failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -234,7 +242,12 @@ fn test_skybox_procedural_cube_hardware_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -245,7 +258,12 @@ fn test_skybox_procedural_cube_hardware_readback() {
 
     // Default procedural sky has color0=[0.2, 0.3, 0.5] tinted by sky_color=[0.2, 0.5, 1.0]
     // Blue channel must be dominant
-    assert!(center_px[2] > center_px[0], "Sky blue channel ({}) must exceed red ({})", center_px[2], center_px[0]);
+    assert!(
+        center_px[2] > center_px[0],
+        "Sky blue channel ({}) must exceed red ({})",
+        center_px[2],
+        center_px[0]
+    );
     assert!(center_px[3] > 0, "Sky alpha must be non-zero");
 }
 
@@ -276,8 +294,12 @@ fn test_skybox_dual_texture_blending_readback() {
             panic!("Hardware test requires a usable DirectX 12 device: skybox blend test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Texture 0: Pure Red (255, 0, 0, 255)
     // A +90 degree world rotation brings the DDS -X face in front of the +Z camera.
@@ -288,11 +310,15 @@ fn test_skybox_dual_texture_blending_readback() {
     for face in 0..6 {
         red_dds.extend_from_slice(if face == 1 { &front } else { &other[128..] });
     }
-    let tex0 = renderer.load_texture_from_dds("sky_red.dds", &red_dds).expect("load red failed");
+    let tex0 = renderer
+        .load_texture_from_dds("sky_red.dds", &red_dds)
+        .expect("load red failed");
 
     // Texture 1: Pure Blue (0, 0, 255, 255)
     let blue_dds = create_solid_color_rgba8_dds(4, 4, 0, 0, 255, 255);
-    let tex1 = renderer.load_texture_from_dds("sky_blue.dds", &blue_dds).expect("load blue failed");
+    let tex1 = renderer
+        .load_texture_from_dds("sky_blue.dds", &blue_dds)
+        .expect("load blue failed");
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -312,13 +338,24 @@ fn test_skybox_dual_texture_blending_readback() {
     renderer.draw_sky(&push).expect("draw_sky failed");
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -338,7 +375,12 @@ fn test_skybox_dual_texture_blending_readback() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -348,9 +390,17 @@ fn test_skybox_dual_texture_blending_readback() {
     println!("Rotated skybox 50% dual blend readback: {:?}", px);
 
     // 50% blend of Red (255, 0, 0) and Blue (0, 0, 255) yields Purple [127, 0, 127, 255]
-    assert!((px[0] as i32 - 127).abs() <= 5, "Red channel must be ~127, got {}", px[0]);
+    assert!(
+        (px[0] as i32 - 127).abs() <= 5,
+        "Red channel must be ~127, got {}",
+        px[0]
+    );
     assert_eq!(px[1], 0, "Green channel must be 0");
-    assert!((px[2] as i32 - 127).abs() <= 5, "Blue channel must be ~127, got {}", px[2]);
+    assert!(
+        (px[2] as i32 - 127).abs() <= 5,
+        "Blue channel must be ~127, got {}",
+        px[2]
+    );
 }
 
 #[test]
@@ -381,16 +431,24 @@ fn test_skybox_occlusion_by_foreground_geometry() {
             panic!("Hardware test requires a usable DirectX 12 device: sky occlusion test");
         }
     };
-    renderer.attach_window(window.0, 64, 64).expect("attach_window failed");
-    renderer.update_camera(&identity_camera()).expect("update_camera failed");
+    renderer
+        .attach_window(window.0, 64, 64)
+        .expect("attach_window failed");
+    renderer
+        .update_camera(&identity_camera())
+        .expect("update_camera failed");
 
     // Pure Green texture for foreground quad
     let green_dds = create_solid_color_rgba8_dds(4, 4, 0, 255, 0, 255);
-    let green_tex = renderer.load_texture_from_dds("green_fore.dds", &green_dds).expect("load green failed");
+    let green_tex = renderer
+        .load_texture_from_dds("green_fore.dds", &green_dds)
+        .expect("load green failed");
 
     // Pure Red texture for skybox
     let red_dds = create_solid_color_rgba8_dds(4, 4, 255, 0, 0, 255);
-    let red_tex = renderer.load_texture_from_dds("red_sky.dds", &red_dds).expect("load red failed");
+    let red_tex = renderer
+        .load_texture_from_dds("red_sky.dds", &red_dds)
+        .expect("load red failed");
 
     // Foreground quad covering center (-0.5 to 0.5) at Z=0.5
     let vertices = [
@@ -420,14 +478,26 @@ fn test_skybox_occlusion_by_foreground_geometry() {
         },
     ];
     let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
-    let quad = renderer.create_mesh(&vertices, &indices).expect("create_mesh failed");
-    let closer = vertices.map(|mut v| { v.position[2] = 0.25; v });
-    let farther = vertices.map(|mut v| { v.position[2] = 0.75; v });
+    let quad = renderer
+        .create_mesh(&vertices, &indices)
+        .expect("create_mesh failed");
+    let closer = vertices.map(|mut v| {
+        v.position[2] = 0.25;
+        v
+    });
+    let farther = vertices.map(|mut v| {
+        v.position[2] = 0.75;
+        v
+    });
     let front_quad = renderer.create_mesh(&closer, &indices).unwrap();
     let rear_quad = renderer.create_mesh(&farther, &indices).unwrap();
     let backface = renderer.create_mesh(&closer, &[0, 2, 1, 0, 3, 2]).unwrap();
-    let lens = renderer.load_texture_from_dds("lens", &create_solid_color_rgba8_dds(4, 4, 0, 0, 255, 128)).unwrap();
-    let dot = renderer.load_texture_from_dds("dot", &create_solid_color_rgba8_dds(4, 4, 255, 0, 0, 64)).unwrap();
+    let lens = renderer
+        .load_texture_from_dds("lens", &create_solid_color_rgba8_dds(4, 4, 0, 0, 255, 128))
+        .unwrap();
+    let dot = renderer
+        .load_texture_from_dds("dot", &create_solid_color_rgba8_dds(4, 4, 255, 0, 0, 64))
+        .unwrap();
 
     let readback = create_readback_buffer(&renderer.device_ctx.device, 64, 64);
 
@@ -455,25 +525,48 @@ fn test_skybox_occlusion_by_foreground_geometry() {
         [0.25, 0.25, 0.25, 0.0],
         [0.0, 0.0, -1.0, 0.0],
     ];
-    renderer.update_transforms(&[far_world, camera.view, lighting]).unwrap();
+    renderer
+        .update_transforms(&[far_world, camera.view, lighting])
+        .unwrap();
     camera.set_hud_draw_layout(Some(2));
     renderer.update_camera(&camera).unwrap();
     // The cutout rejects low alpha. The lens blends, and the dot behind it still passes depth.
-    renderer.draw_hud_mesh_with_material(front_quad, Some(dot), 0, 0, HudBlend::Opaque, Some(128)).unwrap();
-    renderer.draw_hud_mesh_with_material(front_quad, Some(lens), 0, 0, HudBlend::Alpha, Some(0)).unwrap();
-    renderer.draw_hud_mesh_with_material(rear_quad, Some(dot), 0, 0, HudBlend::Additive, Some(0)).unwrap();
+    renderer
+        .draw_hud_mesh_with_material(front_quad, Some(dot), 0, 0, HudBlend::Opaque, Some(128))
+        .unwrap();
+    renderer
+        .draw_hud_mesh_with_material(front_quad, Some(lens), 0, 0, HudBlend::Alpha, Some(0))
+        .unwrap();
+    renderer
+        .draw_hud_mesh_with_material(rear_quad, Some(dot), 0, 0, HudBlend::Additive, Some(0))
+        .unwrap();
     // A back-facing layer must not add a second copy of the lens or reticle.
-    renderer.draw_hud_mesh_with_material(backface, Some(lens), 0, 0, HudBlend::Alpha, Some(0)).unwrap();
-    renderer.draw_hud_mesh_with_material(backface, Some(dot), 0, 0, HudBlend::Additive, Some(0)).unwrap();
+    renderer
+        .draw_hud_mesh_with_material(backface, Some(lens), 0, 0, HudBlend::Alpha, Some(0))
+        .unwrap();
+    renderer
+        .draw_hud_mesh_with_material(backface, Some(dot), 0, 0, HudBlend::Additive, Some(0))
+        .unwrap();
 
     let cmd = renderer.current_cmd_list.as_ref().unwrap();
-    let backbuffer = renderer.swapchain.as_ref().unwrap().current_backbuffer_resource();
+    let backbuffer = renderer
+        .swapchain
+        .as_ref()
+        .unwrap()
+        .current_backbuffer_resource();
     unsafe {
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+        );
         let src_loc = D3D12_TEXTURE_COPY_LOCATION {
             pResource: ManuallyDrop::new(Some(backbuffer.clone())),
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         let row_pitch = ((64 * 4 + 255) / 256) * 256;
         let dst_loc = D3D12_TEXTURE_COPY_LOCATION {
@@ -493,7 +586,12 @@ fn test_skybox_occlusion_by_foreground_geometry() {
             },
         };
         cmd.CopyTextureRegion(&dst_loc, 0, 0, 0, &src_loc, None);
-        transition(cmd, backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        transition(
+            cmd,
+            backbuffer,
+            D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,
+        );
     }
 
     renderer.end_frame(false).expect("end_frame failed");
@@ -510,7 +608,10 @@ fn test_skybox_occlusion_by_foreground_geometry() {
     );
 
     for (actual, expected) in center_px[..3].iter().zip([64, 127, 64]) {
-        assert!(actual.abs_diff(expected) <= 1, "unexpected HUD blend: {center_px:?}");
+        assert!(
+            actual.abs_diff(expected) <= 1,
+            "unexpected HUD blend: {center_px:?}"
+        );
     }
 
     assert_eq!(corner_px[0], 255, "Corner pixel must be red sky");

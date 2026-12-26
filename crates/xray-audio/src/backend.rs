@@ -7,24 +7,26 @@
 //! `AudioOutputBackend::HeadlessNull` so engine loops continue deterministically.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator,
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator,
+    MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
 };
 use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 
 use crate::mixer::SpatialAudioMixer;
 
 fn lock_mixer(mixer: &Mutex<SpatialAudioMixer>) -> std::sync::MutexGuard<'_, SpatialAudioMixer> {
-    mixer.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mixer
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Active Windows WASAPI hardware output stream driving [`SpatialAudioMixer`].
@@ -238,8 +240,7 @@ unsafe fn setup_wasapi_client(
         cbSize: 0,
     };
 
-    let stream_flags =
-        AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    let stream_flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
     // 40 ms shared-mode buffer (in 100ns units)
     let hns_buffer_duration: i64 = 400_000;
 
@@ -272,7 +273,10 @@ mod tests {
         let mixer = Arc::new(Mutex::new(SpatialAudioMixer::default()));
         let headless = AudioOutputBackend::open_default(Arc::clone(&mixer), false);
         assert!(!headless.is_hardware_active());
-        assert_eq!(headless.sample_rate(), crate::mixer::DEFAULT_MIXER_SAMPLE_RATE);
+        assert_eq!(
+            headless.sample_rate(),
+            crate::mixer::DEFAULT_MIXER_SAMPLE_RATE
+        );
 
         // Hardware open either activates live WASAPI on Windows workstations or falls back cleanly
         let auto_backend = AudioOutputBackend::open_default(mixer, true);
@@ -294,8 +298,12 @@ mod poisoned_lock_tests {
         let _ = thread::spawn(move || {
             let _guard = worker_mixer.lock().unwrap();
             panic!("simulate panic while mixer state is locked");
-        }).join();
+        })
+        .join();
 
-        assert_eq!(lock_mixer(&mixer).sample_rate, crate::mixer::DEFAULT_MIXER_SAMPLE_RATE);
+        assert_eq!(
+            lock_mixer(&mixer).sample_rate,
+            crate::mixer::DEFAULT_MIXER_SAMPLE_RATE
+        );
     }
 }
